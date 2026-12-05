@@ -97,15 +97,17 @@ class StalkerPortal(private val http: OkHttpClient, private val zone: () -> Stri
 
     /** [query] with the session's token; when the answer reads as nothing (an expired token), once more after a new handshake. */
     private fun <T> call(portal: String, mac: String, userAgent: String?, query: String, read: (BufferedSource) -> T?): T? {
-        val first = session(portal, mac, userAgent, fresh = false)
+        val first = session(portal, mac, userAgent)
         get(first.endpoint, query, portal, mac, userAgent, first.token, read)?.let { return it }
-        val again = session(portal, mac, userAgent, fresh = true)
+        val again = session(portal, mac, userAgent, stale = first)
         return get(again.endpoint, query, portal, mac, userAgent, again.token, read)
     }
 
-    private fun session(portal: String, mac: String, userAgent: String?, fresh: Boolean): Session {
+    @Synchronized
+    private fun session(portal: String, mac: String, userAgent: String?, stale: Session? = null): Session {
         val key = "$portal|$mac"
-        if (!fresh) sessions[key]?.let { return it }
+        // Concurrent movie and series requests reuse a renewed session instead of racing handshakes.
+        sessions[key]?.let { if (it !== stale) return it }
         var reached = false
         for (endpoint in StalkerUrls.endpoints(portal)) {
             val token = try {
@@ -132,7 +134,11 @@ class StalkerPortal(private val http: OkHttpClient, private val zone: () -> Stri
             .header("Referer", portal.trim())
             .apply { if (token != null) header("Authorization", "Bearer $token") }
             .build()
-        http.newCall(request).execute().use { r ->
+        val call = http.newCall(request)
+        if (query.startsWith("type=vod&") || query.startsWith("type=series&")) {
+            call.timeout().timeout(45, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        call.execute().use { r ->
             if (r.code == 401 || r.code == 403) return null // renew the session once in call()
             if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
             return read(r.body.source())

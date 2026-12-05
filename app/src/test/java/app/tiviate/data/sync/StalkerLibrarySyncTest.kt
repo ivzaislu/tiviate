@@ -9,6 +9,7 @@ import app.tiviate.data.stalker.StalkerLinks
 import app.tiviate.data.stalker.StalkerPortal
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -75,7 +76,7 @@ class StalkerLibrarySyncTest {
         assertEquals("ffmpeg /media/e.mp4", episode.portalCommand)
     }
 
-    @Test fun aFailedSecondPageKeepsTheOldMovieAndLegacySeries() = runBlocking {
+    @Test fun aFailedSecondPageKeepsTheUnseenLegacySeriesAndUpdatesTheReceivedMovie() = runBlocking {
         serve()
         val p = playlist()
         syncer.sync(p.id)
@@ -83,7 +84,7 @@ class StalkerLibrarySyncTest {
         route("vod&action=get_ordered_list&p=1&category=", """{"total_items":2,"max_page_items":1,"data":[{"id":"film-a","name":"Changed","cmd":"ffmpeg /media/new.mp4"}]}""")
         h.routes[api + "vod&action=get_ordered_list&p=2&category="] = { text("busy", code = 503) }
         assertTrue(runCatching { syncer.sync(p.id) }.isFailure)
-        assertEquals("Film", h.db.vod().movie(p.id, StalkerLibrary.stableId("movie", "film-a"))?.name)
+        assertEquals("Changed", h.db.vod().movie(p.id, StalkerLibrary.stableId("movie", "film-a"))?.name)
         assertNotNull(h.db.vod().seriesItem(p.id, StalkerLibrary.stableId("legacy", "old-s")))
         assertNotNull(syncer.problems.value[p.id])
     }
@@ -96,6 +97,37 @@ class StalkerLibrarySyncTest {
         assertEquals(2, syncer.sync(p.id))
         val movie = requireNotNull(h.db.vod().movie(p.id, StalkerLibrary.stableId("movie", "f")))
         assertEquals("Films", movie.category)
+    }
+
+    @Test fun pagesAreSavedAndSeriesLoadBeforeTheMovieCatalogueFinishes() = runBlocking {
+        serve()
+        val p = playlist()
+        val release = java.util.concurrent.CountDownLatch(1)
+        h.routes[api + "vod&action=get_ordered_list&p=2&category="] = {
+            check(release.await(15, java.util.concurrent.TimeUnit.SECONDS))
+            answer("""{"total_items":2,"max_page_items":1,"data":[{"id":"old-s","name":"Old show","is_series":1,"series":[1],"cmd":"ffmpeg /media/old.mpg"}]}""")
+        }
+        val loading = async(kotlinx.coroutines.Dispatchers.IO) { syncer.sync(p.id) }
+        try {
+            kotlinx.coroutines.withTimeout(10_000) {
+                h.db.vod().libraryCount(p.id).first { it >= 2 }
+            }
+            assertNotNull(h.db.vod().movie(p.id, StalkerLibrary.stableId("movie", "film-a")))
+            assertNotNull(h.db.vod().seriesItem(p.id, StalkerLibrary.stableId("series", "show-b")))
+            assertFalse(loading.isCompleted)
+        } finally { release.countDown() }
+        assertEquals(3, loading.await())
+    }
+
+    @Test fun manyCategoriesStartWithIndividualCategoryPages() = runBlocking {
+        serve()
+        val p = playlist()
+        route("vod&action=get_categories", """[{"id":"1","title":"Films"},{"id":"3","title":"Other"}]""")
+        h.routes[api + "vod&action=get_ordered_list&p=1&category=*"] = { text("unexpected wildcard", 503) }
+        route("vod&action=get_ordered_list&p=1&category=1", """{"total_items":1,"data":[{"id":"f1","name":"First","cmd":"ffmpeg /media/1.mp4"}]}""")
+        route("vod&action=get_ordered_list&p=1&category=3", """{"total_items":1,"data":[{"id":"f3","name":"Third","cmd":"ffmpeg /media/3.mp4"}]}""")
+        assertEquals(3, syncer.sync(p.id))
+        assertEquals("Other", h.db.vod().movie(p.id, StalkerLibrary.stableId("movie", "f3"))?.category)
     }
 
     @Test fun liveAndVodReferencesStaySeparateAndCommandsRoundTrip() {

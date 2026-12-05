@@ -16,6 +16,9 @@ import app.tiviate.data.db.TiviateDatabase
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -78,44 +81,52 @@ class LibrarySyncer(
         movies.getOrThrow() + series.getOrThrow()
     }
 
-    /** Stage each Stalker catalogue before writing it: a failed page cannot remove the old list. */
-    private suspend fun syncStalker(p: PlaylistEntity, stamp: Long): Int {
+    /** Import movies and series independently so a large movie library cannot delay the series tab. */
+    private suspend fun syncStalker(p: PlaylistEntity, stamp: Long): Int = coroutineScope {
         val adapter = StalkerLibrary(stalker)
-        var failure: Exception? = null
-        var count = 0
-        suspend fun attempt(block: suspend () -> Unit) {
-            try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                if (failure == null) failure = e
-            }
-        }
         if (!p.loadMovies) db.vod().deleteMovies(p.id)
         if (!p.loadSeries) db.vod().deleteSeries(p.id)
-        // Old portals put series in VOD, so the VOD endpoint is needed even with Movies turned off.
-        if (p.loadMovies || p.loadSeries) attempt {
-            val catalog = adapter.catalog(p, "vod", stamp)
-            db.runInTransaction {
-                if (p.loadMovies) {
-                    catalog.movies.chunked(BATCH).forEach(db.vod()::upsertMoviesBlocking)
-                    db.vod().deleteStaleMoviesBlocking(p.id, stamp)
-                    count += catalog.movies.size
+
+        suspend fun importType(type: String): Result<Int> {
+            var count = 0
+            return try {
+                adapter.importCatalog(p, type, stamp) { batch ->
+                    db.runInTransaction {
+                        if (p.loadMovies && type == "vod") {
+                            batch.movies.chunked(BATCH).forEach(db.vod()::upsertMoviesBlocking)
+                            count += batch.movies.size
+                        }
+                        if (p.loadSeries) {
+                            batch.series.chunked(BATCH).forEach(db.vod()::upsertSeriesBlocking)
+                            count += batch.series.size
+                        }
+                    }
+                    app.tiviate.data.EventLog.note("Stalker VOD", "playlist=${p.id} $type saved=$count")
                 }
-                if (p.loadSeries) {
-                    catalog.series.chunked(BATCH).forEach(db.vod()::upsertSeriesBlocking)
-                    db.vod().deleteStaleStalkerSeriesBlocking(p.id, true, stamp)
-                    count += catalog.series.size
+                // Only prune this catalogue after all its pages were fetched and written successfully.
+                db.runInTransaction {
+                    if (p.loadMovies && type == "vod") db.vod().deleteStaleMoviesBlocking(p.id, stamp)
+                    if (p.loadSeries) db.vod().deleteStaleStalkerSeriesBlocking(p.id, type == "vod", stamp)
                 }
+                app.tiviate.data.EventLog.note("Stalker VOD", "playlist=${p.id} $type complete: $count titles")
+                Result.success(count)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                val reason = app.tiviate.data.Logs.clean(e.message ?: e.javaClass.simpleName)
+                app.tiviate.data.EventLog.note("Stalker VOD", "playlist=${p.id} $type failed after saving $count titles: $reason")
+                _problems.update { it + (p.id to reason) }
+                Result.failure(e)
             }
         }
-        if (p.loadSeries) attempt {
-            val catalog = adapter.catalog(p, "series", stamp)
-            db.runInTransaction {
-                catalog.series.chunked(BATCH).forEach(db.vod()::upsertSeriesBlocking)
-                db.vod().deleteStaleStalkerSeriesBlocking(p.id, false, stamp)
-                count += catalog.series.size
-            }
+
+        val jobs = buildList {
+            // Legacy portals include their series in VOD.
+            if (p.loadMovies || p.loadSeries) add(async { importType("vod") })
+            if (p.loadSeries) add(async { importType("series") })
         }
-        failure?.let { throw it }
-        return count
+        val results = jobs.awaitAll()
+        results.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { throw it }
+        results.sumOf { it.getOrThrow() }
     }
 
     private fun syncMovies(p: PlaylistEntity, creds: XtreamCredentials, stamp: Long): Int {

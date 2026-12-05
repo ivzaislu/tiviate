@@ -18,8 +18,12 @@ Limitations / verification still needed:
 - Unknown stream types (e.g. HLS only revealed after create_link), session renewal, nonstandard pagination/metadata, artwork, recording retries and real provider compatibility require device tests.
 - Stalker VOD censorship flags are parsed but no new parental VOD UI or filtering is introduced; do not assume children's profile compatibility.
 - Device identity extensions, native portal EPG and catch-up are not included in this stage.
-- The VOD adapter stages a catalogue in memory before applying it to protect the old list. Very large catalogues need profiling.
+- The VOD adapter now saves individual pages and prunes stale rows only after a complete import. Partial imports can update received rows while retaining unseen old ones.
 
 ## Diagnostic follow-up
 
 Existing empty Stalker libraries request a refresh when opened. The empty screen shows queued/running library loads, and Stalker VOD logs record category counts, received titles, skipped commands and errors without printing portal responses or credentials. If the wildcard catalogue is empty or fails, known categories are loaded individually. Fixed scalar episode number parsing. These changes remain untested on a real provider.
+
+## Progressive import and navigation fix
+
+The TV guide exposes Movies & Series for Stalker playlists with VOD enabled even when the database is empty. Multiple categories load directly by category; each page is written immediately. Movies and series imports can proceed independently, with synchronized session renewal and a per-request VOD timeout. Logs show page requests, responses, saved counts and failures. The new tests cover visibility of saved pages before import completion and preservation of unseen titles on failure. Tests still need to be run.
