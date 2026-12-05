@@ -19,3 +19,7 @@ Limitations / verification still needed:
 - Stalker VOD censorship flags are parsed but no new parental VOD UI or filtering is introduced; do not assume children's profile compatibility.
 - Device identity extensions, native portal EPG and catch-up are not included in this stage.
 - The VOD adapter stages a catalogue in memory before applying it to protect the old list. Very large catalogues need profiling.
+
+## Diagnostic follow-up
+
+Existing empty Stalker libraries request a refresh when opened. The empty screen shows queued/running library loads, and Stalker VOD logs record category counts, received titles, skipped commands and errors without printing portal responses or credentials. If the wildcard catalogue is empty or fails, known categories are loaded individually. Fixed scalar episode number parsing. These changes remain untested on a real provider.

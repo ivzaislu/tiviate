@@ -183,9 +183,29 @@ class PlaylistRepository(
     /** Loads Movies & Series again in the background (the empty tab's Try again). */
     fun reloadLibrary(playlistId: Long) = syncLibraryLater(playlistId)
 
+    private val _libraryLoading = kotlinx.coroutines.flow.MutableStateFlow<Set<Long>>(emptySet())
+    val libraryLoading: kotlinx.coroutines.flow.StateFlow<Set<Long>> = _libraryLoading
+
+    /** Existing Stalker accounts may never have had a VOD sync before this app upgrade. */
+    suspend fun loadStalkerLibraryIfEmpty(playlistId: Long) {
+        val p = db.playlists().get(playlistId) ?: return
+        if (p.type == PlaylistType.STALKER && (p.loadMovies || p.loadSeries) &&
+            db.vod().libraryCount(playlistId).first() == 0) syncLibraryLater(playlistId)
+    }
+
     private fun syncLibraryLater(playlistId: Long) {
         val syncer = librarySyncer ?: return
-        scope?.launch { syncLock.withLock { runCatching { syncer.sync(playlistId) } } }
+        val owner = scope ?: return
+        synchronized(_libraryLoading) {
+            if (playlistId in _libraryLoading.value) return
+            _libraryLoading.value = _libraryLoading.value + playlistId
+        }
+        owner.launch {
+            try { syncLock.withLock { runCatching { syncer.sync(playlistId) } } }
+            finally {
+                synchronized(_libraryLoading) { _libraryLoading.value = _libraryLoading.value - playlistId }
+            }
+        }
     }
 
     suspend fun refreshGuide(playlistId: Long) = syncLock.withLock { epgSyncer.syncForPlaylist(playlistId) }

@@ -46,14 +46,18 @@ class LibrarySyncer(
     suspend fun sync(playlistId: Long): Int = withContext(Dispatchers.IO) {
         val p = db.playlists().get(playlistId) ?: return@withContext 0
         if (p.type == PlaylistType.STALKER) {
+            app.tiviate.data.EventLog.note("Stalker VOD", "playlist=$playlistId sync started (movies=${p.loadMovies}, series=${p.loadSeries})")
             try {
                 val count = syncStalker(p, clock())
                 _problems.update { it - p.id }
+                app.tiviate.data.EventLog.note("Stalker VOD", "playlist=$playlistId sync complete: $count titles")
                 return@withContext count
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _problems.update { it + (p.id to (e.message ?: e.javaClass.simpleName)) }
+                val reason = app.tiviate.data.Logs.clean(e.message ?: e.javaClass.simpleName)
+                _problems.update { it + (p.id to reason) }
+                app.tiviate.data.EventLog.note("Stalker VOD", "playlist=$playlistId sync failed: $reason")
                 throw e
             }
         }

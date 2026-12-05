@@ -49,7 +49,7 @@ class StalkerPortal(private val http: OkHttpClient, private val zone: () -> Stri
     fun vodCategories(portal: String, mac: String, userAgent: String?, type: String): Map<String, String> {
         require(type == "vod" || type == "series")
         return call(portal, mac, userAgent, "type=$type&action=get_categories", StalkerVodJson::categories)
-            ?: throw SyncException("The portal did not return VOD categories")
+            ?: throw SyncException("Stalker $type: the portal did not return categories")
     }
 
     /** Fetch a single catalogue, season or episode page, preserving portal IDs. */
@@ -76,7 +76,7 @@ class StalkerPortal(private val http: OkHttpClient, private val zone: () -> Stri
         }
         val query = params.entries.joinToString("&") { "${it.key}=${enc(it.value)}" }
         return call(portal, mac, userAgent, query, StalkerVodJson::page)
-            ?: throw SyncException("The portal did not return a VOD page")
+            ?: throw SyncException("Stalker $type: the portal did not return catalogue page $page")
     }
 
     /** Resolve artwork relative to the API actually selected by the handshake. */

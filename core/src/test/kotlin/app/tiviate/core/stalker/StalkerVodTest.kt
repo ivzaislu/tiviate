@@ -33,6 +33,12 @@ class StalkerVodTest {
         assertEquals(5, item.episodeNumber)
     }
 
+    @Test fun directArraysAndWrappedCategoriesAreAccepted() {
+        val page = requireNotNull(StalkerVodJson.page(src("""{"js":[{"id":"a","name":"Film"}]}""")))
+        assertEquals("a", page.items.single().id)
+        assertEquals(mapOf("7" to "Movies"), StalkerVodJson.categories(src("""{"js":{"data":[{"id":7,"title":"Movies"}]}}""")))
+    }
+
     @Test fun errorsAreNotEmptyCatalogues() {
         assertNull(StalkerVodJson.page(src("""{"js":"Authorization failed"}""")))
         assertNull(StalkerVodJson.page(src("""{"js":{"error":"denied"}}""")))

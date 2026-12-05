@@ -88,6 +88,16 @@ class StalkerLibrarySyncTest {
         assertNotNull(syncer.problems.value[p.id])
     }
 
+    @Test fun categoryFallbackLoadsWhenTheAllRequestIsEmpty() = runBlocking {
+        serve()
+        val p = playlist()
+        route("vod&action=get_ordered_list&p=1&category=*", """{"total_items":0,"data":[]}""")
+        route("vod&action=get_ordered_list&p=1&category=1", """{"total_items":1,"data":[{"id":"f","name":"Category film","cmd":"ffmpeg /media/f.mp4"}]}""")
+        assertEquals(2, syncer.sync(p.id))
+        val movie = requireNotNull(h.db.vod().movie(p.id, StalkerLibrary.stableId("movie", "f")))
+        assertEquals("Films", movie.category)
+    }
+
     @Test fun liveAndVodReferencesStaySeparateAndCommandsRoundTrip() {
         val cmd = "ffmpeg http://example.invalid/a.m3u8?x=one&y=two"
         val vod = StalkerLinks.vodOf(7, cmd, 3)

@@ -9,6 +9,8 @@ import app.tiviate.data.db.MovieEntity
 import app.tiviate.data.db.PlaylistEntity
 import app.tiviate.data.db.SeriesEntity
 import app.tiviate.data.sync.SyncException
+import app.tiviate.data.EventLog
+import kotlinx.coroutines.CancellationException
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import kotlinx.coroutines.currentCoroutineContext
@@ -26,9 +28,33 @@ internal class StalkerLibrary(private val client: StalkerPortal) {
     suspend fun catalog(p: PlaylistEntity, type: String, stamp: Long): Catalog {
         val portal = requireNotNull(p.url)
         val mac = requireNotNull(p.xtreamUser)
-        val categories = client.vodCategories(portal, mac, p.userAgent, type)
+        // A category request is useful but not required on all portal variants.
+        val categories = try { client.vodCategories(portal, mac, p.userAgent, type) }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            EventLog.note("Stalker VOD", "$type categories unavailable (${e.javaClass.simpleName}); trying all titles")
+            emptyMap()
+        }
         val ranks = categories.keys.withIndex().associate { it.value to it.index }
-        val items = pages { page -> client.vodPage(portal, mac, p.userAgent, type, page) }
+        EventLog.note("Stalker VOD", "playlist=${p.id} $type: ${categories.size} categories")
+        val all = try { pages { page -> client.vodPage(portal, mac, p.userAgent, type, page) } }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            if (categories.isEmpty()) throw e
+            EventLog.note("Stalker VOD", "$type all-categories request failed (${e.javaClass.simpleName}); trying individual categories")
+            emptyList()
+        }
+        val items = if (all.isEmpty() && categories.isNotEmpty()) {
+            val collected = LinkedHashMap<String, StalkerVodItem>()
+            for ((index, categoryId) in categories.keys.withIndex()) {
+                currentCoroutineContext().ensureActive()
+                val rows = pages { page -> client.vodPage(portal, mac, p.userAgent, type, page, categoryId = categoryId) }
+                for (row in rows) collected.putIfAbsent(row.id, row.copy(categoryId = row.categoryId ?: categoryId))
+                EventLog.note("Stalker VOD", "$type category ${index + 1}/${categories.size}: ${rows.size} titles")
+            }
+            collected.values.toList()
+        } else all
+        EventLog.note("Stalker VOD", "playlist=${p.id} $type: ${items.size} titles received")
         val movies = ArrayList<MovieEntity>()
         val series = ArrayList<SeriesEntity>()
         for ((position, item) in items.withIndex()) {
@@ -54,6 +80,11 @@ internal class StalkerLibrary(private val client: StalkerPortal) {
         }
         if (movies.map { it.streamId }.toSet().size != movies.size || series.map { it.seriesId }.toSet().size != series.size) {
             throw SyncException("Duplicate Stalker library keys")
+        }
+        val skipped = items.size - movies.size - series.size
+        EventLog.note("Stalker VOD", "playlist=${p.id} $type: ${movies.size} films, ${series.size} series, $skipped missing playback commands")
+        if (type == "vod" && items.isNotEmpty() && movies.isEmpty() && series.isEmpty()) {
+            throw SyncException("The portal returned films without playback commands")
         }
         return Catalog(movies, series)
     }

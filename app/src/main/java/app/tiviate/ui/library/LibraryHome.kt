@@ -110,6 +110,7 @@ fun LibraryScreen() {
     val phone = !tv && LocalFormFactor.current == FormFactor.PHONE
     val settings by graph.settings.screenSettings.collectAsStateWithLifecycle(AppSettings())
     val pid = settings.activePlaylistId ?: return
+    LaunchedEffect(pid) { graph.playlists.loadStalkerLibraryIfEmpty(pid) }
     var seriesTab by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     val search = query.trim()
@@ -466,11 +467,11 @@ private fun EmptyLibrary(pid: Long, series: Boolean) {
         return
     }
     val problems by graph.playlists.libraryProblems.collectAsStateWithLifecycle()
-    var loading by remember { mutableStateOf(false) }
-    LaunchedEffect(loading) { if (loading) { delay(8_000); loading = false } }
+    val loadingPlaylists by graph.playlists.libraryLoading.collectAsStateWithLifecycle()
+    val loading = pid in loadingPlaylists
     Column(Modifier.fillMaxWidth().padding(vertical = 24.dp).testTag("library_empty"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            if (series) t("This playlist has no series yet.") else t("This playlist has no films yet."),
+            if (loading) t("Loading…") else if (series) t("This playlist has no series yet.") else t("This playlist has no films yet."),
             style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold),
         )
         problems[pid]?.let {
@@ -478,7 +479,7 @@ private fun EmptyLibrary(pid: Long, series: Boolean) {
         }
         app.tiviate.ui.components.ActionButton(
             if (loading) t("Loading…") else t("Try again"),
-            { if (!loading) { loading = true; graph.playlists.reloadLibrary(pid) } },
+            { if (!loading) graph.playlists.reloadLibrary(pid) },
             tag = "library_retry",
         )
     }

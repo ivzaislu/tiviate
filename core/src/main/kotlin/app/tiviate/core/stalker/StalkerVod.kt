@@ -68,6 +68,10 @@ object StalkerVodJson {
                         }
                     }
                     page = items?.let { StalkerVodPage(it, total, perPage) }
+                } else if (r.peek() == JsonReader.Token.BEGIN_ARRAY) {
+                    val rows = ArrayList<StalkerVodItem>()
+                    array(r) { item(r)?.let(rows::add) }
+                    page = StalkerVodPage(rows, null, null)
                 } else r.skipValue()
                 true
             }
@@ -80,7 +84,7 @@ object StalkerVodJson {
         var categories: Map<String, String>? = null
         obj(r) { name ->
             if (name != "js") false else {
-                if (r.peek() == JsonReader.Token.BEGIN_ARRAY) {
+                fun readCategories() {
                     val out = LinkedHashMap<String, String>()
                     array(r) {
                         var id: String? = null
@@ -96,7 +100,14 @@ object StalkerVodJson {
                         if (!key.isNullOrBlank() && key != "*") out[key] = title ?: key
                     }
                     categories = out
-                } else r.skipValue()
+                }
+                when (r.peek()) {
+                    JsonReader.Token.BEGIN_ARRAY -> readCategories()
+                    JsonReader.Token.BEGIN_OBJECT -> obj(r) { field ->
+                        if (field == "data" && r.peek() == JsonReader.Token.BEGIN_ARRAY) { readCategories(); true } else false
+                    }
+                    else -> r.skipValue()
+                }
                 true
             }
         }
@@ -159,7 +170,15 @@ object StalkerVodJson {
                 "censored" -> { censored = flag(r); true }
                 "season_number" -> { season = string(r)?.toIntOrNull(); true }
                 "series_number", "episode_number" -> { episode = string(r)?.toIntOrNull(); true }
-                "series" -> { array(r) { string(r)?.toIntOrNull()?.takeIf { it > 0 }?.let(numbers::add) }; true }
+                "series" -> {
+                    // The shared array helper only visits objects. Episode numbers are scalar values.
+                    if (r.peek() == JsonReader.Token.BEGIN_ARRAY) {
+                        r.beginArray()
+                        while (r.hasNext()) string(r)?.toIntOrNull()?.takeIf { it > 0 }?.let(numbers::add)
+                        r.endArray()
+                    } else r.skipValue()
+                    true
+                }
                 else -> false
             }
         }
