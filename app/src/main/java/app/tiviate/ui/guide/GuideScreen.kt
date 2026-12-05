@@ -89,6 +89,7 @@ fun GuideScreen() {
     val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
     val vm: GuideViewModel = viewModel(factory = GuideViewModel.factory(graph))
     val scope = rememberCoroutineScope()
+    val screenActive = LocalScreenActive.current
 
     val ready by vm.ready.collectAsStateWithLifecycle()
     val category by vm.category.collectAsStateWithLifecycle()
@@ -168,6 +169,7 @@ fun GuideScreen() {
     fun rowProgrammes(row: Int) = channelAt(row)?.epgRef?.let { vm.programmes[it] }.orEmpty()
 
     fun keepRowVisible() {
+        if (items.itemCount == 0) return
         val first = listState.firstVisibleItemIndex
         // Fully visible rows only: the last one on screen is usually cut off.
         val fullyVisible = listState.layoutInfo.visibleItemsInfo.count { it.offset + it.size <= listState.layoutInfo.viewportEndOffset }.coerceAtLeast(1)
@@ -176,29 +178,32 @@ fun GuideScreen() {
             state.row >= first + fullyVisible -> state.row - fullyVisible + 1
             else -> return
         }
-        scope.launch { listState.scrollToItem(target.coerceAtLeast(0)) }
+        scope.launch {
+            val rows = items.itemCount
+            if (rows > 0) listState.scrollToItem(target.coerceIn(0, rows - 1))
+        }
     }
 
     // An empty group (no favourites yet, Recent cleared, a group gone after a refresh) still gets the
     // focus, so the remote works: Left opens the groups, OK and Menu respond.
     val loadedEmpty = ready && items.itemCount == 0 &&
         items.loadState.refresh is androidx.paging.LoadState.NotLoading && items.loadState.append.endOfPaginationReached
-    LaunchedEffect(loadedEmpty, category) {
+    LaunchedEffect(loadedEmpty, category, screenActive) {
         if (loadedEmpty && !initialised) {
             initialised = true
-            if (side == SideNav.GRID) focusSoon(gridFocus)
+            if (screenActive && side == SideNav.GRID) focusSoon(gridFocus)
         }
     }
 
     // Open on the playing channel with the programme on air focused.
-    LaunchedEffect(ready, items.itemCount, category) {
+    LaunchedEffect(ready, items.itemCount, category, screenActive) {
         if (!ready || items.itemCount == 0 || initialised) return@LaunchedEffect
         val row = vm.initialRow.coerceIn(0, items.itemCount - 1)
         state.focusRow(row, rowProgrammes(row))
         listState.scrollToItem((row - 2).coerceAtLeast(0))
         initialised = true
         tick++
-        if (side == SideNav.GRID) focusSoon(gridFocus) // while browsing groups the focus stays there
+        if (screenActive && side == SideNav.GRID) focusSoon(gridFocus) // while browsing groups the focus stays there
     }
 
     // Load programmes for the rows on screen and the window being shown. Keyed on the rows' guide
@@ -226,14 +231,22 @@ fun GuideScreen() {
     // Holding Up/Down steps on its own, faster the longer it is held (same pace as the timeshift
     // panel). The remote's uneven repeats were what made a long scroll stutter. At the top the
     // hold just stops (a single Up there goes to the tabs, but a hold shouldn't jump into them).
-    val guideHold = remember { HoldStepper { delta ->
+    val guideHold = remember(items) { HoldStepper { delta ->
         val rows = items.itemCount
+        // A held key can outlive a paging refresh: never clamp to 0..-1.
+        val target = state.targetRow(delta, rows) ?: return@HoldStepper
         if (delta < 0 && state.row == 0) return@HoldStepper
         state.keepUpWith(System.currentTimeMillis(), rowProgrammes(state.row))
-        state.moveRow(delta, rows, rowProgrammes((state.row + delta).coerceIn(0, rows - 1)))
+        state.moveRow(delta, rows, rowProgrammes(target))
         keepRowVisible()
         tick++
     } }
+    LaunchedEffect(items.itemCount, side, screenActive) {
+        if (items.itemCount == 0 || side != SideNav.GRID || !screenActive) guideHold.stop()
+    }
+    androidx.compose.runtime.DisposableEffect(guideHold) {
+        onDispose { guideHold.stop() }
+    }
 
     fun openSheet() {
         val pid = playlist?.id ?: return
@@ -334,6 +347,26 @@ fun GuideScreen() {
     }
 
     fun handleKey(native: AndroidKeyEvent): Boolean {
+        if (!screenActive) return true
+        if (items.itemCount == 0) {
+            // Keep the side menu accessible even while channels have not arrived.
+            guideHold.stop()
+            if (native.keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT) {
+                if (native.action == AndroidKeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+                    tabsFocused = false
+                    listView = false
+                    side = SideNav.GROUPS
+                }
+                return true
+            }
+            if (native.keyCode in listOf(
+                    AndroidKeyEvent.KEYCODE_DPAD_UP, AndroidKeyEvent.KEYCODE_DPAD_DOWN,
+                    AndroidKeyEvent.KEYCODE_DPAD_RIGHT, AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+                    AndroidKeyEvent.KEYCODE_ENTER, AndroidKeyEvent.KEYCODE_CHANNEL_UP,
+                    AndroidKeyEvent.KEYCODE_CHANNEL_DOWN, AndroidKeyEvent.KEYCODE_PAGE_UP,
+                    AndroidKeyEvent.KEYCODE_PAGE_DOWN, AndroidKeyEvent.KEYCODE_GUIDE,
+                )) return true
+        }
         if (tabsFocused || listView) return handleListKey(native)
         // Left on the programme on air opens the groups column; a long Left (or Left elsewhere) moves in time.
         if (native.keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT) {
@@ -381,9 +414,9 @@ fun GuideScreen() {
             AndroidKeyEvent.KEYCODE_DPAD_UP -> if (native.repeatCount == 0) { if (state.row == 0) tabsFocused = true else guideHold.start(-1, scope) }
             AndroidKeyEvent.KEYCODE_DPAD_DOWN -> if (native.repeatCount == 0) guideHold.start(+1, scope)
             AndroidKeyEvent.KEYCODE_CHANNEL_UP, AndroidKeyEvent.KEYCODE_PAGE_UP ->
-                visibleRows().let { n -> state.moveRow(-n, rows, rowProgrammes((state.row - n).coerceAtLeast(0))) }
+                visibleRows().let { n -> state.targetRow(-n, rows)?.let { target -> state.moveRow(-n, rows, rowProgrammes(target)) } }
             AndroidKeyEvent.KEYCODE_CHANNEL_DOWN, AndroidKeyEvent.KEYCODE_PAGE_DOWN ->
-                visibleRows().let { n -> state.moveRow(n, rows, rowProgrammes((state.row + n).coerceAtMost(rows - 1))) }
+                visibleRows().let { n -> state.targetRow(n, rows)?.let { target -> state.moveRow(n, rows, rowProgrammes(target)) } }
             AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> state.moveTime(+1, rowProgrammes(state.row))
             AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD, AndroidKeyEvent.KEYCODE_MEDIA_NEXT -> state.jumpHours(2, rowProgrammes(state.row))
             AndroidKeyEvent.KEYCODE_MEDIA_REWIND, AndroidKeyEvent.KEYCODE_MEDIA_PREVIOUS -> state.jumpHours(-2, rowProgrammes(state.row))
@@ -418,7 +451,9 @@ fun GuideScreen() {
             }
         }
     }
-    LaunchedEffect(details, side, sheet) { if (details == null && sheet == null && side == SideNav.GRID && initialised) focusSoon(gridFocus) }
+    LaunchedEffect(details, side, sheet, screenActive) {
+        if (screenActive && details == null && sheet == null && side == SideNav.GRID && initialised) focusSoon(gridFocus)
+    }
     // The group browsed to is saved once the groups column closes (not on every move).
     LaunchedEffect(side) { if (side == SideNav.GRID) vm.rememberGroup() }
 
@@ -519,7 +554,7 @@ fun GuideScreen() {
         BoxWithConstraints(
             Modifier.fillMaxWidth().weight(1f - top).padding(horizontal = 12.dp)
                 // One holder takes the keys for the grid and "This channel" alike (the guide's own key handling).
-                .focusRequester(gridFocus).focusable().onKeyEvent { handleKey(it.nativeKeyEvent) },
+                .focusRequester(gridFocus).focusable(enabled = screenActive).onKeyEvent { handleKey(it.nativeKeyEvent) },
         ) {
             val stripWidth = maxWidth - GUIDE_CHANNEL_WIDTH
             val viewStart = withTick(tick) { state.viewStartMs }

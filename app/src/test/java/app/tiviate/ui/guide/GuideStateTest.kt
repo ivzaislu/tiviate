@@ -107,6 +107,21 @@ class GuideStateTest {
     }
 
     @Test
+    fun rowNavigationSurvivesEmptyAndShrinkingPagingLists() {
+        val s = state()
+        s.focusRow(8, emptyList())
+        assertNull(s.targetRow(+1, 0))
+        assertNull(s.targetRow(-1, 0))
+        s.moveRow(+1, 0, emptyList())
+        assertEquals(8, s.row)
+        assertEquals(0, s.targetRow(+1, 1))
+        assertEquals(1, s.targetRow(-1, 2))
+        s.moveRow(-1, 2, emptyList())
+        assertEquals(1, s.row)
+        assertEquals(0, s.targetRow(-1, 2))
+    }
+
+    @Test
     fun rightMovesToNextProgrammeAndScrolls() {
         val s = state(now = t10 + 10 * min)
         val row = listOf(p(t10, t10 + hour, "A"), p(t10 + hour, t10 + 90 * min, "B"), p(t10 + 90 * min, t10 + 3 * hour, "C"))

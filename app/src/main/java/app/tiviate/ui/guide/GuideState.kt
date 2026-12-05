@@ -59,9 +59,12 @@ class GuideState(
         focused = blockAt(programmesInRow, focusTimeMs)
     }
 
+    /** No destination exists while paging refreshes or the selected group is empty. */
+    fun targetRow(delta: Int, rows: Int): Int? =
+        if (rows <= 0) null else (row.toLong() + delta).coerceIn(0L, rows.toLong() - 1).toInt()
+
     fun moveRow(delta: Int, rows: Int, programmesInRow: List<ProgrammeEntity>) {
-        if (rows <= 0) return
-        row = (row + delta).coerceIn(0, rows - 1)
+        row = targetRow(delta, rows) ?: return
         focused = blockAt(programmesInRow, focusTimeMs)
     }
 

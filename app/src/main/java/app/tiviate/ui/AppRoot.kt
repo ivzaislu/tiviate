@@ -208,7 +208,7 @@ fun AppRoot() {
             LaunchedEffect(dialogOpen) {
                 if (wasOpen && !dialogOpen) {
                     for (i in 0 until 10) {
-                        if (runCatching { screensFocus.requestFocus() }.isSuccess) break
+                        if (runCatching { screensFocus.requestFocus() }.getOrDefault(false)) break
                         kotlinx.coroutines.delay(16)
                     }
                 }
@@ -225,7 +225,7 @@ fun AppRoot() {
                     .then(if (formFactor != FormFactor.TV && !immersive) Modifier.safeDrawingPadding() else Modifier),
             ) {
             // The restore question takes Back over the screens behind it (GitHub #45): theirs give way while it is up.
-            androidx.compose.runtime.CompositionLocalProvider(LocalScreenActive provides (restoreUri == null)) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalScreenActive provides (restoreUri == null && !crashOffer)) {
             when (val screen = nav.current) {
                 Screen.Loading -> Unit
                 Screen.Welcome -> WelcomeScreen()
@@ -277,7 +277,10 @@ fun AppRoot() {
                     onCancel = { graph.player.pinRequest.value = null },
                 )
                 askProfile -> app.tiviate.ui.profiles.ProfilePicker(onDone = { graph.askProfile.value = false })
-                crashOffer -> app.tiviate.ui.player.ChoiceDialog(
+                crashOffer -> {
+                    // Back must dismiss the crash prompt, not navigate or exit the underlying screen.
+                    BackHandler { crashOffer = false; app.tiviate.data.Logs.forgetCrash(appContext.filesDir) }
+                    app.tiviate.ui.player.ChoiceDialog(
                     t("Tiviate closed unexpectedly last time"),
                     listOfNotNull(
                         // With the relay running: straight to the developer, now or every time (owner, 4 Dec 2026).
@@ -300,7 +303,8 @@ fun AppRoot() {
                     ),
                     message = t("A report helps fix it. Logins are taken out of it, and you choose where it goes."),
                     tag = "crash_offer", onDismiss = { crashOffer = false; app.tiviate.data.Logs.forgetCrash(appContext.filesDir) },
-                )
+                    )
+                }
                 grownUpsOnly -> app.tiviate.ui.components.PinDialog(t("This is for grown-ups. Enter the PIN"), onPin = ::unlock, onCancel = { nav.back() })
                 settingsLocked -> app.tiviate.ui.components.PinDialog(t("Enter the PIN to open Settings"), onPin = ::unlock, onCancel = { nav.back() })
                 // A restore replaces the settings: with Settings locked, the PIN comes first.
