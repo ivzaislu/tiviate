@@ -86,6 +86,35 @@ class MigrationTest {
         }
     }
 
+    /** v9: adding Stalker VOD metadata must preserve old Xtream rows and their numeric keys. */
+    @Test
+    fun xtreamLibrarySurvivesTheStalkerUpgrade() {
+        val v8 = "migration-v8-test.db"
+        helper.createDatabase(v8, 8).apply {
+            execSQL("INSERT INTO movie (playlistId, streamId, name, extension, sortIndex, syncStamp) VALUES (1, 21, 'Film', 'mp4', 0, 5)")
+            execSQL("INSERT INTO series (playlistId, seriesId, name, sortIndex, syncStamp) VALUES (1, 31, 'Series', 0, 5)")
+            execSQL("INSERT INTO watch_progress (playlistId, itemKey, title, positionMs, durationMs, updatedAt) VALUES (1, 'movie:21', 'Film', 1234, 5000, 5)")
+            close()
+        }
+        val db = helper.runMigrationsAndValidate(v8, 9, true, Migrations.MIGRATION_8_9)
+        db.query("SELECT streamId, name, portalId, portalCommand FROM movie").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(21L, c.getLong(0))
+            assertEquals("Film", c.getString(1))
+            assertTrue(c.isNull(2) && c.isNull(3))
+        }
+        db.query("SELECT seriesId, portalId, portalLegacy FROM series").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(31L, c.getLong(0))
+            assertTrue(c.isNull(1) && c.isNull(2))
+        }
+        db.query("SELECT positionMs FROM watch_progress WHERE itemKey = 'movie:21'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(1234L, c.getLong(0))
+        }
+        db.close()
+    }
+
     @Test
     fun version1DataSurvivesEveryUpgrade() {
         helper.createDatabase(name, 1).apply {

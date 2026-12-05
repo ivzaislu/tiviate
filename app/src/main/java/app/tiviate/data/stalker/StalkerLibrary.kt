@@ -13,15 +13,13 @@ import java.nio.ByteBuffer
 import java.security.MessageDigest
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import okhttp3.OkHttpClient
 
 /**
  * Adapts the Stalker catalogue to Tiviate's existing library and watch-progress keys.
  * The portal protocol and legacy/season episode handling are based on Tuneline
  * (nishankk18/tuneline, StalkerClient.kt, GPL-3.0). The original string ID is retained.
  */
-internal class StalkerLibrary(http: OkHttpClient) {
-    private val client = StalkerPortal(http)
+internal class StalkerLibrary(private val client: StalkerPortal) {
 
     data class Catalog(val movies: List<MovieEntity>, val series: List<SeriesEntity>)
 
@@ -34,8 +32,9 @@ internal class StalkerLibrary(http: OkHttpClient) {
         val movies = ArrayList<MovieEntity>()
         val series = ArrayList<SeriesEntity>()
         for ((position, item) in items.withIndex()) {
-            val category = categories[item.categoryId]
-            val sort = ((ranks[item.categoryId] ?: ranks.size).toLong() * 1_000_000 + position).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            val command = item.command
+            val category = item.categoryId?.let(categories::get)
+            val sort = ((item.categoryId?.let(ranks::get) ?: ranks.size).toLong() * 1_000_000 + position).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
             val poster = client.artwork(portal, mac, item.poster)
             if (type == "series" || item.isSeries || item.episodeNumbers.isNotEmpty()) {
                 val legacy = type == "vod"
@@ -45,10 +44,10 @@ internal class StalkerLibrary(http: OkHttpClient) {
                     sort, stamp, portalId = item.id, portalCommand = item.command,
                     portalLegacy = legacy, portalEpisodes = item.episodeNumbers.joinToString(","),
                 )
-            } else if (!item.command.isNullOrBlank()) {
+            } else if (!command.isNullOrBlank()) {
                 movies += MovieEntity(
                     p.id, stableId("movie", item.id), item.name ?: "Film ${item.id}", category, poster,
-                    item.rating, extension(item.command), null, sort, stamp, item.id, item.command,
+                    item.rating, extension(command), null, sort, stamp, item.id, command,
                     item.description, item.genre, item.year,
                 )
             }
@@ -108,15 +107,24 @@ internal class StalkerLibrary(http: OkHttpClient) {
     /** Stop on repeated pages rather than loop forever or silently delete a partial catalogue. */
     private suspend fun pages(fetch: (Int) -> StalkerVodPage): List<StalkerVodItem> {
         val result = LinkedHashMap<String, StalkerVodItem>()
+        var total: Int? = null
         for (page in 1..MAX_PAGES) {
             currentCoroutineContext().ensureActive()
             val response = fetch(page)
+            if (response.totalItems != null) total = response.totalItems
             val before = result.size
             response.items.forEach { result[it.id] = it }
-            val more = response.hasMore(page)
-            if (page > 1 && result.size == before && response.items.isNotEmpty()) throw SyncException("The portal repeated a VOD page")
-            if (more && result.size == before) throw SyncException("The portal returned an incomplete VOD catalogue")
-            if (!more) return result.values.toList()
+            val expected = total
+            if (expected != null && expected <= result.size) return result.values.toList()
+            if (response.items.isEmpty()) {
+                if (expected != null && result.size < expected) throw SyncException("The portal returned an incomplete VOD catalogue")
+                return result.values.toList()
+            }
+            if (result.size == before) throw SyncException("The portal repeated a VOD page")
+            // If the server publishes a total, count unique IDs rather than assuming a short final page's size
+            // was the size of all earlier pages. Without a total, continue only if it publishes a full page size.
+            val size = response.maxPageItems?.takeIf { it > 0 }
+            if (expected == null && (size == null || response.items.size < size)) return result.values.toList()
         }
         throw SyncException("Too many Stalker VOD pages")
     }

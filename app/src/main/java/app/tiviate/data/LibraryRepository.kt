@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import app.tiviate.core.xtream.XtreamCredentials
 import app.tiviate.data.stalker.StalkerLinks
 import app.tiviate.data.stalker.StalkerLibrary
+import app.tiviate.data.stalker.StalkerPortal
 import app.tiviate.core.xtream.XtreamDetails
 import app.tiviate.core.xtream.XtreamEpisode
 import app.tiviate.core.xtream.XtreamSeriesInfo
@@ -56,7 +57,7 @@ data class VodPlay(
 data class Resume(val progress: WatchProgressEntity, val next: VodPlay? = null)
 
 /** Movies & Series of Xtream accounts: details and episodes on demand, and where the viewer stopped. */
-class LibraryRepository(private val db: TiviateDatabase, private val http: OkHttpClient) {
+class LibraryRepository(private val db: TiviateDatabase, private val http: OkHttpClient, private val stalker: StalkerPortal = StalkerPortal(http)) {
 
     fun count(playlistId: Long) = db.vod().libraryCount(playlistId)
 
@@ -74,7 +75,7 @@ class LibraryRepository(private val db: TiviateDatabase, private val http: OkHtt
     suspend fun seriesInfo(p: PlaylistEntity, seriesId: Long, client: OkHttpClient = http): XtreamSeriesInfo = withContext(Dispatchers.IO) {
         if (p.type == PlaylistType.STALKER) {
             val series = requireNotNull(db.vod().seriesItem(p.id, seriesId))
-            return@withContext StalkerLibrary(client).seriesInfo(p, series)
+            return@withContext StalkerLibrary(stalker).seriesInfo(p, series)
         }
         client.getOrThrow(XtreamUrls.api(creds(p), "get_series_info") + "&series_id=$seriesId", p.userAgent, "Series").use { XtreamVodJson.seriesInfo(it.body.source()) }
     }
@@ -153,7 +154,7 @@ class LibraryRepository(private val db: TiviateDatabase, private val http: OkHtt
         val playlist = db.playlists().get(p.playlistId) ?: return null
         val series = db.vod().seriesItem(p.playlistId, p.seriesId ?: return null) ?: return null
         // A new login or user agent changes the links: asked again.
-        val key = "${p.playlistId}:${series.seriesId}:${p.itemKey}:${series.lastModified}:${libraryCreds(playlist).hashCode()}:${playlist.url}:${playlist.xtreamUser}:${playlist.userAgent}"
+        val key = "${p.playlistId}:${series.seriesId}:${p.itemKey}:${series.lastModified}:${libraryCreds(playlist).hashCode()}:${listOf(playlist.url, playlist.xtreamUser).hashCode()}:${playlist.userAgent}"
         return NextUpAsk(playlist, series, p.itemKey, key)
     }
 

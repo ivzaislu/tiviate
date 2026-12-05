@@ -103,6 +103,21 @@ object StalkerVodJson {
         categories
     }.getOrNull()
 
+    /** VOD create_link can return either a command object or a bare string. */
+    fun link(src: BufferedSource): String? = runCatching {
+        val r = reader(src)
+        var cmd: String? = null
+        obj(r) { name ->
+            if (name != "js") false else {
+                if (r.peek() == JsonReader.Token.BEGIN_OBJECT) {
+                    obj(r) { field -> if (field == "cmd") { cmd = string(r); true } else false }
+                } else cmd = string(r)
+                true
+            }
+        }
+        cmd?.let(StalkerUrls::streamUrl)
+    }.getOrNull()
+
     private fun flag(r: JsonReader): Boolean = when (r.peek()) {
         JsonReader.Token.BOOLEAN -> r.nextBoolean()
         else -> string(r)?.lowercase() in setOf("1", "true", "yes")

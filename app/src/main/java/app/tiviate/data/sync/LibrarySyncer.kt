@@ -10,6 +10,7 @@ import app.tiviate.data.db.MovieEntity
 import app.tiviate.data.db.PlaylistEntity
 import app.tiviate.data.db.PlaylistType
 import app.tiviate.data.stalker.StalkerLibrary
+import app.tiviate.data.stalker.StalkerPortal
 import app.tiviate.data.db.SeriesEntity
 import app.tiviate.data.db.TiviateDatabase
 import java.util.concurrent.TimeUnit
@@ -29,6 +30,7 @@ class LibrarySyncer(
     private val db: TiviateDatabase,
     private val http: OkHttpClient,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val stalker: StalkerPortal = StalkerPortal(http),
 ) {
     private val _problems = MutableStateFlow<Map<Long, String>>(emptyMap())
     /** Why the last load of a playlist's films or series failed (shown on an empty Movies & Series tab). */
@@ -74,7 +76,7 @@ class LibrarySyncer(
 
     /** Stage each Stalker catalogue before writing it: a failed page cannot remove the old list. */
     private suspend fun syncStalker(p: PlaylistEntity, stamp: Long): Int {
-        val adapter = StalkerLibrary(slow)
+        val adapter = StalkerLibrary(stalker)
         var failure: Exception? = null
         var count = 0
         suspend fun attempt(block: suspend () -> Unit) {

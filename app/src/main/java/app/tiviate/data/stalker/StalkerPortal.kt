@@ -92,7 +92,7 @@ class StalkerPortal(private val http: OkHttpClient, private val zone: () -> Stri
         require(episode == null || episode > 0)
         val query = "type=vod&action=create_link&cmd=${enc(cmd)}&series=${episode ?: ""}" +
             "&forced_storage=undefined&disable_ad=0&download=0"
-        return call(portal, mac, userAgent, query, StalkerJson::link)
+        return call(portal, mac, userAgent, query, StalkerVodJson::link)
     }
 
     /** [query] with the session's token; when the answer reads as nothing (an expired token), once more after a new handshake. */
@@ -133,6 +133,7 @@ class StalkerPortal(private val http: OkHttpClient, private val zone: () -> Stri
             .apply { if (token != null) header("Authorization", "Bearer $token") }
             .build()
         http.newCall(request).execute().use { r ->
+            if (r.code == 401 || r.code == 403) return null // renew the session once in call()
             if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
             return read(r.body.source())
         }
@@ -163,7 +164,9 @@ object StalkerLinks {
     /** The playlist id and the command of a stored link; null for any other link. */
     fun parse(link: String): Pair<Long, String>? {
         if (!link.startsWith("$SCHEME://")) return null
-        val id = link.removePrefix("$SCHEME://").substringBefore('/').toLongOrNull() ?: return null
+        val rest = link.removePrefix("$SCHEME://")
+        val id = rest.substringBefore('/').toLongOrNull() ?: return null
+        if (rest.substringAfter('/').substringBefore('?') !in listOf("live", "live.m3u8")) return null
         val cmd = link.substringAfter("?cmd=", "").ifEmpty { return null }
         return id to java.net.URLDecoder.decode(cmd, "UTF-8")
     }
