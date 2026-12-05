@@ -3,6 +3,8 @@ package app.tiviate.data.stalker
 import app.tiviate.core.stalker.StalkerChannel
 import app.tiviate.core.stalker.StalkerJson
 import app.tiviate.core.stalker.StalkerUrls
+import app.tiviate.core.stalker.StalkerVodJson
+import app.tiviate.core.stalker.StalkerVodPage
 import app.tiviate.data.sync.SyncException
 import java.io.IOException
 import java.net.URLEncoder
@@ -40,6 +42,48 @@ class StalkerPortal(private val http: OkHttpClient, private val zone: () -> Stri
             }
         }.getOrNull()
         return made ?: StalkerUrls.streamUrl(cmd)?.takeUnless { "//localhost" in it }
+    }
+
+    /** VOD and series categories; kept separate from the live-TV catalogue. */
+    fun vodCategories(portal: String, mac: String, userAgent: String?, type: String): Map<String, String> {
+        require(type == "vod" || type == "series")
+        return call(portal, mac, userAgent, "type=$type&action=get_categories", StalkerVodJson::categories)
+            ?: throw SyncException("The portal did not return VOD categories")
+    }
+
+    /** Fetch a single catalogue, season or episode page, preserving portal IDs. */
+    fun vodPage(
+        portal: String, mac: String, userAgent: String?, type: String, page: Int = 1,
+        categoryId: String? = null, movieId: String? = null, seasonId: String? = null,
+        search: String? = null,
+    ): StalkerVodPage {
+        require(type == "vod" || type == "series")
+        require(page > 0)
+        val params = linkedMapOf("type" to type, "action" to "get_ordered_list", "p" to page.toString())
+        if (movieId == null) {
+            params["category"] = categoryId ?: "*"
+            params["genre"] = "*"
+            params["sortby"] = "added"
+            params["fav"] = "0"
+            if (!search.isNullOrBlank()) params["search"] = search
+        } else {
+            params["movie_id"] = movieId
+            if (type == "series") {
+                params["season_id"] = seasonId ?: "0"
+                params["episode_id"] = "0"
+            }
+        }
+        val query = params.entries.joinToString("&") { "${it.key}=${enc(it.value)}" }
+        return call(portal, mac, userAgent, query, StalkerVodJson::page)
+            ?: throw SyncException("The portal did not return a VOD page")
+    }
+
+    /** Resolve at play time; old portals use the series parameter for numbered episodes. */
+    fun vodLink(portal: String, mac: String, cmd: String, userAgent: String?, episode: Int? = null): String? {
+        require(episode == null || episode > 0)
+        val query = "type=vod&action=create_link&cmd=${enc(cmd)}&series=${episode ?: ""}" +
+            "&forced_storage=undefined&disable_ad=0&download=0"
+        return call(portal, mac, userAgent, query, StalkerJson::link)
     }
 
     /** [query] with the session's token; when the answer reads as nothing (an expired token), once more after a new handshake. */
