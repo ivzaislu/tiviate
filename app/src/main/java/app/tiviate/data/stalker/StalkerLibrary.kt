@@ -1,0 +1,137 @@
+package app.tiviate.data.stalker
+
+import app.tiviate.core.stalker.StalkerVodItem
+import app.tiviate.core.stalker.StalkerVodPage
+import app.tiviate.core.xtream.XtreamDetails
+import app.tiviate.core.xtream.XtreamEpisode
+import app.tiviate.core.xtream.XtreamSeriesInfo
+import app.tiviate.data.db.MovieEntity
+import app.tiviate.data.db.PlaylistEntity
+import app.tiviate.data.db.SeriesEntity
+import app.tiviate.data.sync.SyncException
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import okhttp3.OkHttpClient
+
+/**
+ * Adapts the Stalker catalogue to Tiviate's existing library and watch-progress keys.
+ * The portal protocol and legacy/season episode handling are based on Tuneline
+ * (nishankk18/tuneline, StalkerClient.kt, GPL-3.0). The original string ID is retained.
+ */
+internal class StalkerLibrary(http: OkHttpClient) {
+    private val client = StalkerPortal(http)
+
+    data class Catalog(val movies: List<MovieEntity>, val series: List<SeriesEntity>)
+
+    suspend fun catalog(p: PlaylistEntity, type: String, stamp: Long): Catalog {
+        val portal = requireNotNull(p.url)
+        val mac = requireNotNull(p.xtreamUser)
+        val categories = client.vodCategories(portal, mac, p.userAgent, type)
+        val ranks = categories.keys.withIndex().associate { it.value to it.index }
+        val items = pages { page -> client.vodPage(portal, mac, p.userAgent, type, page) }
+        val movies = ArrayList<MovieEntity>()
+        val series = ArrayList<SeriesEntity>()
+        for ((position, item) in items.withIndex()) {
+            val category = categories[item.categoryId]
+            val sort = ((ranks[item.categoryId] ?: ranks.size).toLong() * 1_000_000 + position).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            val poster = client.artwork(portal, mac, item.poster)
+            if (type == "series" || item.isSeries || item.episodeNumbers.isNotEmpty()) {
+                val legacy = type == "vod"
+                series += SeriesEntity(
+                    p.id, stableId(if (legacy) "legacy" else "series", item.id),
+                    item.name ?: "Series ${item.id}", category, poster, item.description, item.rating, item.genre, item.year,
+                    sort, stamp, portalId = item.id, portalCommand = item.command,
+                    portalLegacy = legacy, portalEpisodes = item.episodeNumbers.joinToString(","),
+                )
+            } else if (!item.command.isNullOrBlank()) {
+                movies += MovieEntity(
+                    p.id, stableId("movie", item.id), item.name ?: "Film ${item.id}", category, poster,
+                    item.rating, extension(item.command), null, sort, stamp, item.id, item.command,
+                    item.description, item.genre, item.year,
+                )
+            }
+        }
+        if (movies.map { it.streamId }.toSet().size != movies.size || series.map { it.seriesId }.toSet().size != series.size) {
+            throw SyncException("Duplicate Stalker library keys")
+        }
+        return Catalog(movies, series)
+    }
+
+    suspend fun seriesInfo(p: PlaylistEntity, series: SeriesEntity): XtreamSeriesInfo {
+        val portal = requireNotNull(p.url)
+        val mac = requireNotNull(p.xtreamUser)
+        val id = requireNotNull(series.portalId)
+        val episodes = ArrayList<XtreamEpisode>()
+        fun add(row: StalkerVodItem?, season: Int, number: Int, command: String?, numberParam: Int?, key: String) {
+            if (command.isNullOrBlank()) return
+            episodes += XtreamEpisode(
+                stableId("episode:${series.seriesId}:$season", key), season, number,
+                row?.name?.takeIf { numberParam == null } ?: "Episode $number", extension(command),
+                row?.description, client.artwork(portal, mac, row?.poster) ?: series.cover, null,
+                portalCommand = command, portalSeriesNumber = numberParam,
+            )
+        }
+        if (series.portalLegacy == true) {
+            val stored = series.portalEpisodes.orEmpty().split(',').mapNotNull { it.toIntOrNull()?.takeIf { n -> n > 0 } }
+            val row = if (stored.isEmpty() || series.portalCommand.isNullOrBlank()) {
+                pages { page -> client.vodPage(portal, mac, p.userAgent, "vod", page, movieId = id) }.firstOrNull { it.id == id }
+            } else null
+            val numbers = row?.episodeNumbers?.takeIf { it.isNotEmpty() } ?: stored
+            val command = row?.command ?: series.portalCommand
+            numbers.forEach { number -> add(null, 1, number, command, number, "legacy:$number") }
+        } else {
+            val seasons = pages { page -> client.vodPage(portal, mac, p.userAgent, "series", page, movieId = id) }
+            for ((index, season) in seasons.withIndex()) {
+                val n = season.seasonNumber ?: numberIn(season.name) ?: index + 1
+                if (season.episodeNumbers.isNotEmpty() && !season.command.isNullOrBlank()) {
+                    season.episodeNumbers.forEach { number -> add(null, n, number, season.command, number, "${season.id}:$number") }
+                } else {
+                    val rows = pages { page ->
+                        client.vodPage(portal, mac, p.userAgent, "series", page, movieId = id, seasonId = season.id)
+                    }
+                    rows.forEachIndexed { i, row ->
+                        val number = row.episodeNumber ?: numberIn(row.name) ?: i + 1
+                        add(row, n, number, row.command, null, "${season.id}:${row.id}")
+                    }
+                }
+            }
+        }
+        if (episodes.map { it.id }.toSet().size != episodes.size) throw SyncException("Duplicate Stalker episode keys")
+        return XtreamSeriesInfo(
+            XtreamDetails(plot = series.plot, genre = series.genre, year = series.year, rating = series.rating),
+            episodes.sortedWith(compareBy({ it.season }, { it.episode })),
+        )
+    }
+
+    /** Stop on repeated pages rather than loop forever or silently delete a partial catalogue. */
+    private suspend fun pages(fetch: (Int) -> StalkerVodPage): List<StalkerVodItem> {
+        val result = LinkedHashMap<String, StalkerVodItem>()
+        for (page in 1..MAX_PAGES) {
+            currentCoroutineContext().ensureActive()
+            val response = fetch(page)
+            val before = result.size
+            response.items.forEach { result[it.id] = it }
+            val more = response.hasMore(page)
+            if (page > 1 && result.size == before && response.items.isNotEmpty()) throw SyncException("The portal repeated a VOD page")
+            if (more && result.size == before) throw SyncException("The portal returned an incomplete VOD catalogue")
+            if (!more) return result.values.toList()
+        }
+        throw SyncException("Too many Stalker VOD pages")
+    }
+
+    companion object {
+        private const val MAX_PAGES = 10_000
+        private val digits = Regex("[0-9]+")
+        private fun numberIn(name: String?): Int? = name?.let { digits.find(it)?.value?.toIntOrNull() }
+        private fun extension(command: String): String =
+            command.substringBefore('?').substringAfterLast('.', "").lowercase().takeIf { it in setOf("mp4", "mkv", "ts", "m3u8", "mpg", "avi", "webm") } ?: "mp4"
+
+        /** Stable local 63-bit keys let existing Room queries, favourites and progress stay compatible. */
+        fun stableId(kind: String, opaque: String): Long {
+            val bytes = MessageDigest.getInstance("SHA-256").digest("$kind\u0000$opaque".toByteArray(Charsets.UTF_8))
+            return (ByteBuffer.wrap(bytes).long and Long.MAX_VALUE).coerceAtLeast(1L)
+        }
+    }
+}

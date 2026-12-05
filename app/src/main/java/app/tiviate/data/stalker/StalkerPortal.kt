@@ -10,6 +10,7 @@ import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okio.BufferedSource
 
@@ -76,6 +77,14 @@ class StalkerPortal(private val http: OkHttpClient, private val zone: () -> Stri
         val query = params.entries.joinToString("&") { "${it.key}=${enc(it.value)}" }
         return call(portal, mac, userAgent, query, StalkerVodJson::page)
             ?: throw SyncException("The portal did not return a VOD page")
+    }
+
+    /** Resolve artwork relative to the API actually selected by the handshake. */
+    fun artwork(portal: String, mac: String, path: String?): String? {
+        if (path.isNullOrBlank()) return null
+        val endpoint = sessions["$portal|$mac"]?.endpoint ?: StalkerUrls.endpoints(portal).firstOrNull() ?: return null
+        val base = endpoint.substringBeforeLast('/').removeSuffix("/server") + "/"
+        return base.toHttpUrlOrNull()?.resolve(path)?.toString()
     }
 
     /** Resolve at play time; old portals use the series parameter for numbered episodes. */
@@ -157,6 +166,26 @@ object StalkerLinks {
         val id = link.removePrefix("$SCHEME://").substringBefore('/').toLongOrNull() ?: return null
         val cmd = link.substringAfter("?cmd=", "").ifEmpty { return null }
         return id to java.net.URLDecoder.decode(cmd, "UTF-8")
+    }
+
+    data class VodRef(val playlistId: Long, val command: String, val episode: Int?)
+
+    /** Separate VOD path prevents a movie command being sent to the live-TV create_link API. */
+    fun vodOf(playlistId: Long, command: String, episode: Int? = null): String {
+        val hls = StalkerUrls.streamUrl(command)?.substringBefore('?')?.endsWith(".m3u8", true) == true || "extension=m3u8" in command
+        return "$SCHEME://$playlistId/${if (hls) "vod.m3u8" else "vod"}?cmd=" + URLEncoder.encode(command, "UTF-8") +
+            (episode?.let { "&episode=$it" } ?: "")
+    }
+
+    fun parseVod(link: String): VodRef? {
+        if (!link.startsWith("$SCHEME://")) return null
+        val rest = link.removePrefix("$SCHEME://")
+        val id = rest.substringBefore('/').toLongOrNull() ?: return null
+        if (rest.substringAfter('/').substringBefore('?') !in listOf("vod", "vod.m3u8")) return null
+        val raw = link.substringAfter("?cmd=", "").substringBefore('&').takeIf { it.isNotBlank() } ?: return null
+        val command = runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrNull() ?: return null
+        val episode = link.substringAfter("&episode=", "").toIntOrNull()?.takeIf { it > 0 }
+        return VodRef(id, command, episode)
     }
 
     @Volatile var resolve: (String) -> String? = { null }

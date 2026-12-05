@@ -8,6 +8,8 @@ import app.tiviate.core.xtream.XtreamVodJson
 import app.tiviate.data.LibraryRepository
 import app.tiviate.data.db.MovieEntity
 import app.tiviate.data.db.PlaylistEntity
+import app.tiviate.data.db.PlaylistType
+import app.tiviate.data.stalker.StalkerLibrary
 import app.tiviate.data.db.SeriesEntity
 import app.tiviate.data.db.TiviateDatabase
 import java.util.concurrent.TimeUnit
@@ -41,6 +43,18 @@ class LibrarySyncer(
      */
     suspend fun sync(playlistId: Long): Int = withContext(Dispatchers.IO) {
         val p = db.playlists().get(playlistId) ?: return@withContext 0
+        if (p.type == PlaylistType.STALKER) {
+            try {
+                val count = syncStalker(p, clock())
+                _problems.update { it - p.id }
+                return@withContext count
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _problems.update { it + (p.id to (e.message ?: e.javaClass.simpleName)) }
+                throw e
+            }
+        }
         val creds = LibraryRepository.libraryCreds(p) ?: run {
             // An M3U link edited away from a panel's: what the old one loaded can't be played any more.
             db.vod().deleteMovies(p.id)
@@ -56,6 +70,46 @@ class LibrarySyncer(
         if (failure is CancellationException) throw failure
         failure?.let { throw it }
         movies.getOrThrow() + series.getOrThrow()
+    }
+
+    /** Stage each Stalker catalogue before writing it: a failed page cannot remove the old list. */
+    private suspend fun syncStalker(p: PlaylistEntity, stamp: Long): Int {
+        val adapter = StalkerLibrary(slow)
+        var failure: Exception? = null
+        var count = 0
+        suspend fun attempt(block: suspend () -> Unit) {
+            try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                if (failure == null) failure = e
+            }
+        }
+        if (!p.loadMovies) db.vod().deleteMovies(p.id)
+        if (!p.loadSeries) db.vod().deleteSeries(p.id)
+        // Old portals put series in VOD, so the VOD endpoint is needed even with Movies turned off.
+        if (p.loadMovies || p.loadSeries) attempt {
+            val catalog = adapter.catalog(p, "vod", stamp)
+            db.runInTransaction {
+                if (p.loadMovies) {
+                    catalog.movies.chunked(BATCH).forEach(db.vod()::upsertMoviesBlocking)
+                    db.vod().deleteStaleMoviesBlocking(p.id, stamp)
+                    count += catalog.movies.size
+                }
+                if (p.loadSeries) {
+                    catalog.series.chunked(BATCH).forEach(db.vod()::upsertSeriesBlocking)
+                    db.vod().deleteStaleStalkerSeriesBlocking(p.id, true, stamp)
+                    count += catalog.series.size
+                }
+            }
+        }
+        if (p.loadSeries) attempt {
+            val catalog = adapter.catalog(p, "series", stamp)
+            db.runInTransaction {
+                catalog.series.chunked(BATCH).forEach(db.vod()::upsertSeriesBlocking)
+                db.vod().deleteStaleStalkerSeriesBlocking(p.id, false, stamp)
+                count += catalog.series.size
+            }
+        }
+        failure?.let { throw it }
+        return count
     }
 
     private fun syncMovies(p: PlaylistEntity, creds: XtreamCredentials, stamp: Long): Int {

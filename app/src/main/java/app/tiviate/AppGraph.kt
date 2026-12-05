@@ -62,13 +62,21 @@ class AppGraph(context: Context) {
     /** Stalker portals; their channels' links are made at play time, on the player's loading thread. */
     val stalker: app.tiviate.data.stalker.StalkerPortal by lazy { app.tiviate.data.stalker.StalkerPortal(http) }
 
+    /** Resolve on an IO/loading thread, not on the UI. Never cache the returned portal token. */
+    fun resolveStalkerLink(link: String): String? {
+        val vod = app.tiviate.data.stalker.StalkerLinks.parseVod(link)
+        val live = if (vod == null) app.tiviate.data.stalker.StalkerLinks.parse(link) else null
+        val playlistId = vod?.playlistId ?: live?.first ?: return null
+        val p = kotlinx.coroutines.runBlocking { db.playlists().get(playlistId) } ?: return null
+        if (p.type != app.tiviate.data.db.PlaylistType.STALKER) return null
+        val url = p.url ?: return null
+        val mac = p.xtreamUser ?: return null
+        return if (vod != null) stalker.vodLink(url, mac, vod.command, p.userAgent, vod.episode)
+        else stalker.link(url, mac, requireNotNull(live).second, p.userAgent)
+    }
+
     val player: PlayerController by lazy {
-        app.tiviate.data.stalker.StalkerLinks.resolve = { link ->
-            app.tiviate.data.stalker.StalkerLinks.parse(link)?.let { (playlistId, cmd) ->
-                val p = kotlinx.coroutines.runBlocking { db.playlists().get(playlistId) }
-                if (p?.url == null || p.xtreamUser == null) null else stalker.link(p.url, p.xtreamUser, cmd, p.userAgent)
-            }
-        }
+        app.tiviate.data.stalker.StalkerLinks.resolve = ::resolveStalkerLink
         PlayerController(appContext, http, settings, channels, appScope)
     }
 

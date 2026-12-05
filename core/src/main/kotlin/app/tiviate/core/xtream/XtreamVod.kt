@@ -43,6 +43,9 @@ data class XtreamEpisode(
     val durationSec: Int?,
     /** yyyy-MM-dd. */
     val airDate: String? = null,
+    /** Set only by the Stalker library adapter; Xtream episodes use their numeric provider ID. */
+    val portalCommand: String? = null,
+    val portalSeriesNumber: Int? = null,
 )
 
 /** Details shown on a film's or a series' page. */

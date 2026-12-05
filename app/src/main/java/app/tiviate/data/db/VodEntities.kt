@@ -24,6 +24,12 @@ data class MovieEntity(
     val addedAt: Long?,
     val sortIndex: Int,
     val syncStamp: Long,
+    /** Stalker identifiers and commands are opaque; the numeric streamId is a local stable key. */
+    val portalId: String? = null,
+    val portalCommand: String? = null,
+    val portalPlot: String? = null,
+    val portalGenre: String? = null,
+    val portalYear: String? = null,
 )
 
 /** A series from an Xtream account; its episodes are fetched when it is opened. */
@@ -47,6 +53,11 @@ data class SeriesEntity(
     val lastModified: Long? = null,
     val castNames: String? = null,
     val director: String? = null,
+    val portalId: String? = null,
+    val portalCommand: String? = null,
+    val portalLegacy: Boolean? = null,
+    /** Old portals list numbered episodes on the VOD row itself. */
+    val portalEpisodes: String? = null,
 )
 
 /**
@@ -117,6 +128,7 @@ interface VodDao {
 
     @Query("DELETE FROM movie WHERE playlistId = :playlistId AND syncStamp != :keep") fun deleteStaleMoviesBlocking(playlistId: Long, keep: Long): Int
     @Query("DELETE FROM series WHERE playlistId = :playlistId AND syncStamp != :keep") fun deleteStaleSeriesBlocking(playlistId: Long, keep: Long): Int
+    @Query("DELETE FROM series WHERE playlistId = :playlistId AND portalLegacy = :legacy AND syncStamp != :keep") fun deleteStaleStalkerSeriesBlocking(playlistId: Long, legacy: Boolean, keep: Long): Int
     @Query("DELETE FROM movie WHERE playlistId = :playlistId") suspend fun deleteMovies(playlistId: Long)
     @Query("DELETE FROM series WHERE playlistId = :playlistId") suspend fun deleteSeries(playlistId: Long)
 
