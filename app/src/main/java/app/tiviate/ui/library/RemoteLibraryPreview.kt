@@ -95,7 +95,8 @@ internal fun RemoteLibraryPreview(
     var rootFailed by remember(session) { mutableStateOf(false) }
     var retry by remember(session) { mutableIntStateOf(0) }
     var counts by remember(session) { mutableStateOf<Map<String, Long?>>(emptyMap()) }
-    LaunchedEffect(session, retry) {
+    LaunchedEffect(session, retry, search.isBlank()) {
+        if (search.isNotBlank()) return@LaunchedEffect
         rootFailed = false
         try {
             counts = graph.playlists.vportalCategorySnapshot(playlist.id)?.categories
@@ -171,6 +172,7 @@ private fun RemotePosterRow(
     var loading by remember(session, initial, query) { mutableStateOf(true) }
     var failed by remember(session, initial, query) { mutableStateOf(false) }
     var repeated by remember(session, initial, query) { mutableStateOf(false) }
+    var lastForwardPage by remember(session, initial, query) { mutableStateOf<Set<String>?>(null) }
     var retry by remember(session, initial, query) { mutableIntStateOf(0) }
     val rowState = rememberLazyListState()
     LaunchedEffect(session, cursor, query, retry) {
@@ -181,7 +183,16 @@ private fun RemotePosterRow(
             if (query != null && cursor == null) delay(350)
             val result = cursor?.let { session.page(it) } ?: session.search(requireNotNull(query))
             val next = result.next
-            repeated = next != null && (next.route == cursor?.route || previous.any { it?.route == next.route })
+            val identities = result.entries.mapNotNull { entry ->
+                when (entry) {
+                    is VodCatalogEntry.Category -> "category:" + entry.key
+                    is VodCatalogEntry.Title -> entry.membershipId?.let { "title:" + it }
+                        ?: entry.aliases.takeIf { it.isNotEmpty() }?.sorted()?.joinToString(":")
+                }
+            }.toSet()
+            repeated = next != null && (next.route == cursor?.route || previous.any { it?.route == next.route } ||
+                (identities.isNotEmpty() && identities == lastForwardPage))
+            lastForwardPage = null
             page = result
             rowState.scrollToItem(0)
         } catch (e: CancellationException) { throw e }
@@ -193,9 +204,10 @@ private fun RemotePosterRow(
         .filter { it.kind == kind && it.categoryPath.orEmpty() !in hidden }
     val folders = current?.entries?.filterIsInstance<VodCatalogEntry.Category>().orEmpty()
         .filter { it.cursor.categoryPath.orEmpty() !in hidden }
-    val total = current?.reportedCount ?: count
+    val total = current?.reportedCount ?: count.takeIf { cursor?.categoryKey == initial?.categoryKey }
+    val heading = cursor?.categoryPath ?: name
     Column(Modifier.fillMaxWidth().focusGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(name + (total?.let { " · $it" } ?: ""), style = TextStyle(color = Tokens.Text,
+        Text(heading + (total?.let { " · $it entries" } ?: ""), style = TextStyle(color = Tokens.Text,
             fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
         if (loading) Text(t("Loading…"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
         if (failed) ActionButton(t("Try again"), { retry++ }, tag = "remote_page_retry")
@@ -206,7 +218,7 @@ private fun RemotePosterRow(
             contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             itemsIndexed(folders) { _, folder ->
                 ActionButton(folder.title, {
-                    if (!loading && previous.size < 64) { previous = previous + listOf(cursor); cursor = folder.cursor }
+                    if (!loading && previous.size < 64) { lastForwardPage = null; previous = previous + listOf(cursor); cursor = folder.cursor }
                 })
             }
             itemsIndexed(titles) { i, title ->
@@ -217,10 +229,19 @@ private fun RemotePosterRow(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (previous.isNotEmpty()) ActionButton("Previous page", {
-                if (!loading) { cursor = previous.last(); previous = previous.dropLast(1) }
+                if (!loading) { lastForwardPage = null; cursor = previous.last(); previous = previous.dropLast(1) }
             })
             if (current?.next != null && !repeated && previous.size < 64) ActionButton("Next page", {
-                if (!loading && !failed) { previous = previous + listOf(cursor); cursor = current.next }
+                if (!loading && !failed) {
+                    lastForwardPage = current.entries.mapNotNull { entry ->
+                        when (entry) {
+                            is VodCatalogEntry.Category -> "category:" + entry.key
+                            is VodCatalogEntry.Title -> entry.membershipId?.let { "title:" + it }
+                                ?: entry.aliases.takeIf { it.isNotEmpty() }?.sorted()?.joinToString(":")
+                        }
+                    }.toSet()
+                    previous = previous + listOf(cursor); cursor = current.next
+                }
             })
         }
         if (repeated || (current != null && current.next == null && !current.endKnown) || previous.size >= 64)
