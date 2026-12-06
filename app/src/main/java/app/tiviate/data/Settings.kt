@@ -116,6 +116,8 @@ fun rememberSearch(recent: List<String>, query: String): List<String> {
 
 data class AppSettings(
     val activePlaylistId: Long? = null,
+    val moviesPlaylistId: Long? = null,
+    val seriesPlaylistId: Long? = null,
     val bufferPreset: BufferPreset = BufferPreset.MEDIUM,
     val preferSoftwareDecoder: Boolean = false,
     val tunneling: Boolean = false,
@@ -410,6 +412,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             val current = read(p)
             val next = transform(current)
             p.setOrRemove(ACTIVE_PLAYLIST, next.activePlaylistId)
+            p.setOrRemove(MOVIES_PLAYLIST, next.moviesPlaylistId)
+            p.setOrRemove(SERIES_PLAYLIST, next.seriesPlaylistId)
             p[BUFFER] = next.bufferPreset.name
             p[SOFTWARE_DECODER] = next.preferSoftwareDecoder
             p[TUNNELING] = next.tunneling
@@ -558,6 +562,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
 
     private fun read(p: Preferences) = AppSettings(
         activePlaylistId = p[ACTIVE_PLAYLIST],
+        moviesPlaylistId = p[MOVIES_PLAYLIST],
+        seriesPlaylistId = p[SERIES_PLAYLIST],
         bufferPreset = BufferPreset.fromStored(p[BUFFER]),
         preferSoftwareDecoder = p[SOFTWARE_DECODER] ?: false,
         tunneling = p[TUNNELING] ?: false,
@@ -717,6 +723,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
 
     companion object {
         private val ACTIVE_PLAYLIST = longPreferencesKey("active_playlist")
+        private val MOVIES_PLAYLIST = longPreferencesKey("movies_playlist")
+        private val SERIES_PLAYLIST = longPreferencesKey("series_playlist")
         private val BUFFER = stringPreferencesKey("buffer_preset")
         private val SOFTWARE_DECODER = booleanPreferencesKey("prefer_software_decoder")
         private val TUNNELING = booleanPreferencesKey("tunneling")

@@ -87,17 +87,13 @@ fun PhoneBottomBar(selected: PhoneTab, onHome: Boolean = false) {
             }
         }
         // Movies & Series: Xtream accounts that have them.
-        val pid by graph.settings.screenSettings.map { it.activePlaylistId }.collectAsState(initial = null)
-        val library by remember(pid) { pid?.let { graph.library.count(it) } ?: kotlinx.coroutines.flow.flowOf(0) }.collectAsState(initial = 0)
         val playlists by graph.playlists.playlists.collectAsState(initial = emptyList())
-        val source = playlists.firstOrNull { it.id == pid }
-        val hasLibrary = library > 0 || source?.let { it.type == app.tiviate.data.db.PlaylistType.STALKER || it.type == app.tiviate.data.db.PlaylistType.VPORTAL } == true
-        if ((hasLibrary && source?.loadMovies != false) || selected == PhoneTab.LIBRARY) {
+        if (app.tiviate.data.LibrarySources.eligible(playlists, false).isNotEmpty() || selected == PhoneTab.LIBRARY) {
             BarItem(Icons.Rounded.Movie, t("Movies"), selected == PhoneTab.LIBRARY, "tab_library") {
                 if (selected != PhoneTab.LIBRARY) { nav.replaceAll(Screen.Player); nav.push(Screen.Library) }
             }
         }
-        if ((hasLibrary && source?.loadSeries != false) || selected == PhoneTab.SERIES) {
+        if (app.tiviate.data.LibrarySources.eligible(playlists, true).isNotEmpty() || selected == PhoneTab.SERIES) {
             BarItem(Icons.Rounded.Tv, t("Series"), selected == PhoneTab.SERIES, "tab_series") {
                 if (selected != PhoneTab.SERIES) { nav.replaceAll(Screen.Player); nav.push(Screen.SeriesLibrary) }
             }

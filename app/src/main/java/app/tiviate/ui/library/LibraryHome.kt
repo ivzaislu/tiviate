@@ -109,10 +109,35 @@ fun LibraryScreen(seriesTab: Boolean = false) {
     val tv = LocalFormFactor.current == FormFactor.TV
     val phone = !tv && LocalFormFactor.current == FormFactor.PHONE
     val settings by graph.settings.screenSettings.collectAsStateWithLifecycle(AppSettings())
-    val pid = settings.activePlaylistId ?: return
     val playlists by graph.playlists.playlists.collectAsStateWithLifecycle(emptyList())
-    val vportal = playlists.firstOrNull { it.id == pid }?.type == app.tiviate.data.db.PlaylistType.VPORTAL
-    var home by rememberSaveable(pid) { mutableStateOf(false) }
+    val sources = app.tiviate.data.LibrarySources.eligible(playlists, seriesTab)
+    val preferred = if (seriesTab) settings.seriesPlaylistId else settings.moviesPlaylistId
+    val selected = app.tiviate.data.LibrarySources.select(playlists, seriesTab, preferred, settings.activePlaylistId)
+    val nav = LocalNavigator.current
+    if (selected == null) {
+        Column(Modifier.fillMaxSize().padding(Tokens.SafeMargin), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(t(if (seriesTab) "Series" else "Movies"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize))
+            Text(t("No playlists"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+            ActionButton(t("Settings"), { nav.push(Screen.Settings) })
+            ActionButton(t("Back"), { nav.back() })
+        }
+        return
+    }
+    val pid = selected.id
+    val scope = rememberCoroutineScope()
+    androidx.compose.runtime.key(pid, seriesTab) {
+    LibraryContent(pid, seriesTab, sources, onSource = { id ->
+        scope.launch { graph.settings.update { if (seriesTab) it.copy(seriesPlaylistId = id) else it.copy(moviesPlaylistId = id) } }
+    })
+    }
+}
+
+@Composable
+private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tiviate.data.db.PlaylistEntity>, onSource: (Long) -> Unit) {
+    val graph = LocalGraph.current
+    val tv = LocalFormFactor.current == FormFactor.TV
+    val phone = !tv && LocalFormFactor.current == FormFactor.PHONE
+    var home by rememberSaveable(pid) { mutableStateOf(true) }
     LaunchedEffect(pid) { graph.playlists.loadStalkerLibraryIfEmpty(pid) }
     var query by rememberSaveable { mutableStateOf("") }
     val search = query.trim()
@@ -159,23 +184,28 @@ fun LibraryScreen(seriesTab: Boolean = false) {
                                 style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
                         }
                     } else Text(t(if (seriesTab) "Series" else "Movies"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
-                    if (vportal) Chip(t("Home"), home, "vportal_home") { home = !home }
+                    LazyRow(Modifier.weight(1f).roomForFocus(), contentPadding = FocusRoom,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(sources, key = { it.id }) { source ->
+                            Chip(source.name, source.id == pid, "library_source_${source.id}") { onSource(source.id) }
+                        }
+                    }
+                    Chip(t(if (home) "All" else "Home"), !home, "library_view_all") { home = !home }
                     if (!phone) {
-                        Box(Modifier.weight(1f))
-                        Box(Modifier.width(320.dp)) { SearchField(query) { query = it } }
+                        Box(Modifier.width(240.dp)) { SearchField(query) { query = it } }
                     }
                 }
                 if (phone) SearchField(query) { query = it }
                 if (search.isNotEmpty()) {
                     LibraryGrid(pid, seriesTab, all = true, category = null, search = search, sort = VodSort.PROVIDER, modifier = Modifier.weight(1f))
-                } else if (vportal && !home) {
-                    VPortalCatalogue(pid, seriesTab, Modifier.weight(1f), rowsFocus)
+                } else if (!home) {
+                    LocalCatalogue(pid, seriesTab, Modifier.weight(1f), rowsFocus)
                 } else {
                     HomeRows(
                         pid, seriesTab, onHeroImage = { heroImage = it }, modifier = Modifier.weight(1f), rowsFocus = rowsFocus,
                         onLeft = if (tv) ({ openDrawer(fromTabs = false) }) else null,
                         onResumeHold = { holding = it; held = true },
-                        removing = removing, onRemoved = { removing = null }, showCategories = !vportal,
+                        removing = removing, onRemoved = { removing = null }, showCategories = true,
                     )
                 }
             }
@@ -188,7 +218,7 @@ fun LibraryScreen(seriesTab: Boolean = false) {
 
 /** A VPortal catalogue is imported automatically. This grid pages only local Room data. */
 @Composable
-private fun VPortalCatalogue(pid: Long, series: Boolean, modifier: Modifier, focus: FocusRequester) {
+private fun LocalCatalogue(pid: Long, series: Boolean, modifier: Modifier, focus: FocusRequester) {
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
     val vod = graph.db.vod()
@@ -252,7 +282,7 @@ private fun LibraryDrawer(pid: Long, series: Boolean, onClose: () -> Unit) {
     LaunchedEffect(Unit) { focusSoon(first) }
     androidx.activity.compose.BackHandler(onBack = onClose)
     val settings by graph.settings.screenSettings.collectAsStateWithLifecycle(AppSettings())
-    val hasGuide by remember(pid) { graph.db.channels().hasGuide(pid) }.collectAsStateWithLifecycle(false)
+    val hasGuide by remember(settings.activePlaylistId) { settings.activePlaylistId?.let { graph.db.channels().hasGuide(it) } ?: flowOf(false) }.collectAsStateWithLifecycle(false)
     val profiles by graph.profiles.observe().collectAsStateWithLifecycle(emptyList())
     val sources by graph.playlists.playlists.collectAsStateWithLifecycle(emptyList())
     val source = sources.firstOrNull { it.id == pid }
@@ -283,8 +313,8 @@ private fun LibraryDrawer(pid: Long, series: Boolean, onClose: () -> Unit) {
                 if (nav.current != Screen.Guide) nav.push(Screen.Guide)
             },
             onSettings = { go(Screen.Settings) },
-            onLibrary = if (source?.loadMovies != false || !series) ({ switchSection(false) }) else null,
-            onSeries = if (source?.loadSeries != false || series) ({ switchSection(true) }) else null,
+            onLibrary = if (app.tiviate.data.LibrarySources.eligible(sources, false).isNotEmpty() || !series) ({ switchSection(false) }) else null,
+            onSeries = if (app.tiviate.data.LibrarySources.eligible(sources, true).isNotEmpty() || series) ({ switchSection(true) }) else null,
             onRecordings = { go(Screen.Recordings) },
             onSports = if (hasGuide || settings.sportsScores) ({ go(Screen.Sports) }) else null,
             profileName = if (settings.profiles) profiles.firstOrNull { it.id == settings.activeProfileId }?.name ?: t("Profiles") else null,
@@ -313,7 +343,7 @@ private fun LibraryDrawer(pid: Long, series: Boolean, onClose: () -> Unit) {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 item(key = "all") {
                     Entry(t("All"), categories.sumOf { it.count }, "library_drawer_all", Modifier.focusRequester(first)) {
-                        onClose(); nav.push(Screen.LibraryAll(series = series, category = null, all = true))
+                        onClose(); nav.push(Screen.LibraryAll(series = series, category = null, all = true, playlistId = pid))
                     }
                 }
                 item(key = "manage") {
@@ -321,12 +351,12 @@ private fun LibraryDrawer(pid: Long, series: Boolean, onClose: () -> Unit) {
                 }
                 if (!series) item(key = "recent") {
                     Entry(t("Recently added"), null, "library_drawer_recent") {
-                        onClose(); nav.push(Screen.LibraryAll(series = false, category = null, all = true, newest = true))
+                        onClose(); nav.push(Screen.LibraryAll(series = false, category = null, all = true, newest = true, playlistId = pid))
                     }
                 }
                 itemsIndexed(categories, key = { _, c -> "c:" + c.name }) { i, c ->
                     Entry(c.name ?: t("Other"), c.count, "library_drawer_$i", Modifier) {
-                        onClose(); nav.push(Screen.LibraryAll(series = series, category = c.name, all = false))
+                        onClose(); nav.push(Screen.LibraryAll(series = series, category = c.name, all = false, playlistId = pid))
                     }
                 }
             }
@@ -485,7 +515,7 @@ private fun HomeRows(
                 }
                 if (recent.isNotEmpty()) item(key = "recent") {
                     Box(Modifier.homeRow("recent")) {
-                        TitleRow(pid, t("Recently added"), "recent", recent, card, newEpisodes, highlight, showAll = if (showCategories) ({ nav.push(Screen.LibraryAll(series = false, category = null, all = true, newest = true)) }) else null)
+                        TitleRow(pid, t("Recently added"), "recent", recent, card, newEpisodes, highlight, showAll = if (showCategories) ({ nav.push(Screen.LibraryAll(series = false, category = null, all = true, newest = true, playlistId = pid)) }) else null)
                     }
                 }
                 if (myList.isNotEmpty()) item(key = "mylist") { Box(Modifier.homeRow("mylist")) { TitleRow(pid, t("My list"), "mylist", myList, card, newEpisodes, highlight, showAll = null) } }
@@ -499,7 +529,7 @@ private fun HomeRows(
                         when {
                             titles == null -> Box(Modifier.fillMaxWidth().height(card * 1.5f + 100.dp)) // loading: the row's room
                             titles!!.isNotEmpty() -> TitleRow(pid, c.name ?: t("Other"), c.name ?: "other", titles!!, card, newEpisodes, highlight) {
-                                nav.push(Screen.LibraryAll(series = series, category = c.name, all = false))
+                                nav.push(Screen.LibraryAll(series = series, category = c.name, all = false, playlistId = pid))
                             }
                         }
                     }

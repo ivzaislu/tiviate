@@ -118,8 +118,8 @@ fun GuideScreen() {
     val archiveDays by remember(playlist?.id) { playlist?.id?.let { graph.db.channels().archiveDays(it) } ?: kotlinx.coroutines.flow.flowOf(0) }
         .collectAsStateWithLifecycle(0)
     LaunchedEffect(settings.epgPastDays, archiveDays) { state.pastDays = maxOf(settings.epgPastDays, archiveDays) }
-    val libraryCount by remember(playlist?.id) { playlist?.id?.let { graph.library.count(it) } ?: kotlinx.coroutines.flow.flowOf(0) }
-        .collectAsStateWithLifecycle(0)
+    val hasMovies = app.tiviate.data.LibrarySources.eligible(playlists, false).isNotEmpty()
+    val hasSeries = app.tiviate.data.LibrarySources.eligible(playlists, true).isNotEmpty()
     // Profiles: a kids profile has no Movies & Series here; the side menu names who is watching.
     val kids by graph.profiles.kidsOn.collectAsStateWithLifecycle(false)
     val profileList by graph.profiles.observe().collectAsStateWithLifecycle(emptyList())
@@ -484,8 +484,8 @@ fun GuideScreen() {
                     onSearch = { side = SideNav.GRID; nav.push(Screen.Search) },
                     onTv = { side = SideNav.GROUPS },
                     onSettings = { side = SideNav.GRID; nav.push(Screen.Settings) },
-                    onLibrary = if (!kids && ((libraryCount > 0 && playlist?.loadMovies == true) || playlist?.let { (it.type == app.tiviate.data.db.PlaylistType.STALKER || it.type == app.tiviate.data.db.PlaylistType.VPORTAL) && it.loadMovies } == true)) ({ side = SideNav.GRID; GuideLaunch.menuOnLibrary = true; GuideLaunch.libraryRail = RailItem.LIBRARY; nav.push(Screen.Library) }) else null,
-                    onSeries = if (!kids && ((libraryCount > 0 && playlist?.loadSeries == true) || playlist?.let { (it.type == app.tiviate.data.db.PlaylistType.STALKER || it.type == app.tiviate.data.db.PlaylistType.VPORTAL) && it.loadSeries } == true)) ({ side = SideNav.GRID; GuideLaunch.menuOnLibrary = true; GuideLaunch.libraryRail = RailItem.SERIES; nav.push(Screen.SeriesLibrary) }) else null,
+                    onLibrary = if (!kids && hasMovies) ({ side = SideNav.GRID; GuideLaunch.menuOnLibrary = true; GuideLaunch.libraryRail = RailItem.LIBRARY; nav.push(Screen.Library) }) else null,
+                    onSeries = if (!kids && hasSeries) ({ side = SideNav.GRID; GuideLaunch.menuOnLibrary = true; GuideLaunch.libraryRail = RailItem.SERIES; nav.push(Screen.SeriesLibrary) }) else null,
                     onRecordings = { side = SideNav.GRID; nav.push(Screen.Recordings) },
                     onSports = if (hasGuide || settings.sportsScores) ({ side = SideNav.GRID; nav.push(Screen.Sports) }) else null,
                     profileName = if (settings.profiles) activeProfile?.name ?: t("Profiles") else null,

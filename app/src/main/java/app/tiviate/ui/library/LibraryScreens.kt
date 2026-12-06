@@ -70,12 +70,14 @@ import kotlinx.coroutines.delay
  * poster grid with group chips; on the TV, what the highlighted title is about beside it.
  */
 @Composable
-fun LibraryAllScreen(series: Boolean, category: String?, all: Boolean, newestFirst: Boolean = false) {
+fun LibraryAllScreen(series: Boolean, category: String?, all: Boolean, newestFirst: Boolean = false, playlistId: Long? = null) {
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
     val phone = LocalFormFactor.current == FormFactor.PHONE
     val settings by graph.settings.screenSettings.collectAsStateWithLifecycle(AppSettings())
-    val pid = settings.activePlaylistId ?: return
+    val sources by graph.playlists.playlists.collectAsStateWithLifecycle(emptyList())
+    val preferred = if (series) settings.seriesPlaylistId else settings.moviesPlaylistId
+    val pid = playlistId ?: app.tiviate.data.LibrarySources.select(sources, series, preferred, settings.activePlaylistId)?.id ?: return
     var chosen by rememberSaveable { mutableStateOf(category) }
     var everything by rememberSaveable { mutableStateOf(all) }
     var sort by rememberSaveable { mutableStateOf(if (newestFirst) VodSort.NEWEST else VodSort.PROVIDER) }

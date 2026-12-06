@@ -114,7 +114,7 @@ fun groupEntries(
         custom.forEach { add(GroupEntry.Pick(Category.Custom(it.id, it.name), it.name, null)) }
         groups.forEach { g -> g.name?.let { add(GroupEntry.Pick(Category.Group(it), g.shownName ?: it, g.count)) } }
     }
-    playlists.filter { it.id != activeId && it.enabled }.forEach { add(GroupEntry.SwitchPlaylist(it)) }
+    playlists.filter { it.id != activeId && it.enabled && it.loadLive && it.type != app.tiviate.data.db.PlaylistType.VPORTAL }.forEach { add(GroupEntry.SwitchPlaylist(it)) }
 }
 
 private fun Modifier.leftRight(onLeft: () -> Unit, onRight: () -> Unit) = onPreviewKeyEvent { e ->
