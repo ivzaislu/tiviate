@@ -144,8 +144,10 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
     val selectedSource = sources.firstOrNull { it.id == pid }
     val remoteAvailable = selectedSource?.type == app.tiviate.data.db.PlaylistType.VPORTAL ||
         selectedSource?.type == app.tiviate.data.db.PlaylistType.STALKER
-    var remote by remember(pid, seriesTab, selectedSource?.url, selectedSource?.xtreamPass) { mutableStateOf(false) }
-    LaunchedEffect(pid, remote) { if (!remote) graph.playlists.loadStalkerLibraryIfEmpty(pid) }
+    val onDemand by remember(pid) { graph.playlists.portalOnDemand(pid) }.collectAsStateWithLifecycle(null)
+    var remoteOverride by remember(pid, seriesTab, selectedSource?.url, selectedSource?.xtreamPass, onDemand) { mutableStateOf<Boolean?>(null) }
+    val remote = remoteAvailable && (remoteOverride ?: (onDemand == true))
+    LaunchedEffect(pid, onDemand) { if (onDemand != null) graph.playlists.loadStalkerLibraryIfEmpty(pid) }
     var query by rememberSaveable { mutableStateOf("") }
     val search = query.trim()
     var heroImage by remember { mutableStateOf<String?>(null) }
@@ -200,7 +202,7 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
                         }
                     }
                     if (remoteAvailable) Chip(if (remote) "Local library" else "Online preview", remote, "library_remote_preview") {
-                        remote = !remote
+                        remoteOverride = !remote
                         heroImage = null
                     }
                     if (!remote) Chip(t(if (home) "All" else "Home"), !home, "library_view_all") { home = !home }
@@ -261,7 +263,7 @@ private fun LocalCatalogue(pid: Long, series: Boolean, modifier: Modifier, focus
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(if (pid in loading) t("Loading…") + " · " + count else t("The provider's list could not be loaded: %s").replace("%s", problem.orEmpty()),
                     Modifier.weight(1f), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize), maxLines = 2)
-                if (pid !in loading) ActionButton(t("Try again"), { graph.playlists.reloadLibrary(pid) }, tag = "vportal_retry")
+                if (pid !in loading) ActionButton(t("Try again"), { graph.playlists.retryLibrary(pid) }, tag = "vportal_retry")
             }
         }
         LibraryGrid(pid, series, all, category, search = "", sort = sort, modifier = Modifier.weight(1f))
@@ -582,7 +584,7 @@ private fun EmptyLibrary(pid: Long, series: Boolean) {
         }
         app.tiviate.ui.components.ActionButton(
             if (loading) t("Loading…") else t("Try again"),
-            { if (!loading) graph.playlists.reloadLibrary(pid) },
+            { if (!loading) graph.playlists.retryLibrary(pid) },
             tag = "library_retry",
         )
     }
