@@ -18,6 +18,45 @@ internal class VodCategoryCount(
     override fun toString() = "VodCategoryCount(redacted)"
 }
 
+/**
+ * VPortal exposes one root for both media types. Classify a bounded sample, not the
+ * entire category. Mixed/nested/unknown groups stay available in both tabs.
+ * A clear root title can guide initial placement until a contradictory sample arrives.
+ */
+internal object VPortalCategoryKind {
+    private val movieNames = setOf("movie", "movies", "film", "films", "фильм", "фильмы", "кино", "filme", "spielfilme")
+    private val seriesNames = setOf("series", "serials", "shows", "сериал", "сериалы", "serien", "tv series", "tv shows")
+
+    private fun hint(name: String): VodCatalogKind? {
+        val normalized = name.trim().lowercase(java.util.Locale.ROOT)
+            .replace(Regex("^(all|все|alle)\\s+"), "")
+        return when (normalized) {
+            in movieNames -> VodCatalogKind.MOVIE
+            in seriesNames -> VodCatalogKind.SERIES
+            else -> null
+        }
+    }
+
+    fun sampledKind(name: String, sample: VodCategoryCount?): VodCatalogKind? {
+        if (sample == null) return hint(name)
+        if (sample.sampleFolders > 0 || (sample.sampleMovies > 0 && sample.sampleSeries > 0)) return null
+        val observed = when {
+            sample.sampleMovies > 0 -> VodCatalogKind.MOVIE
+            sample.sampleSeries > 0 -> VodCatalogKind.SERIES
+            else -> return hint(name)
+        }
+        val count = sample.sampleMovies.toLong() + sample.sampleSeries
+        val complete = sample.reportedCount == count
+        if (complete) return observed
+        // Explicit category labels and a meaningful homogeneous sample can guide placement.
+        // Old one-item summaries alone are not sufficient for an unlabeled category.
+        return observed.takeIf { hint(name) == observed || (hint(name) == null && count >= 10) }
+    }
+
+    fun includes(name: String, sample: VodCategoryCount?, kind: VodCatalogKind): Boolean =
+        sampledKind(name, sample)?.let { it == kind } ?: true
+}
+
 internal class VodCategorySnapshot(
     val categories: List<VodCategoryCount>,
     val fetchedAt: Long,
