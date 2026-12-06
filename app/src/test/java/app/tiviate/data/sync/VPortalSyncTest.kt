@@ -82,6 +82,19 @@ class VPortalSyncTest {
         return requireNotNull(h.db.playlists().get(id))
     }
 
+    @Test fun newPortalCanSelectOnDemandBeforeAnyNetworkOrImport() = runBlocking {
+        val repo = h.repo()
+        val id = repo.addVPortal("VPortal", connection, onDemand = true)
+        val stalkerId = repo.addStalker("Stalker", h.url("/c/"), "00:1A:79:00:00:01", onDemand = true)
+        assertTrue(h.repo().portalOnDemand(id).first())
+        assertTrue(h.repo().portalOnDemand(stalkerId).first())
+        assertEquals(0, h.server.requestCount)
+        assertEquals(0, h.db.vod().libraryCount(id).first())
+        repo.delete(id)
+        assertFalse(repo.portalOnDemand(id).first())
+        assertTrue(repo.portalOnDemand(stalkerId).first())
+    }
+
     @Test fun optedInVPortalUpdatesOnlySummariesAndKeepsLocalUserState() = runBlocking {
         serve()
         val p = playlist()
