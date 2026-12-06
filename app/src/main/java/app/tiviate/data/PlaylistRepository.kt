@@ -102,9 +102,12 @@ class PlaylistRepository(
             ),
         )
 
-    suspend fun addVPortal(name: String, connection: app.tiviate.data.vportal.VPortalLink): Long =
-        db.playlists().insert(PlaylistEntity(name = name, type = PlaylistType.VPORTAL, url = connection.endpoint,
+    suspend fun addVPortal(name: String, connection: app.tiviate.data.vportal.VPortalLink, onDemand: Boolean = false): Long = db.withTransaction {
+        val id = db.playlists().insert(PlaylistEntity(name = name, type = PlaylistType.VPORTAL, url = connection.endpoint,
             xtreamPass = connection.key, loadLive = false))
+        if (onDemand) onDemandStore.set(id, true, clock())
+        id
+    }
 
     suspend fun updateVPortal(id: Long, name: String, connection: app.tiviate.data.vportal.VPortalLink) = syncLock.withLock {
         val p = db.playlists().get(id) ?: return@withLock
@@ -127,10 +130,13 @@ class PlaylistRepository(
     }
 
     /** A Stalker portal: its address (as the provider wrote it) and the MAC address the provider registered. */
-    suspend fun addStalker(name: String, portal: String, mac: String, userAgent: String? = null): Long =
-        db.playlists().insert(
+    suspend fun addStalker(name: String, portal: String, mac: String, userAgent: String? = null, onDemand: Boolean = false): Long = db.withTransaction {
+        val id = db.playlists().insert(
             PlaylistEntity(name = name, type = PlaylistType.STALKER, url = portal.trim(), xtreamUser = mac, userAgent = userAgent.blankToNull()),
         )
+        if (onDemand) onDemandStore.set(id, true, clock())
+        id
+    }
 
     suspend fun updateStalker(id: Long, name: String, portal: String, mac: String, userAgent: String?) = edit(id) {
         it.copy(name = name.trim().ifEmpty { it.name }, url = portal.trim(), xtreamUser = mac, userAgent = userAgent.blankToNull())
