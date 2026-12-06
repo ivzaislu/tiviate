@@ -62,6 +62,7 @@ import app.tiviate.ui.LocalGraph
 import app.tiviate.ui.Screen
 import app.tiviate.ui.LocalNavigator
 import app.tiviate.ui.components.ChannelLogo
+import app.tiviate.ui.components.ActionButton
 import app.tiviate.ui.components.FocusSurface
 import app.tiviate.ui.components.TvTextField
 import app.tiviate.ui.components.formatTime
@@ -177,6 +178,7 @@ fun SearchScreen(sports: Boolean = false) {
     var localHits by remember(query, libraryEnabled, vodSources) {
         mutableStateOf<List<app.tiviate.data.catalog.GlobalVodLocalHit>>(emptyList())
     }
+    val onlineResults = rememberOnlineSearchResults(query, remoteTargets, localHits)
     val titles = localHits.map { hit ->
         val series = hit.kind == app.tiviate.data.catalog.VodCatalogKind.SERIES
         val source = vodSources.firstOrNull { it.id == hit.playlistId }
@@ -445,25 +447,11 @@ fun SearchScreen(sports: Boolean = false) {
         ProgrammeSection(t("On now & next"), result.programmes, "search_programme", withDay = false) { play(it.channel) }
         ProgrammeSection(t("Later this week"), result.later, "search_later", withDay = true, onClick = ::remind)
         ProgrammeSection(t("Catch-up"), result.archive, "search_archive", withDay = true, onClick = ::playArchive)
-        if (libraryEnabled && titles.isNotEmpty()) {
-            Section(t("Movies & Series")) {
-                LazyRow(Modifier.roomForFocus(), contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    itemsIndexed(titles, key = { i, _ -> i }) { i, (name, kind, screen) ->
-                        FocusSurface(onClick = {
-                            if (searchSettings.searchHistoryOn) { val q = text; graph.appScope.launch { graph.settings.update { it.copy(recentSearches = app.tiviate.data.rememberSearch(it.recentSearches, q)) } } }
-                            nav.push(screen)
-                        }, modifier = Modifier.width(220.dp).testTag("search_title_$i")) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.Medium))
-                                Text(kind, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if (libraryEnabled && remoteTargets.isNotEmpty()) {
-            GlobalRemoteSearchRows(query, remoteTargets, localHits) { playlistId, session, entry ->
+        if (libraryEnabled && (titles.isNotEmpty() || remoteTargets.isNotEmpty())) {
+            fun openOnline(hit: OnlineSearchHit) {
+                val playlistId = hit.target.playlist.id
+                val session = hit.session
+                val entry = hit.entry
                 if (!selectingRemote) {
                     selectingRemote = true
                     scope.launch {
@@ -493,6 +481,32 @@ fun SearchScreen(sports: Boolean = false) {
                         finally { selectingRemote = false }
                     }
                 }
+            }
+            Section(t("Movies & Series")) {
+                LazyRow(Modifier.roomForFocus(), contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    itemsIndexed(titles, key = { i, _ -> "local:$i" }) { i, (name, kind, screen) ->
+                        SearchTitleResult(name, kind, "search_title_$i") {
+                            if (searchSettings.searchHistoryOn) { val q = text; graph.appScope.launch { graph.settings.update { it.copy(recentSearches = app.tiviate.data.rememberSearch(it.recentSearches, q)) } } }
+                            nav.push(screen)
+                        }
+                    }
+                    itemsIndexed(onlineResults.hits, key = { _, hit -> "remote:" + hit.key }) { i, hit ->
+                        SearchTitleResult(hit.entry.title,
+                            t(if (hit.entry.kind == app.tiviate.data.catalog.VodCatalogKind.SERIES) "Series" else "Movies") + " · " + hit.target.playlist.name,
+                            "search_online_title_$i") { openOnline(hit) }
+                    }
+                    onlineResults.advance?.let { advance ->
+                        item(key = "more_titles") { ActionButton(t("More results"), advance) }
+                    }
+                    onlineResults.retry?.let { retry ->
+                        item(key = "retry_titles") { ActionButton(t("Try again"), retry) }
+                    }
+                }
+                if (onlineResults.loading) Text(t("Loading…"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+                else if (onlineResults.incomplete && onlineResults.advance == null)
+                    Text("Complete search coverage is not confirmed.", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+                else if (titles.isEmpty() && onlineResults.hits.isEmpty())
+                    Text(tf("Nothing found for “%s”", text), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
             }
         }
     }
@@ -571,6 +585,16 @@ private fun ProgrammeSection(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SearchTitleResult(name: String, kind: String, tag: String, open: () -> Unit) {
+    FocusSurface(onClick = open, modifier = Modifier.width(220.dp).testTag(tag)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.Medium))
+            Text(kind, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
         }
     }
 }
