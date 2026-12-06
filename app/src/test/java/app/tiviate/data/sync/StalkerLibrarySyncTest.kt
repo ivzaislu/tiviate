@@ -101,6 +101,32 @@ class StalkerLibrarySyncTest {
         assertEquals(100L, h.db.vod().progress(p.id, "episode:9")?.positionMs)
     }
 
+    @Test fun remoteStalkerAllAndSortUseServerRequestsAndKeepOrderAcrossPages() = runBlocking {
+        serve()
+        val p = playlist()
+        val remote = requireNotNull(library.openStalkerCatalogue(p, nativeSeries = false))
+        val root = remote.root()
+        val category = root.entries.filterIsInstance<app.tiviate.data.catalog.VodCatalogEntry.Category>().single()
+        val before = h.server.requestCount
+        val recent = requireNotNull(remote.allCursor("added"))
+        val first = remote.page(recent)
+        assertEquals(before + 1, h.server.requestCount)
+        assertEquals("added", org.json.JSONObject(requireNotNull(first.next).route).optString("sort", "added"))
+        val byName = requireNotNull(remote.sortedCursor(category.cursor, "name"))
+        val namePage = remote.page(byName)
+        assertEquals("name", org.json.JSONObject(requireNotNull(namePage.next).route).getString("sort"))
+        remote.page(requireNotNull(namePage.next))
+        assertEquals(before + 3, h.server.requestCount)
+        val requests = (0 until h.server.requestCount).map { h.server.takeRequest().requestUrl!! }
+        val ordered = requests.filter { it.queryParameter("action") == "get_ordered_list" }
+        assertEquals(listOf("*", "1", "1"), ordered.map { it.queryParameter("category") })
+        assertEquals(listOf("added", "name", "name"), ordered.map { it.queryParameter("sortby") })
+        assertEquals(listOf("1", "1", "2"), ordered.map { it.queryParameter("p") })
+        assertNull(remote.allCursor("rating"))
+        assertNull(remote.sortedCursor(category.cursor, "rating"))
+        assertEquals(0, h.db.vod().libraryCount(p.id).first())
+    }
+
     @Test fun remoteStalkerUsesIndividualPagesAndExistingKeysForBothSeriesTypes() = runBlocking {
         serve()
         val p = playlist()
