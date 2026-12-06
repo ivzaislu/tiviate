@@ -157,6 +157,37 @@ class RemoteVodPagingSourceTest {
         assertEquals(2, fake.calls.size)
     }
 
+    @Test fun animatedCategoriesAreSeparatedEvenWithOldOneEntrySummary() {
+        val movie = VodCatalogKind.MOVIE
+        val series = VodCatalogKind.SERIES
+        val cartoons = VodCategoryCount("movies", "Мультфильмы", 300L, 1, 0, 0)
+        val cartoonSeries = VodCategoryCount("series", "мультсериалы", 500L, 0, 1, 0)
+        assertTrue(VPortalCategoryKind.includes("Мультфильмы", cartoons, movie))
+        assertFalse(VPortalCategoryKind.includes("Мультфильмы", cartoons, series))
+        assertTrue(VPortalCategoryKind.includes("мультсериалы", cartoonSeries, series))
+        assertFalse(VPortalCategoryKind.includes("мультсериалы", cartoonSeries, movie))
+        assertFalse(VPortalCategoryKind.includes("мультсериалы", null, movie))
+        assertFalse(VPortalCategoryKind.includes("мультфильмы", null, series))
+    }
+
+    @Test fun wrongKindContinuationDoesNotCreateHomeRowInEitherTab() = runBlocking {
+        val onlyShows = Fake { VodCatalogPage(listOf(series(1)), 117, cursor(1), false) }
+        val onlyFilms = Fake { VodCatalogPage(listOf(movie(1)), 13196, cursor(1), false) }
+        val films = RemoteVodPagingSource(onlyShows, cursor(0), null, VodCatalogKind.MOVIE, emptySet())
+        val shows = RemoteVodPagingSource(onlyFilms, cursor(0), null, VodCatalogKind.SERIES, emptySet())
+        for (page in listOf(films.fetch(0), shows.fetch(0))) {
+            val rows = (page as PagingSource.LoadResult.Page).data
+            assertNotNull(rows.single().resume)
+            assertFalse(hasVisibleCatalogueContent(rows))
+        }
+        // The same pagination marker remains available in the full grid.
+        assertFalse(hasVisibleCatalogueContent(listOf(RemoteVodRowItem("incomplete", incomplete = true))))
+        val mixed = listOf(RemoteVodRowItem("movie", movie(2)), RemoteVodRowItem("resume", resume = cursor(1)))
+        assertTrue(hasVisibleCatalogueContent(mixed))
+        assertEquals(1, onlyShows.calls.size)
+        assertEquals(1, onlyFilms.calls.size)
+    }
+
     @Test fun oversizedPageIsNotSilentlyTruncated() = runBlocking {
         val fake = Fake { VodCatalogPage((1..4).map(::movie), 4, null, true) }
         val pager = RemoteVodPagingSource(fake, cursor(0), null, VodCatalogKind.MOVIE,
