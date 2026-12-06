@@ -848,6 +848,8 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
     var channels by remember(p.id) { mutableStateOf<Int?>(null) }
     var account by remember(p.id) { mutableStateOf<XtreamAccount?>(null) }
     var syncing by remember(p.id) { mutableStateOf(false) }
+    var probing by remember(p.id) { mutableStateOf(false) }
+    var probeMessage by remember(p.id) { mutableStateOf<String?>(null) }
     var namesEditor by remember(p.id) { mutableStateOf(false) }
     // Choose countries (an imd-tv idea, 0.7.4): offered when the groups name two countries or more.
     var choosingCountries by remember { mutableStateOf(false) }
@@ -951,6 +953,21 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
                     if (p.id !in importing && p.id !in queued) graph.playlists.reloadLibrary(p.id)
                 }, tag = "playlist_full_vod_$index")
             }
+            if (p.enabled && p.type == PlaylistType.VPORTAL) {
+                ActionButton(if (probing) "VPortal: checking…" else "VPortal diagnostics", {
+                    if (!probing) {
+                        probing = true
+                        probeMessage = null
+                        scope.launch {
+                            try {
+                                probeMessage = if (graph.playlists.diagnoseVPortal(p.id))
+                                    "Diagnostic report written to Logcat (VPortal probe)"
+                                else "Diagnostic unavailable or synchronization busy"
+                            } finally { probing = false }
+                        }
+                    }
+                }, tag = "playlist_vportal_probe_$index")
+            }
             ActionButton(t("Edit"), { nav.push(Screen.AddPlaylist(p.type, editId = p.id)) }, tag = "playlist_edit_$index", icon = Icons.Rounded.Edit)
             ActionButton(t("Names editor"), { namesEditor = !namesEditor }, tag = "playlist_names_$index", icon = Icons.Rounded.TextFields)
             if (hasLibrary) ActionButton(t("What to load"), { loadChoices = !loadChoices }, tag = "playlist_load_$index", icon = Icons.Rounded.Tune)
@@ -963,6 +980,7 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
             }
             ActionButton(t("Delete"), onDelete, tag = "playlist_delete_$index", icon = Icons.Rounded.Delete, danger = true)
         }
+        probeMessage?.let { Caption(it) }
     }
 }
 
