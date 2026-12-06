@@ -95,6 +95,7 @@ class PlaylistRepository(
         db.withTransaction {
             if (p.url != connection.endpoint || p.xtreamPass != connection.key) {
                 portalSchedule.clear(id)
+                app.tiviate.data.catalog.VodCategorySnapshotStore(db).clear(id)
                 db.vod().deleteMovies(id)
                 db.vod().deleteSeries(id)
             }
@@ -298,6 +299,38 @@ class PlaylistRepository(
         return mode
     }
 
+    internal suspend fun vportalCategorySnapshot(playlistId: Long): app.tiviate.data.catalog.VodCategorySnapshot? =
+        withContext(Dispatchers.IO) {
+            val p = db.playlists().get(playlistId) ?: return@withContext null
+            if (p.type != PlaylistType.VPORTAL) return@withContext null
+            app.tiviate.data.catalog.VodCategorySnapshotStore(db).read(playlistId)
+        }
+
+    /** Manual lightweight update; preserves previous snapshot on a failed or incomplete root. */
+    internal suspend fun refreshVPortalCategorySnapshot(playlistId: Long): Boolean {
+        if (!syncLock.tryLock()) return false
+        try {
+            return withContext(Dispatchers.IO) {
+                val p = db.playlists().get(playlistId) ?: return@withContext false
+                if (p.type != PlaylistType.VPORTAL || !p.enabled) return@withContext false
+                val connection = app.tiviate.data.vportal.VPortalLink.of(p.url, p.xtreamPass) ?: return@withContext false
+                val snapshot = try {
+                    app.tiviate.data.vportal.VPortalClient(connection, http).categorySnapshot(clock)
+                } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+                    return@withContext false
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { return@withContext false }
+                db.withTransaction {
+                    val current = db.playlists().get(playlistId)
+                    if (current == null || !current.enabled || current.type != PlaylistType.VPORTAL ||
+                        current.url != p.url || current.xtreamPass != p.xtreamPass) return@withTransaction false
+                    app.tiviate.data.catalog.VodCategorySnapshotStore(db).write(playlistId, snapshot)
+                    true
+                }
+            }
+        } finally { syncLock.unlock() }
+    }
+
     /** Manual read-only diagnostic; never queue behind an active full import. */
     suspend fun diagnoseVPortal(playlistId: Long, extended: Boolean = false): Boolean {
         if (!syncLock.tryLock()) {
@@ -481,6 +514,7 @@ class PlaylistRepository(
             db.vod().clearProgress(playlistId)
             db.vod().clearMarks(playlistId)
             db.vod().clearPrefs(playlistId)
+            app.tiviate.data.catalog.VodCategorySnapshotStore(db).clear(playlistId)
             db.organise().clearMembersOfPlaylist(playlistId)
             db.organise().clearCustomGroups(playlistId)
             db.organise().clearGroupPrefs(playlistId)
