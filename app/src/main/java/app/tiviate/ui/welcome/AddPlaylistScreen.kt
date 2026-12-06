@@ -70,6 +70,7 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
     var password by remember { mutableStateOf("") }
     var fileUri by remember { mutableStateOf<String?>(null) }
     var preferHls by remember { mutableStateOf(false) }
+    var onDemand by remember { mutableStateOf(false) }
     var showBrowser by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
@@ -125,10 +126,10 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                 PlaylistType.M3U_URL -> repo.addM3uUrl(name.ifBlank { defaultName(url) }, url, epgUrl, userAgent)
                 PlaylistType.M3U_FILE -> repo.addM3uFile(name.ifBlank { t("Local playlist") }, fileUri!!, epgUrl)
                 PlaylistType.XTREAM -> repo.addXtream(name.ifBlank { defaultName(server) }, XtreamCredentials(server, username, password), preferHls, userAgent)
-                PlaylistType.STALKER -> repo.addStalker(name.ifBlank { defaultName(url) }, url, StalkerUrls.mac(username)!!, userAgent)
+                PlaylistType.STALKER -> repo.addStalker(name.ifBlank { defaultName(url) }, url, StalkerUrls.mac(username)!!, userAgent, onDemand = onDemand)
                 PlaylistType.VPORTAL -> {
                     val connection = requireNotNull(vportalConnection(url, password))
-                    repo.addVPortal(name.ifBlank { defaultName(connection.endpoint) }, connection)
+                    repo.addVPortal(name.ifBlank { defaultName(connection.endpoint) }, connection, onDemand = onDemand)
                 }
             }
             nav.push(Screen.Syncing(id))
@@ -166,7 +167,7 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                 val portal = f["portal"].orEmpty().trim()
                 if (portal.isBlank()) { error = t("Enter the portal address your provider gave you"); return }
                 val mac = StalkerUrls.mac(f["mac"].orEmpty()) ?: run { error = t("Enter the MAC address, for example 00:1A:79:12:34:56"); return }
-                repo.addStalker(given.ifBlank { defaultName(portal) }, portal, mac)
+                repo.addStalker(given.ifBlank { defaultName(portal) }, portal, mac, onDemand = onDemand)
             }
             else -> return
         }
@@ -200,13 +201,13 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                     TvTextField(t("Portal address"), url, { url = it }, Modifier.focusRequester(firstField), tag = "field_portal", hint = "http://provider.example:8080/c/")
                     TvTextField(t("MAC address"), username, { username = it }, tag = "field_mac", hint = "00:1A:79:12:34:56", keyboardType = KeyboardType.Text)
                     TvTextField(t("Name (optional)"), name, { name = it }, tag = "field_name", keyboardType = KeyboardType.Text)
-                    TvTextField(t("User-Agent (optional)"), userAgent, { userAgent = it }, toSave, tag = "field_ua", keyboardType = KeyboardType.Text)
+                    TvTextField(t("User-Agent (optional)"), userAgent, { userAgent = it }, if (editId == null) Modifier else toSave, tag = "field_ua", keyboardType = KeyboardType.Text)
                 }
                 PlaylistType.VPORTAL -> {
                     TvTextField(t("VPortal cabinet link or address"), url, { url = it }, Modifier.focusRequester(firstField),
                         tag = "field_vportal", hint = "portal::[key:…]https://…/", password = true)
                     TvTextField(t("VPortal key (if using address only)"), password, { password = it }, tag = "field_vportal_key", password = true)
-                    TvTextField(t("Name (optional)"), name, { name = it }, toSave, tag = "field_name", keyboardType = KeyboardType.Text)
+                    TvTextField(t("Name (optional)"), name, { name = it }, if (editId == null) Modifier else toSave, tag = "field_name", keyboardType = KeyboardType.Text)
                 }
                 PlaylistType.M3U_FILE -> {
                     ActionButton(
@@ -224,6 +225,10 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                     TvTextField(t("Name (optional)"), name, { name = it }, tag = "field_name", keyboardType = KeyboardType.Text)
                     TvTextField(t("TV guide address (optional)"), epgUrl, { epgUrl = it }, toSave, tag = "field_epg")
                 }
+            }
+            if (editId == null && (type == PlaylistType.STALKER || type == PlaylistType.VPORTAL)) {
+                ToggleRow("On-demand VOD (experimental)", onDemand, { onDemand = !onDemand }, toSave, tag = "field_on_demand")
+                Text("Load categories and counts instead of importing the full VOD catalogue. You can change this later in Settings.", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
             }
             error?.let { Text(it, style = TextStyle(color = Tokens.Danger, fontSize = Tokens.BodySize)) }
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
