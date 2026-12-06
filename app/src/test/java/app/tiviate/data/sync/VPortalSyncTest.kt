@@ -380,6 +380,39 @@ class VPortalSyncTest {
         assertEquals(before + 1, h.server.requestCount)
     }
 
+    @Test fun remotePageCacheIsBoundedAndExpires() = runBlocking {
+        var time = 0L
+        var requests = 0
+        val source = object : app.tiviate.data.catalog.VodCatalogSource {
+            override suspend fun root(): app.tiviate.data.catalog.VodCatalogPage = search("root")
+            override suspend fun page(cursor: app.tiviate.data.catalog.VodCatalogCursor): app.tiviate.data.catalog.VodCatalogPage = search("page")
+            override suspend fun search(query: String): app.tiviate.data.catalog.VodCatalogPage {
+                requests++
+                return app.tiviate.data.catalog.VodCatalogPage(
+                    listOf(VodCatalogEntry.Title(query, VodCatalogKind.MOVIE, null, emptySet(), null,
+                        null, null, emptyMap(), "route")), null, null, false)
+            }
+        }
+        val cache = app.tiviate.data.catalog.CachedVodCatalogSource(source, now = { time },
+            maxPages = 2, maxEntries = 2, maxChars = 100, ttlMs = 50)
+        cache.root()
+        cache.search("one")
+        cache.root() // keep root most recently used
+        assertEquals(2, requests)
+        cache.search("two") // evicts one
+        cache.root()
+        assertEquals(3, requests)
+        cache.search("one")
+        assertEquals(4, requests)
+        time = 51
+        cache.root()
+        assertEquals(5, requests)
+        val large = "x".repeat(150)
+        cache.search(large)
+        cache.search(large) // over budget, never retained
+        assertEquals(7, requests)
+    }
+
     @Test fun cabinetLinkValidationAndRedaction() {
         val c = requireNotNull(VPortalLink.parse("portal::[key:secret]https\\://example.test/api"))
         assertEquals("https://example.test/api/", c.endpoint)
