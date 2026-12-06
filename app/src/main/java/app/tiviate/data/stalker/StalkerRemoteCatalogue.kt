@@ -33,8 +33,10 @@ internal class StalkerRemoteCatalogue(
     }
 
     private fun cursor(category: String?, name: String?, page: Int = 1, query: String? = null,
-                       pageSize: Int? = null): VodCatalogCursor {
+                       pageSize: Int? = null, sort: String = "added"): VodCatalogCursor {
+        require(sort in setOf("added", "name"))
         val route = JSONObject().put("page", page)
+        if (sort != "added") route.put("sort", sort)
         category?.let { route.put("category", it) }
         query?.let { route.put("query", it) }
         pageSize?.let { route.put("pageSize", it) }
@@ -64,6 +66,17 @@ internal class StalkerRemoteCatalogue(
         return browse(cursor(null, null, query = q))
     }
 
+    internal fun allCursor(sort: String): VodCatalogCursor? =
+        if (sort in setOf("added", "name")) cursor(null, null, sort = sort) else null
+
+    internal fun sortedCursor(original: VodCatalogCursor, sort: String): VodCatalogCursor? {
+        require(original.owner === owner)
+        if (sort !in setOf("added", "name")) return null
+        val route = JSONObject(original.route)
+        return cursor(route.optString("category").takeIf { it.isNotEmpty() }, original.categoryPath,
+            query = route.optString("query").takeIf { it.isNotEmpty() }, sort = sort)
+    }
+
     internal fun owns(entry: VodCatalogEntry.Title): Boolean = entry.owner === owner
 
     private suspend fun browse(cursor: VodCatalogCursor): VodCatalogPage = runInterruptible(Dispatchers.IO) {
@@ -72,7 +85,8 @@ internal class StalkerRemoteCatalogue(
         require(page in 1..10_000)
         val category = request.optString("category").takeIf { it.isNotEmpty() }
         val query = request.optString("query").takeIf { it.isNotEmpty() }
-        val response = portal.vodPage(address, mac, playlist.userAgent, type, page, categoryId = category, search = query)
+        val sort = request.optString("sort", "added")
+        val response = portal.vodPage(address, mac, playlist.userAgent, type, page, categoryId = category, search = query, sortBy = sort)
         if (response.invalidItems > 0 || response.items.size > 5_000)
             throw StalkerCatalogueResponseException()
         val total = response.totalItems?.takeIf { it >= 0 }?.toLong()
@@ -115,7 +129,7 @@ internal class StalkerRemoteCatalogue(
             total == null || knownSize == null -> true
             else -> page.toLong() * knownSize < total
         }
-        val next = if (hasMore && page < 10_000) cursor(category, cursor.categoryPath, page + 1, query, knownSize) else null
+        val next = if (hasMore && page < 10_000) cursor(category, cursor.categoryPath, page + 1, query, knownSize, sort) else null
         // Search totals may describe an unfiltered catalogue; real search coverage is unverified.
         // A sparse last page or an unknown-size response with a positive count cannot prove completion.
         val countAccountedFor = total == null || total == 0L ||
