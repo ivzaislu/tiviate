@@ -221,6 +221,176 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
         return report
     }
 
+
+    /**
+     * Second-stage sample: all advertised root categories within a fixed budget, independent
+     * movie/series search, and overlap checks. A sample is not a full catalogue or proof of
+     * uniqueness. Only fixed labels, counts and booleans leave this method.
+     */
+    suspend fun diagnoseExtended(): List<String> {
+        val report = mutableListOf<String>()
+        val maxRequests = 32
+        var attempts = 0
+        var stopped = false
+        var movieTitle: String? = null
+        var seriesTitle: String? = null
+        data class Sample(val label: String, val ids: Set<String>, val titles: Set<String>, val playable: Int)
+        val samples = mutableListOf<Sample>()
+        val countFields = listOf("count", "total", "total_items", "total_count", "movies_count", "series_count",
+            "total_movies", "total_series", "movie_count", "film_count")
+        val itemTypes = listOf("category", "stream", "multistream", "next", "search", "filter", "channel", "live", "tv", "iptv")
+        fun rows(data: JSONObject): List<JSONObject> {
+            val a = data.optJSONArray("items") ?: return emptyList()
+            return (0 until minOf(a.length(), 300)).mapNotNull { a.optJSONObject(it) }
+        }
+        fun counts(obj: JSONObject): String = countFields.mapNotNull { k ->
+            obj.opt(k)?.toString()?.toLongOrNull()?.takeIf { it >= 0 }?.let { "$k=$it" }
+        }.joinToString(",").ifEmpty { "none" }
+        fun titleHint(title: String): String {
+            val t = title.lowercase(java.util.Locale.ROOT)
+            val movie = listOf("film", "movie", "фильм", "кино").any { t.contains(it) }
+            val series = listOf("series", "serial", "сериал", "tv show").any { t.contains(it) }
+            val all = listOf("all ", "все ", "весь ", "alle ").any { t.contains(it) }
+            val live = listOf("live tv", "tv channel", "телеканал", "каналы", "iptv", "fernsehen").any { t.contains(it) }
+            return when {
+                live -> "live-hint"
+                movie && series -> "mixed-hint"
+                movie -> if (all) "all-movies-hint" else "movies-hint"
+                series -> if (all) "all-series-hint" else "series-hint"
+                else -> "other"
+            }
+        }
+        fun sample(label: String, data: JSONObject): Sample {
+            val media = rows(data).filter { it.optString("type") in setOf("stream", "multistream", "channel", "live", "tv", "iptv") }
+            val ids = media.mapNotNull { item ->
+                val request = item.optJSONObject("request")
+                val id = text(item, "fid") ?: text(request ?: JSONObject(), "fid")
+                    ?: text(item, "id") ?: text(request ?: JSONObject(), "id")
+                id?.let { digest(item.optString("type") + ":" + it) }
+            }.toSet()
+            val titles = media.mapNotNull { item ->
+                text(item, "title")?.let { digest(item.optString("type") + ":" + it.lowercase(java.util.Locale.ROOT)) }
+            }.toSet()
+            return Sample(label, ids, titles, media.size)
+        }
+        fun compare(label: String, first: Sample, second: Sample) {
+            report += "$label firstPlayable=${first.playable} secondPlayable=${second.playable} firstIds=${first.ids.size} secondIds=${second.ids.size} sharedIds=${first.ids.intersect(second.ids).size} sharedTitles=${first.titles.intersect(second.titles).size} sameIdSet=${first.ids.isNotEmpty() && first.ids == second.ids} sameTitleSet=${first.titles.isNotEmpty() && first.titles == second.titles}"
+        }
+        suspend fun probe(label: String, route: JSONObject, limit: Int = 10, query: String? = null): JSONObject? {
+            if (stopped || attempts >= maxRequests) return null
+            currentCoroutineContext().ensureActive()
+            attempts++
+            val data = try {
+                runInterruptible(Dispatchers.IO) { request(checkedRoute(route).put("limit", limit)) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Failure) {
+                report += "$label failed http=${e.status ?: -1} retryable=${e.retryable} stop=${e.stopScan}"
+                if (e.stopScan || e.status == 429 || e.retryable) stopped = true
+                return null
+            } catch (_: Exception) {
+                report += "$label failed invalid-or-network-response"
+                stopped = true
+                return null
+            }
+            val items = rows(data)
+            val rawSize = data.optJSONArray("items")?.length() ?: -1
+            val type = data.optString("type").takeIf { it in listOf("videoportal", "category", "multistream") } ?: "other"
+            val tally = itemTypes.joinToString(",") { kind -> "$kind=${items.count { it.optString("type") == kind }}" }
+            val counts = counts(data)
+            val nextCount = items.count { it.optString("type") == "next" }
+            report += "$label type=$type items=$rawSize sampled=${items.size} $tally counts=$counts nextCount=$nextCount truncated=${data.optBoolean("truncated")} liveHints=${items.count { titleHint(it.optString("title")) == "live-hint" || it.optBoolean("live") || it.optBoolean("is_live") }}"
+            if (type == "other" || rawSize < 0 || data.optBoolean("truncated") || rawSize > 300) {
+                report += "$label unusable-or-oversized-sample"
+                return null
+            }
+            if (query != null) {
+                report += "$label titleMatches=${items.count { it.optString("title").contains(query, ignoreCase = true) }} seriesMatches=${items.count { it.optString("type") == "multistream" && it.optString("title").contains(query, ignoreCase = true) }}"
+            } else {
+                fun find(kind: String): String? = items.firstNotNullOfOrNull { item ->
+                    if (item.optString("type") == kind) item.optString("title").trim().takeIf {
+                        it.length in 3..120 && !it.contains(connection.key) && !it.contains("://")
+                    } else null
+                }
+                if (movieTitle == null) movieTitle = find("stream")
+                if (seriesTitle == null) seriesTitle = find("multistream")
+            }
+            return data
+        }
+        suspend fun continuation(label: String, route: JSONObject, data: JSONObject, limit: Int = 10, query: String? = null): JSONObject? {
+            val items = rows(data)
+            val links = items.filter { it.optString("type") == "next" }
+            if (links.isEmpty()) { report += "$label no-continuation"; return null }
+            if (links.size != 1) { report += "$label invalid-continuation"; return null }
+            val supplied = links.single().optJSONObject("request") ?: JSONObject()
+            val following = try {
+                next(checkedRoute(route).put("limit", limit), supplied,
+                    items.count { it.optString("type") !in setOf("next", "filter", "search") })
+            } catch (_: Exception) { report += "$label invalid-continuation"; return null }
+            val page = probe(label, following, limit, query) ?: return null
+            compare("$label overlap", sample("first", data), sample("next", page))
+            return page
+        }
+        val completed = kotlinx.coroutines.withTimeoutOrNull(90_000L) {
+            val root = probe("root", JSONObject(), 100) ?: return@withTimeoutOrNull true
+            if (root.optString("type") != "videoportal") return@withTimeoutOrNull true
+            val categories = rows(root).filter { it.optString("type") == "category" }
+            val rootHasNext = rows(root).any { it.optString("type") == "next" }
+            report += "root categories=${categories.size} rootHasNext=$rootHasNext categoryBudget=20"
+            val controls = root.optJSONObject("controls")
+            val filters = controls?.optJSONArray("filters")
+            val allowed = listOf("genre", "filter", "sort", "sortby", "order", "year", "type", "category")
+            for (i in 0 until minOf(filters?.length() ?: 0, 20)) {
+                val filter = filters?.optJSONObject(i) ?: continue
+                val options = filter.optJSONArray("items")
+                val keys = allowed.filter { field -> (0 until minOf(options?.length() ?: 0, 100)).any { n ->
+                    options?.optJSONObject(n)?.optJSONObject("request")?.has(field) == true
+                } }
+                report += "root filter${i + 1} options=${options?.length() ?: 0} fields=${keys.joinToString(",").ifEmpty { "none" }}"
+            }
+            var movieNext = false
+            var seriesNext = false
+            for ((i, category) in categories.take(20).withIndex()) {
+                if (stopped) break
+                val label = "category${i + 1}"
+                report += "$label titleHint=${titleHint(category.optString("title"))} advertisedCounts=${counts(category)}"
+                val route = category.optJSONObject("request") ?: continue
+                val page = probe(label, route) ?: continue
+                val current = sample(label, page)
+                // Report every observed intersection, not the unobserved remainder of a category.
+                for (other in samples) {
+                    if (current.ids.intersect(other.ids).isNotEmpty() || current.titles.intersect(other.titles).isNotEmpty())
+                        compare("$label vs ${other.label}", other, current)
+                }
+                samples += current
+                val items = rows(page)
+                val hasNext = items.any { it.optString("type") == "next" }
+                if (hasNext && !movieNext && items.any { it.optString("type") == "stream" }) {
+                    movieNext = true
+                    continuation("movieNext", route, page)
+                }
+                if (hasNext && !seriesNext && items.any { it.optString("type") == "multistream" }) {
+                    seriesNext = true
+                    continuation("seriesNext", route, page)
+                }
+            }
+            report += "categorySamples=${samples.size} advertised=${categories.size} rootHasNext=$rootHasNext"
+            suspend fun search(label: String, query: String, paged: Boolean = false) {
+                val route = JSONObject().put("cmd", "search").put("query", query)
+                val page = probe(label, route, if (paged) 2 else 10, query) ?: return
+                if (paged) continuation("${label}Next", route, page, 2, query)
+            }
+            movieTitle?.let { search("searchMovie", it) } ?: run { report += "searchMovie no-sample" }
+            seriesTitle?.let { search("searchSeries", it) } ?: run { report += "searchSeries no-sample" }
+            val broad = listOfNotNull(movieTitle, seriesTitle).flatMap { title ->
+                Regex("[\\p{L}]{3,}").findAll(title).map { it.value }.toList()
+            }.firstOrNull { !it.contains(connection.key) }
+            if (broad != null) search("searchBroad", broad, true) else report += "searchBroad no-sample"
+            true
+        }
+        report += "extended finished attempts=$attempts timedOut=${completed == null} stopped=$stopped budgetReached=${attempts >= maxRequests}"
+        return report
+    }
+
     private fun canonical(value: Any?, depth: Int = 0): String {
         if (depth > 32) invalid()
         return when (value) {
