@@ -723,7 +723,7 @@ private fun OnlineTitleRow(
     // row. The original All/category grid still allows an explicit continuation for mixed groups.
     if (pages == null) return
     val hasContent = app.tiviate.data.catalog.hasVisibleCatalogueContent(pages.itemSnapshotList.items)
-    if (!hasContent && view.canBack != true) {
+    if (!hasContent && view?.canBack != true) {
         when (pages.loadState.refresh) {
             is androidx.paging.LoadState.Loading -> Box(Modifier.fillMaxWidth().height(card * 1.5f + 36.dp))
             is androidx.paging.LoadState.Error -> ActionButton(t("Try again"), { pages.retry() }, tag = "library_row_retry_$key")
