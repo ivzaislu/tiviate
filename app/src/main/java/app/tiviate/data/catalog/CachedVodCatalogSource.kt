@@ -67,7 +67,7 @@ internal class CachedVodCatalogSource(
 
     private suspend fun get(key: Any, load: suspend () -> VodCatalogPage): VodCatalogPage = lock.withLock {
         val t = now()
-        pages.filterValues { t - it.at !in 0 until ttlMs }.keys.toList().forEach(::remove)
+        pages.filterValues { t - it.at !in 0L until ttlMs }.keys.toList().forEach(::remove)
         pages[key]?.let { return@withLock it.page }
         val page = load() // cancellation and failure do not populate cache
         val size = weight(page) + when (key) {
