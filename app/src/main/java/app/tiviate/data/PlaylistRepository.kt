@@ -20,6 +20,7 @@ import app.tiviate.data.sync.getOrThrow
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
@@ -370,6 +371,11 @@ class PlaylistRepository(
                     app.tiviate.data.vportal.VPortalClient(connection, http).categorySnapshot(clock)
                 } else app.tiviate.data.stalker.StalkerCategorySummary(summaryStalker).read(p, clock)
             } ?: return@withContext false
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            // A provider's own timeout is a failed refresh, not cancellation of the worker.
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            EventLog.note("VOD schedule", "playlist=${p.id} summary timed out; previous counts kept")
+            return@withContext false
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) {
             EventLog.note("VOD schedule", "playlist=${p.id} summary failed; previous counts kept")
