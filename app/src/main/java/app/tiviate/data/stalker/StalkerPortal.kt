@@ -19,6 +19,9 @@ import okio.BufferedSource
  * groups and channels, and each play asks for a fresh link (portals put short-lived tokens in them). One session per
  * portal and MAC; an expired token gets one new handshake.
  */
+internal class StalkerHttpException(val status: Int, val retryAfterMs: Long?) : IOException("HTTP $status")
+internal class StalkerCatalogueResponseException : IOException("The portal returned an invalid catalogue response")
+
 class StalkerPortal(private val http: OkHttpClient, private val zone: () -> String = { java.util.TimeZone.getDefault().id }) {
 
     data class Lineup(val groups: Map<String, String>, val channels: List<StalkerChannel>)
@@ -48,8 +51,8 @@ class StalkerPortal(private val http: OkHttpClient, private val zone: () -> Stri
     /** VOD and series categories; kept separate from the live-TV catalogue. */
     fun vodCategories(portal: String, mac: String, userAgent: String?, type: String): Map<String, String> {
         require(type == "vod" || type == "series")
-        return call(portal, mac, userAgent, "type=$type&action=get_categories", StalkerVodJson::categories)
-            ?: throw SyncException("Stalker $type: the portal did not return categories")
+        return call(portal, mac, userAgent, "type=$type&action=get_categories", catalogue = true, read = StalkerVodJson::categories)
+            ?: throw StalkerCatalogueResponseException()
     }
 
     /** Fetch a single catalogue, season or episode page, preserving portal IDs. */
@@ -75,8 +78,8 @@ class StalkerPortal(private val http: OkHttpClient, private val zone: () -> Stri
             }
         }
         val query = params.entries.joinToString("&") { "${it.key}=${enc(it.value)}" }
-        return call(portal, mac, userAgent, query, StalkerVodJson::page)
-            ?: throw SyncException("Stalker $type: the portal did not return catalogue page $page")
+        return call(portal, mac, userAgent, query, catalogue = true, read = StalkerVodJson::page)
+            ?: throw StalkerCatalogueResponseException()
     }
 
     /** Resolve artwork relative to the API actually selected by the handshake. */
@@ -92,15 +95,15 @@ class StalkerPortal(private val http: OkHttpClient, private val zone: () -> Stri
         require(episode == null || episode > 0)
         val query = "type=vod&action=create_link&cmd=${enc(cmd)}&series=${episode ?: ""}" +
             "&forced_storage=undefined&disable_ad=0&download=0"
-        return call(portal, mac, userAgent, query, StalkerVodJson::link)
+        return call(portal, mac, userAgent, query, read = StalkerVodJson::link)
     }
 
     /** [query] with the session's token; when the answer reads as nothing (an expired token), once more after a new handshake. */
-    private fun <T> call(portal: String, mac: String, userAgent: String?, query: String, read: (BufferedSource) -> T?): T? {
+    private fun <T> call(portal: String, mac: String, userAgent: String?, query: String, catalogue: Boolean = false, read: (BufferedSource) -> T?): T? {
         val first = session(portal, mac, userAgent)
-        get(first.endpoint, query, portal, mac, userAgent, first.token, read)?.let { return it }
+        get(first.endpoint, query, portal, mac, userAgent, first.token, read = read)?.let { return it }
         val again = session(portal, mac, userAgent, stale = first)
-        return get(again.endpoint, query, portal, mac, userAgent, again.token, read)
+        return get(again.endpoint, query, portal, mac, userAgent, again.token, failOnAuth = catalogue, read = read)
     }
 
     @Synchronized
@@ -125,7 +128,7 @@ class StalkerPortal(private val http: OkHttpClient, private val zone: () -> Stri
         )
     }
 
-    private fun <T> get(endpoint: String, query: String, portal: String, mac: String, userAgent: String?, token: String?, read: (BufferedSource) -> T?): T? {
+    private fun <T> get(endpoint: String, query: String, portal: String, mac: String, userAgent: String?, token: String?, failOnAuth: Boolean = false, read: (BufferedSource) -> T?): T? {
         val request = Request.Builder()
             .url("$endpoint?$query&JsHttpRequest=1-xml")
             .header("User-Agent", userAgent ?: MAG_AGENT)
@@ -139,8 +142,17 @@ class StalkerPortal(private val http: OkHttpClient, private val zone: () -> Stri
             call.timeout().timeout(45, java.util.concurrent.TimeUnit.SECONDS)
         }
         call.execute().use { r ->
-            if (r.code == 401 || r.code == 403) return null // renew the session once in call()
-            if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
+            if ((r.code == 401 || r.code == 403) && !failOnAuth) return null // renew once
+            if (!r.isSuccessful) {
+                val retryAfter = r.header("Retry-After")?.trim()?.toLongOrNull()?.coerceIn(0L, 86400L)?.times(1000L)
+                    ?: r.header("Retry-After")?.let { value ->
+                        runCatching {
+                            java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", java.util.Locale.US)
+                                .parse(value)?.time?.minus(System.currentTimeMillis())?.coerceAtLeast(0L)
+                        }.getOrNull()
+                    }
+                throw StalkerHttpException(r.code, retryAfter)
+            }
             return read(r.body.source())
         }
     }

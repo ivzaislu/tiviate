@@ -15,13 +15,16 @@ import java.nio.ByteBuffer
 import java.security.MessageDigest
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
+import java.io.IOException
+import javax.net.ssl.SSLException
 
 /**
  * Adapts the Stalker catalogue to Tiviate's existing library and watch-progress keys.
  * The portal protocol and legacy/season episode handling are based on Tuneline
  * (nishankk18/tuneline, StalkerClient.kt, GPL-3.0). The original string ID is retained.
  */
-internal class StalkerLibrary(private val client: StalkerPortal) {
+internal class StalkerLibrary(private val client: StalkerPortal, private val wait: suspend (Long) -> Unit = { delay(it) }) {
 
     data class Catalog(val movies: List<MovieEntity>, val series: List<SeriesEntity>)
 
@@ -29,9 +32,10 @@ internal class StalkerLibrary(private val client: StalkerPortal) {
     suspend fun importCatalog(p: PlaylistEntity, type: String, stamp: Long, onPage: (Catalog) -> Unit) {
         val portal = requireNotNull(p.url)
         val mac = requireNotNull(p.xtreamUser)
-        val categories = try { client.vodCategories(portal, mac, p.userAgent, type) }
+        val categories = try { retryRead { client.vodCategories(portal, mac, p.userAgent, type) } }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) {
+            if (fatal(e)) throw e
             EventLog.note("Stalker VOD", "$type categories unavailable (${e.javaClass.simpleName}); trying all titles")
             emptyMap()
         }
@@ -41,19 +45,22 @@ internal class StalkerLibrary(private val client: StalkerPortal) {
         val keys = HashSet<Long>()
         var moviesCount = 0
         var seriesCount = 0
-        var skipped = 0
+        val missing = HashSet<String>()
         var position = 0
         fun publish(rows: List<StalkerVodItem>, categoryId: String?) {
             val movies = ArrayList<MovieEntity>()
             val series = ArrayList<SeriesEntity>()
             for (item in rows) {
+                val isSeries = type == "series" || item.isSeries || item.episodeNumbers.isNotEmpty()
+                if (!isSeries && item.command.isNullOrBlank()) { if (item.id !in seen) missing.add(item.id); continue }
+                missing.remove(item.id)
                 if (!seen.add(item.id)) continue
                 val catId = item.categoryId?.takeUnless { it == "*" || it == "0" } ?: categoryId
                 val category = catId?.let(categories::get)
                 val sort = ((catId?.let(ranks::get) ?: ranks.size).toLong() * 1_000_000 + position++).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                 val poster = client.artwork(portal, mac, item.poster)
                 val command = item.command
-                if (type == "series" || item.isSeries || item.episodeNumbers.isNotEmpty()) {
+                if (isSeries) {
                     val legacy = type == "vod"
                     val key = stableId(if (legacy) "legacy" else "series", item.id)
                     if (!keys.add(key)) throw SyncException("Duplicate Stalker library keys")
@@ -71,58 +78,72 @@ internal class StalkerLibrary(private val client: StalkerPortal) {
                         extension(command), null, sort, stamp, item.id, command,
                         item.description, item.genre, item.year,
                     )
-                } else skipped++
+                }
             }
             if (movies.isNotEmpty() || series.isNotEmpty()) onPage(Catalog(movies, series))
             moviesCount += movies.size
             seriesCount += series.size
-            EventLog.note("Stalker VOD", "playlist=${p.id} $type: imported $moviesCount films, $seriesCount series, $skipped missing commands")
+            EventLog.note("Stalker VOD", "playlist=${p.id} $type: imported $moviesCount films, $seriesCount series, ${missing.size} missing commands")
         }
 
-        suspend fun load(categoryId: String?, label: String) {
-            walkPages(fetch = { page ->
-                EventLog.note("Stalker VOD", "playlist=${p.id} $type $label page=$page requesting")
+        suspend fun load(cursor: PageCursor, categoryId: String?, label: String) {
+            walkPages(cursor, catalogue = true, fetch = { page ->
                 val response = client.vodPage(portal, mac, p.userAgent, type, page, categoryId = categoryId)
-                EventLog.note("Stalker VOD", "playlist=${p.id} $type $label page=$page received=${response.items.size} total=${response.totalItems ?: "unknown"}")
+                if (page == 1 || page % 25 == 0) EventLog.note("Stalker VOD",
+                    "playlist=${p.id} $type $label page=$page received=${response.items.size} total=${response.totalItems ?: "unknown"}")
                 response
             }, onPage = { publish(it, categoryId) })
         }
 
-        // Many real portals make the wildcard query expensive. Start directly in each category.
-        // For small catalogues retain the wildcard path and its existing compatibility fallback.
+        // Category scans are safer for large portals known to reject expensive wildcard queries.
+        // For zero/one category, retain the all-items path and fall back even after a partial scan.
         var useCategories = categories.size > 1
+        var wildcardFailure: PageFailure? = null
         if (!useCategories) {
+            val cursor = PageCursor()
             try {
-                load(null, "all")
+                load(cursor, null, "all")
                 useCategories = seen.isEmpty() && categories.isNotEmpty()
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
-                if (seen.isNotEmpty() || categories.isEmpty()) throw e
-                EventLog.note("Stalker VOD", "$type all request failed (${e.javaClass.simpleName}); trying categories")
+            } catch (e: PageFailure) {
+                if (fatal(e.cause) || categories.isEmpty()) throw e
+                wildcardFailure = if (cursor.next > 1) e else null
+                EventLog.note("Stalker VOD", "$type all request incomplete; trying categories")
                 useCategories = true
             }
         }
         if (useCategories) {
-            var failure: Exception? = null
-            var consecutiveFailures = 0
+            data class Pending(val id: String, val label: String, val cursor: PageCursor)
+            val pending = ArrayList<Pending>()
             for ((index, categoryId) in categories.keys.withIndex()) {
                 currentCoroutineContext().ensureActive()
                 val label = "category ${index + 1}/${categories.size}"
+                val cursor = PageCursor()
                 try {
-                    load(categoryId, label)
-                    consecutiveFailures = 0
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) {
-                    if (failure == null) failure = e
-                    consecutiveFailures++
-                    EventLog.note("Stalker VOD", "$type $label failed (${e.javaClass.simpleName}); keeping already imported titles")
-                    if (consecutiveFailures >= 3) break
+                    load(cursor, categoryId, label)
+                } catch (e: PageFailure) {
+                    if (fatal(e.cause)) throw e
+                    pending += Pending(categoryId, label, cursor)
+                    EventLog.note("Stalker VOD", "$type $label deferred at page ${cursor.next}; continuing remaining categories")
                 }
             }
-            // Never prune stale rows after an incomplete scan.
-            failure?.let { throw it }
+            // Resume failed categories at the first unread page, not page one.
+            var failed = 0
+            for (item in pending) {
+                currentCoroutineContext().ensureActive()
+                wait(1000L)
+                try {
+                    load(item.cursor, item.id, item.label)
+                } catch (e: PageFailure) {
+                    if (fatal(e.cause)) throw e
+                    failed++
+                    EventLog.note("Stalker VOD", "$type ${item.label} incomplete at page ${item.cursor.next}")
+                }
+            }
+            if (failed > 0) throw SyncException("Stalker $type: $failed of ${categories.size} categories incomplete; existing titles kept")
+            // If a partially read wildcard might contain ungrouped entries, don't prune without proof.
+            wildcardFailure?.let { throw SyncException("Stalker $type: all-items scan incomplete; category results kept", it) }
         }
-        if (skipped > 0) throw SyncException("Stalker $type: $skipped titles had no playback command; existing titles kept")
+        if (missing.isNotEmpty()) throw SyncException("Stalker $type: ${missing.size} titles had no playback command; existing titles kept")
     }
 
     suspend fun seriesInfo(p: PlaylistEntity, series: SeriesEntity): XtreamSeriesInfo {
@@ -173,31 +194,79 @@ internal class StalkerLibrary(private val client: StalkerPortal) {
 
     private suspend fun pages(fetch: (Int) -> StalkerVodPage): List<StalkerVodItem> {
         val result = ArrayList<StalkerVodItem>()
-        walkPages(fetch) { result.addAll(it) }
+        walkPages(PageCursor(), catalogue = false, fetch = fetch) { result.addAll(it) }
         return result
     }
 
-    /** Keep only IDs for pagination; the catalogue writer receives each page immediately. */
-    private suspend fun walkPages(fetch: (Int) -> StalkerVodPage, onPage: (List<StalkerVodItem>) -> Unit) {
+    private class PageCursor {
         val seen = HashSet<String>()
         var total: Int? = null
-        for (page in 1..MAX_PAGES) {
+        var next = 1
+    }
+    private class PageFailure(page: Int, cause: Exception) :
+        IOException("Stalker catalogue page $page incomplete", cause)
+
+    private fun fatal(error: Throwable?): Boolean =
+        error is StalkerHttpException && (error.status == 401 || error.status == 403 ||
+            (error.status == 429 && (error.retryAfterMs ?: 0L) > 60_000L))
+
+    private fun retryable(error: Exception): Boolean = when (error) {
+        is StalkerHttpException -> !fatal(error) && (error.status == 408 || error.status == 429 || error.status in 500..599)
+        is SSLException -> false
+        is IOException -> true
+        else -> false
+    }
+
+    private suspend fun <T> retryRead(fetch: () -> T): T {
+        for (attempt in 0..2) {
             currentCoroutineContext().ensureActive()
-            val response = fetch(page)
-            if (response.totalItems != null) total = response.totalItems
-            val rows = response.items.filter { seen.add(it.id) }
-            val expected = total
-            if (rows.isNotEmpty()) onPage(rows)
-            if (expected != null && expected <= seen.size) return
-            if (response.items.isEmpty()) {
-                if (expected != null && seen.size < expected) throw SyncException("The portal returned an incomplete VOD catalogue")
-                return
+            try {
+                return fetch()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (attempt == 2 || !retryable(e)) throw e
+                val delayMs = maxOf(if (attempt == 0) 500L else 1500L,
+                    (e as? StalkerHttpException)?.retryAfterMs ?: 0L)
+                if (delayMs > 60_000L) throw e
+                wait(delayMs)
             }
-            if (rows.isEmpty()) throw SyncException("The portal repeated a VOD page")
-            val size = response.maxPageItems?.takeIf { it > 0 }
-            if (expected == null && (size == null || response.items.size < size)) return
         }
-        throw SyncException("Too many Stalker VOD pages")
+        error("unreachable")
+    }
+
+    /** Cursor advances only after a validated page has been delivered. Database write failures
+     * propagate rather than being mistaken for a network failure. */
+    private suspend fun walkPages(cursor: PageCursor, catalogue: Boolean, fetch: (Int) -> StalkerVodPage,
+                                  onPage: (List<StalkerVodItem>) -> Unit) {
+        while (cursor.next <= MAX_PAGES) {
+            currentCoroutineContext().ensureActive()
+            val page = cursor.next
+            val response = try {
+                retryRead {
+                    val value = fetch(page)
+                    val expected = maxOf(cursor.total ?: 0, value.totalItems?.coerceAtLeast(0) ?: 0)
+                    if (value.invalidItems > 0 ||
+                        (value.items.isEmpty() && expected > cursor.seen.size) ||
+                        (value.items.isNotEmpty() && value.items.none { it.id !in cursor.seen }))
+                        throw StalkerCatalogueResponseException()
+                    value
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { throw PageFailure(page, e) }
+            currentCoroutineContext().ensureActive()
+            response.totalItems?.takeIf { it >= 0 }?.let { cursor.total = maxOf(cursor.total ?: 0, it) }
+            val rows = response.items.distinctBy { it.id }.filter { it.id !in cursor.seen }
+            if (rows.isNotEmpty()) onPage(rows)
+            cursor.seen.addAll(rows.map { it.id })
+            cursor.next++
+            val expected = cursor.total
+            if (expected != null && expected <= cursor.seen.size && (expected > 0 || response.items.isEmpty())) return
+            if (response.items.isEmpty()) return
+            // Without a total, a catalogue is not proven complete by a short/first page.
+            // Legacy season/episode APIs often return unpaged arrays without pagination metadata.
+            if (!catalogue && expected == null && (response.maxPageItems == null || response.items.size < response.maxPageItems)) return
+        }
+        throw PageFailure(cursor.next, SyncException("Too many Stalker VOD pages"))
     }
 
     companion object {

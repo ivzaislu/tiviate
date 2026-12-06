@@ -32,6 +32,7 @@ data class StalkerVodPage(
     val items: List<StalkerVodItem>,
     val totalItems: Int?,
     val maxPageItems: Int?,
+    val invalidItems: Int = 0,
 ) {
     fun hasMore(page: Int): Boolean {
         require(page >= 1)
@@ -52,6 +53,7 @@ object StalkerVodJson {
                     var total: Int? = null
                     var perPage: Int? = null
                     var items: List<StalkerVodItem>? = null
+                    var invalid = 0
                     obj(r) { field ->
                         when (field) {
                             "total_items" -> { total = string(r)?.toIntOrNull(); true }
@@ -59,7 +61,7 @@ object StalkerVodJson {
                             "data" -> {
                                 if (r.peek() == JsonReader.Token.BEGIN_ARRAY) {
                                     val rows = ArrayList<StalkerVodItem>()
-                                    array(r) { item(r)?.let(rows::add) }
+                                    invalid += readItems(r, rows)
                                     items = rows
                                 } else r.skipValue()
                                 true
@@ -67,11 +69,11 @@ object StalkerVodJson {
                             else -> false
                         }
                     }
-                    page = items?.let { StalkerVodPage(it, total, perPage) }
+                    page = items?.let { StalkerVodPage(it, total, perPage, invalid) }
                 } else if (r.peek() == JsonReader.Token.BEGIN_ARRAY) {
                     val rows = ArrayList<StalkerVodItem>()
-                    array(r) { item(r)?.let(rows::add) }
-                    page = StalkerVodPage(rows, null, null)
+                    val invalid = readItems(r, rows)
+                    page = StalkerVodPage(rows, null, null, invalid)
                 } else r.skipValue()
                 true
             }
@@ -128,6 +130,22 @@ object StalkerVodJson {
         }
         cmd?.let(StalkerUrls::streamUrl)
     }.getOrNull()
+
+    private fun readItems(r: JsonReader, rows: MutableList<StalkerVodItem>): Int {
+        var invalid = 0
+        r.beginArray()
+        while (r.hasNext()) {
+            if (r.peek() == JsonReader.Token.BEGIN_OBJECT) {
+                val row = item(r)
+                if (row == null) invalid++ else rows.add(row)
+            } else {
+                r.skipValue()
+                invalid++
+            }
+        }
+        r.endArray()
+        return invalid
+    }
 
     private fun flag(r: JsonReader): Boolean = when (r.peek()) {
         JsonReader.Token.BOOLEAN -> r.nextBoolean()
