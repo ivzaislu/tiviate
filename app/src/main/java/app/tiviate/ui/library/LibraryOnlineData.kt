@@ -89,6 +89,7 @@ internal fun rememberOnlineLibrary(pid: Long, series: Boolean): OnlineLibraryDat
 internal fun rememberOpenOnlineTitle(): (OnlineTitle, Boolean) -> Unit {
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     return { card, play ->
@@ -115,10 +116,10 @@ internal fun rememberOpenOnlineTitle(): (OnlineTitle, Boolean) -> Unit {
                                 else nav.push(Screen.SeriesDetails(row.playlistId, row.seriesId))
                             } else nav.push(Screen.SeriesDetails(row.playlistId, row.seriesId))
                         }
-                        else -> android.widget.Toast.makeText(graph.appContext, "Title could not be matched safely. Try again.", android.widget.Toast.LENGTH_SHORT).show()
+                        else -> android.widget.Toast.makeText(context, "Title could not be matched safely. Try again.", android.widget.Toast.LENGTH_SHORT).show()
                     }
                 } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { android.widget.Toast.makeText(graph.appContext, "Title could not be opened.", android.widget.Toast.LENGTH_SHORT).show() }
+                catch (_: Exception) { android.widget.Toast.makeText(context, "Title could not be opened.", android.widget.Toast.LENGTH_SHORT).show() }
                 finally { busy = false }
             }
         }
