@@ -165,23 +165,39 @@ fun SearchScreen(sports: Boolean = false) {
     val current by graph.player.current.collectAsStateWithLifecycle()
     var videoRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     val searchSettings by graph.settings.screenSettings.collectAsStateWithLifecycle(app.tiviate.data.AppSettings())
-    // Films and series whose name matches (Settings can leave them out): label, kind, where OK goes.
-    var titles by remember { mutableStateOf<List<Triple<String, String, Screen>>>(emptyList()) }
+    // Films and series whose name matches (Settings can leave them out): local rows and their stable keys.
     // A kids profile (Settings → Profiles): channels of its groups only, no films or series.
     val kids by graph.profiles.kidsOn.collectAsStateWithLifecycle(false)
     val vodSources by graph.playlists.playlists.collectAsStateWithLifecycle(emptyList())
+    val query = text.trim()
+    val libraryEnabled = !sports && query.length >= 2 && searchSettings.searchLibrary && !kids
+    val remoteTargets = remember(vodSources, libraryEnabled) {
+        if (libraryEnabled) app.tiviate.data.catalog.GlobalVodSearch.targets(vodSources) else emptyList()
+    }
+    var localHits by remember(query, libraryEnabled, vodSources) {
+        mutableStateOf<List<app.tiviate.data.catalog.GlobalVodLocalHit>>(emptyList())
+    }
+    val titles = localHits.map { hit ->
+        val series = hit.kind == app.tiviate.data.catalog.VodCatalogKind.SERIES
+        val source = vodSources.firstOrNull { it.id == hit.playlistId }
+        Triple(hit.title, t(if (series) "Series" else "Movies") + " · " + source?.name.orEmpty(),
+            if (series) Screen.SeriesDetails(hit.playlistId, hit.localId) as Screen
+            else Screen.MovieDetails(hit.playlistId, hit.localId) as Screen)
+    }
+    var selectingRemote by remember(query, libraryEnabled) { mutableStateOf(false) }
     LaunchedEffect(text, searchSettings.activePlaylistId, searchSettings.searchFavoritesFirst, searchSettings.searchLibrary, kids, vodSources) {
         delay(300) // debounce typing
         val pid = searchSettings.activePlaylistId
         userAgent = pid?.let { graph.playlists.get(it)?.userAgent }
         result = if (text.isBlank() || pid == null) SearchResult(emptyList(), emptyList()) else graph.channels.search(pid, text, searchSettings.searchFavoritesFirst)
-        val q = text.trim()
-        titles = if (q.length < 2 || !searchSettings.searchLibrary || kids) emptyList() else {
-            app.tiviate.data.LibrarySources.eligible(vodSources, false).flatMap { source ->
-                graph.db.vod().findMovies(source.id, q).map { Triple(it.name, t("Movies") + " · " + source.name, Screen.MovieDetails(source.id, it.streamId) as Screen) }
-            } + app.tiviate.data.LibrarySources.eligible(vodSources, true).flatMap { source ->
-                graph.db.vod().findSeries(source.id, q).map { Triple(it.name, t("Series") + " · " + source.name, Screen.SeriesDetails(source.id, it.seriesId) as Screen) }
-            }
+    }
+    LaunchedEffect(query, libraryEnabled, vodSources) {
+        if (!libraryEnabled) return@LaunchedEffect
+        delay(300)
+        localHits = app.tiviate.data.LibrarySources.eligible(vodSources, false).flatMap { source ->
+            graph.db.vod().findMovies(source.id, query).map { app.tiviate.data.catalog.GlobalVodLocalHit.movie(it) }
+        } + app.tiviate.data.LibrarySources.eligible(vodSources, true).flatMap { source ->
+            graph.db.vod().findSeries(source.id, query).map { app.tiviate.data.catalog.GlobalVodLocalHit.series(it) }
         }
     }
 
@@ -394,7 +410,7 @@ fun SearchScreen(sports: Boolean = false) {
             }
         }
 
-        if (text.isNotBlank() && result.channels.isEmpty() && result.programmes.isEmpty() && result.later.isEmpty() && result.archive.isEmpty() && titles.isEmpty()) {
+        if (text.isNotBlank() && result.channels.isEmpty() && result.programmes.isEmpty() && result.later.isEmpty() && result.archive.isEmpty() && titles.isEmpty() && remoteTargets.isEmpty()) {
             Text(tf("Nothing found for “%s”", text), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
         }
         if (result.channels.isNotEmpty()) {
@@ -427,7 +443,7 @@ fun SearchScreen(sports: Boolean = false) {
         ProgrammeSection(t("On now & next"), result.programmes, "search_programme", withDay = false) { play(it.channel) }
         ProgrammeSection(t("Later this week"), result.later, "search_later", withDay = true, onClick = ::remind)
         ProgrammeSection(t("Catch-up"), result.archive, "search_archive", withDay = true, onClick = ::playArchive)
-        if (titles.isNotEmpty()) {
+        if (libraryEnabled && titles.isNotEmpty()) {
             Section(t("Movies & Series")) {
                 LazyRow(Modifier.roomForFocus(), contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     itemsIndexed(titles, key = { i, _ -> i }) { i, (name, kind, screen) ->
@@ -440,6 +456,32 @@ fun SearchScreen(sports: Boolean = false) {
                                 Text(kind, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
                             }
                         }
+                    }
+                }
+            }
+        }
+        if (libraryEnabled && remoteTargets.isNotEmpty()) {
+            GlobalRemoteSearchRows(query, remoteTargets, localHits) { session, entry ->
+                if (!selectingRemote) {
+                    selectingRemote = true
+                    scope.launch {
+                        try {
+                            if (graph.profiles.kidsOn.first() || !graph.settings.settings.first().searchLibrary) return@launch
+                            when (val selected = graph.playlists.selectRemoteVod(session, entry)) {
+                                is app.tiviate.data.catalog.RemoteVodSelection.Movie -> {
+                                    if (searchSettings.searchHistoryOn) graph.settings.update { it.copy(recentSearches = app.tiviate.data.rememberSearch(it.recentSearches, query)) }
+                                    nav.push(Screen.MovieDetails(selected.row.playlistId, selected.row.streamId))
+                                }
+                                is app.tiviate.data.catalog.RemoteVodSelection.Series -> {
+                                    if (searchSettings.searchHistoryOn) graph.settings.update { it.copy(recentSearches = app.tiviate.data.rememberSearch(it.recentSearches, query)) }
+                                    nav.push(Screen.SeriesDetails(selected.row.playlistId, selected.row.seriesId))
+                                }
+                                null -> toast = "Synchronization busy. Try again."
+                                else -> toast = "Title identity could not be matched safely. Open it in its category or local library."
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { toast = "Title could not be opened. Try again." }
+                        finally { selectingRemote = false }
                     }
                 }
             }
