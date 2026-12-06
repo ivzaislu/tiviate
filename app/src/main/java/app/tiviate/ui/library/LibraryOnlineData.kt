@@ -31,6 +31,7 @@ internal class OnlineLibraryData(
     val direct: List<OnlineTitle>,
     val hidden: Set<String>,
     val allGroups: List<OnlineGroup>,
+    val genreRoutes: Map<String, LibraryFeedRoute>,
     val ready: Boolean,
     val loading: Boolean,
     val failed: Boolean,
@@ -91,7 +92,11 @@ internal fun rememberOnlineLibrary(pid: Long, series: Boolean): OnlineLibraryDat
             .filter { it.kind == kind && it.categoryPath.orEmpty() !in hidden }
             .map { OnlineTitle(session, it) }
     } }
-    return OnlineLibraryData(groups, if (marks == null) emptyList() else sessions, direct, hidden, allGroups, marks != null,
+    val genreRoutes = remember(roots, marks, hidden) {
+        if (marks == null || hidden.isNotEmpty() || sessions.size != 1) emptyMap()
+        else roots.flatMap { (session, root) -> root.genreFilters.map { it.title to LibraryFeedRoute(session, initial = it.cursor) } }.toMap()
+    }
+    return OnlineLibraryData(groups, if (marks == null) emptyList() else sessions, direct, hidden, allGroups, genreRoutes, marks != null,
         loading || marks == null, failed, { attempt++ })
 }
 
@@ -149,10 +154,13 @@ internal fun OnlineLibraryData.recentRoute(): LibraryFeedRoute? {
     if (!ready || hidden.isNotEmpty() || sessions.size != 1) return null
     val session = sessions.single()
     return session.allCursor("added")?.let { LibraryFeedRoute(session, initial = it) }
+        ?: groups.singleOrNull { it.name.trim().lowercase(java.util.Locale.ROOT) in setOf("recently added", "newly added", "недавно добавленные", "zuletzt hinzugefügt") }
+            ?.let { LibraryFeedRoute(it.session, initial = it.category.cursor) }
 }
 
 internal fun OnlineLibraryData.supportsSort(sort: Int, all: Boolean, category: String?): Boolean {
     if (sort == VodSort.PROVIDER) return true
+    if (sort == VodSort.NEWEST && all && recentRoute() != null) return true
     val order = serverSort(sort) ?: return false
     if (all) return ready && hidden.isEmpty() && sessions.size == 1 && sessions.single().allCursor(order) != null
     val matched = groups.filter { it.name == category }
@@ -163,13 +171,14 @@ internal fun OnlineLibraryData.supportsSort(sort: Int, all: Boolean, category: S
 /** Keep the source choice outside the visual components. One group can contain several endpoints. */
 @Composable
 internal fun rememberOnlineFeed(data: OnlineLibraryData?, all: Boolean, category: String?, query: String = "",
-                                sort: Int = VodSort.PROVIDER): LibraryFeed? {
+                                sort: Int = VodSort.PROVIDER, genre: String? = null): LibraryFeed? {
     val groups = data?.groups
     val direct = data?.direct
     val sessions = data?.sessions
     val hidden = data?.hidden
     val ready = data?.ready
-    return remember(groups, direct, sessions, hidden, ready, all, category, query, sort) {
+    val genreRoutes = data?.genreRoutes
+    return remember(groups, direct, sessions, hidden, ready, genreRoutes, all, category, query, sort, genre) {
         if (data == null || !data.ready) null
         else {
             val order = serverSort(sort)
@@ -180,6 +189,10 @@ internal fun rememberOnlineFeed(data: OnlineLibraryData?, all: Boolean, category
             val routes = if (query.isNotBlank()) {
                 if (hidden.isNullOrEmpty()) sessions.orEmpty().map { LibraryFeedRoute(it, query = query) }
                 else emptyList()
+            } else if (all && genre != null && hidden.isNullOrEmpty() && genreRoutes?.containsKey(genre) == true) {
+                listOf(requireNotNull(genreRoutes[genre]))
+            } else if (sort == VodSort.NEWEST && all && data.recentRoute() != null) {
+                listOf(requireNotNull(data.recentRoute()))
             } else if (global != null) {
                 listOf(LibraryFeedRoute(requireNotNull(sessions).single(), initial = global))
             } else buildList {
@@ -201,7 +214,8 @@ internal fun rememberRecentOnlineFeed(data: OnlineLibraryData?): LibraryFeed? {
     val sessions = data?.sessions
     val hidden = data?.hidden
     val ready = data?.ready
-    return remember(sessions, hidden, ready) {
+    val groups = data?.groups
+    return remember(sessions, hidden, ready, groups) {
         data?.recentRoute()?.let { LibraryFeed(listOf(it)) }
     }
 }
