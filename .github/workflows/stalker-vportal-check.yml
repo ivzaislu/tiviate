@@ -17,8 +17,8 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
-      - name: Install Android SDK
-        run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;35.0.0"
       - name: Compile and run catalogue regressions (no APK)
         run: |
           bash gradlew :core:test --tests 'app.tiviate.core.stalker.*' --no-daemon --stacktrace

@@ -27,7 +27,8 @@ class VPortalSyncTest {
     private val connection get() = requireNotNull(VPortalLink.of(h.url("/portal/"), key))
     private val syncer = LibrarySyncer(h.db, h.http, clock = { h.now })
     private val library = LibraryRepository(h.db, h.http)
-    private var incomplete = false
+    @Volatile private var incomplete = false
+    @Volatile private var newTitle = false
     private var links = 0
 
     @After fun close() = h.close()
@@ -44,7 +45,7 @@ class VPortalSyncTest {
                     "" -> text("""{"type":"videoportal","items":[
                         {"type":"category","title":"Films","request":{"cmd":"films","limit":1000}},
                         {"type":"category","title":"Shows","request":{"cmd":"shows"}},
-                        {"type":"stream","fid":"root","title":"Root film","request":{"cmd":"play","fid":"root"}}
+                        {"type":"stream","fid":"root","title":"Root film","request":{"cmd":"play","fid":"root"}}${if (newTitle) """,{"type":"stream","fid":"new","title":"New film","request":{"cmd":"play","fid":"new"}}""" else ""}
                     ]}""")
                     "films" -> {
                         assertEquals(300, body.getInt("limit"))
@@ -129,10 +130,34 @@ class VPortalSyncTest {
         serve()
         val p = playlist()
         assertEquals(4, syncer.sync(p.id))
+        val completedAt = h.db.playlists().get(p.id)?.lastSyncAt
         incomplete = true
         h.now += 1000
         assertTrue(runCatching { syncer.sync(p.id) }.isFailure)
         assertEquals(4, h.db.vod().libraryCount(p.id).first())
         assertNotNull(syncer.problems.value[p.id])
+        assertEquals(completedAt, h.db.playlists().get(p.id)?.lastSyncAt)
+        assertNotNull(h.db.playlists().get(p.id)?.lastError)
+    }
+
+    @Test fun refreshAddsOnlyNewIdentityAndPreservesFirstSeenDate() = runBlocking {
+        serve()
+        val p = playlist()
+        h.playlistSyncer().sync(p.id)
+        assertNull(h.db.playlists().get(p.id)?.lastSyncAt)
+        val initial = h.now
+        assertEquals(4, syncer.sync(p.id))
+        val old = h.db.vod().findMovies(p.id, "Root film").single()
+        assertEquals(initial, old.addedAt)
+        newTitle = true
+        h.now += 60_000L
+        assertEquals(5, syncer.sync(p.id))
+        assertEquals(5, h.db.vod().libraryCount(p.id).first())
+        val again = h.db.vod().findMovies(p.id, "Root film").single()
+        assertEquals(old.streamId, again.streamId)
+        assertEquals(initial, again.addedAt)
+        assertEquals(h.now, h.db.vod().findMovies(p.id, "New film").single().addedAt)
+        assertEquals(h.now, h.db.playlists().get(p.id)?.lastSyncAt)
+        assertNull(h.db.playlists().get(p.id)?.lastError)
     }
 }
