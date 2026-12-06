@@ -498,7 +498,7 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
             // Search may ignore limit (observed on a live provider). Fail explicitly, not silently truncate.
             if (items.length() > 5_000) throw SyncException("VPortal page too large; narrow the search")
             val entries = ArrayList<VodCatalogEntry>()
-            val pageMeta = metadata(data, emptyMap())
+            val pageMeta = metadata(data, cursor.inheritedMetadata)
             var supplied: JSONObject? = null
             var mediaRows = 0
             for (i in 0 until items.length()) {
@@ -517,7 +517,7 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
                     val child = route(row).put("limit", 50)
                     val path = cursor.categoryPath?.let { "$it / $title" } ?: title
                     entries += VodCatalogEntry.Category(title, id,
-                        VodCatalogCursor(cursorOwner, child.toString(), id, path, cursor.search),
+                        VodCatalogCursor(cursorOwner, child.toString(), id, path, cursor.search, metadata(row, pageMeta)),
                         reportedCount(row))
                 } else if (type == "stream" || type == "multistream") {
                     val series = type == "multistream"
@@ -540,10 +540,13 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
                 val route = next(request, it, mediaRows)
                 // Never let a continuation change the search query or route scope.
                 if (canonical(route) == canonical(request)) invalid()
-                VodCatalogCursor(cursorOwner, route.toString(), cursor.categoryKey, cursor.categoryPath, cursor.search)
+                VodCatalogCursor(cursorOwner, route.toString(), cursor.categoryKey, cursor.categoryPath, cursor.search, pageMeta)
             }
             val remaining = count?.let { total -> total > request.optLong("offset", 0) + mediaRows } == true
-            val endKnown = following == null && !remaining && !data.optBoolean("has_more") && !data.optBoolean("hasMore")
+            // A search with no total or explicit completion flag may be silently capped.
+            val explicitEnd = data.opt("has_more") == false || data.opt("hasMore") == false
+            val endKnown = following == null && !remaining && !data.optBoolean("has_more") && !data.optBoolean("hasMore") &&
+                (!cursor.search || count != null || explicitEnd)
             return VodCatalogPage(entries, count, following, endKnown)
         } catch (_: org.json.JSONException) { invalid() }
     }
