@@ -298,6 +298,23 @@ class VPortalSyncTest {
         assertEquals(1, h.server.requestCount)
     }
 
+    @Test fun remoteCatalogueAcceptsSearchResponseLargerThanRequestedLimit() = runBlocking {
+        h.routes["/portal/"] = {
+            val rows = org.json.JSONArray()
+            repeat(147) { i ->
+                rows.put(JSONObject().put("type", "stream").put("fid", "$i").put("title", "Film $i")
+                    .put("request", JSONObject().put("cmd", "play").put("fid", "$i")))
+            }
+            text(JSONObject().put("type", "category").put("items", rows).toString())
+        }
+        val result = VPortalClient(connection, h.http).search("Film")
+        assertEquals(147, result.entries.size)
+        assertNull(result.reportedCount)
+        assertNull(result.next)
+        assertFalse(result.endKnown)
+        assertEquals(1, h.server.requestCount)
+    }
+
     @Test fun cabinetLinkValidationAndRedaction() {
         val c = requireNotNull(VPortalLink.parse("portal::[key:secret]https\\://example.test/api"))
         assertEquals("https://example.test/api/", c.endpoint)
