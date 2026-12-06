@@ -141,7 +141,7 @@ internal fun LibraryGrid(
     val useRemote = remoteData != null && (search.isBlank() || remoteData.hidden.isEmpty())
     var debouncedSearch by remember(search) { mutableStateOf(if (search.isBlank()) search else "") }
     LaunchedEffect(search) { if (search.isNotBlank()) { delay(350); debouncedSearch = search } }
-    val feed = rememberOnlineFeed(remoteData.takeIf { useRemote && debouncedSearch == search }, all, category, debouncedSearch)
+    val feed = rememberOnlineFeed(remoteData.takeIf { useRemote && debouncedSearch == search }, all, category, debouncedSearch, sort)
     val online = rememberOnlinePages(feed, series, remoteData?.hidden.orEmpty())
     val remotePages = online?.pages
     val openOnline = rememberOpenOnlineTitle()
@@ -168,8 +168,8 @@ internal fun LibraryGrid(
         val count = if (useRemote) remotePages?.itemCount ?: 0 else if (series) shows?.itemCount ?: 0 else movies?.itemCount ?: 0
         if (useRemote && remoteData?.failed == true) app.tiviate.ui.components.ActionButton(t("Try again"), remoteData.retry)
         if (online?.canBack == true) app.tiviate.ui.components.ActionButton(t("Back"), online.back)
-        if (useRemote && (sort != VodSort.PROVIDER || genre != null)) {
-            Text("Server order is shown; this sort or genre filter is not verified for online browsing.",
+        if (useRemote && (remoteData?.supportsSort(sort, all, category) == false || genre != null)) {
+            Text("This sort or genre filter is not verified for this online source. Results may remain in provider order.",
                 style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
         }
         if (useRemote && remotePages != null && (remotePages.loadState.refresh is androidx.paging.LoadState.Error ||
