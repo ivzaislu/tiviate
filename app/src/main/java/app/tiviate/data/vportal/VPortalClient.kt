@@ -1,6 +1,11 @@
 package app.tiviate.data.vportal
 
 import app.tiviate.data.sync.SyncException
+import app.tiviate.data.catalog.VodCatalogSource
+import app.tiviate.data.catalog.VodCatalogCursor
+import app.tiviate.data.catalog.VodCatalogEntry
+import app.tiviate.data.catalog.VodCatalogKind
+import app.tiviate.data.catalog.VodCatalogPage
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.ArrayDeque
@@ -25,7 +30,7 @@ import org.json.JSONObject
  * A catalogue is a queue of routes, not an Xtream or Stalker page number.
  * Never persist a resolved video URL or include the cabinet key in a locator.
  */
-internal class VPortalClient(private val connection: VPortalLink, http: OkHttpClient) {
+internal class VPortalClient(private val connection: VPortalLink, http: OkHttpClient) : VodCatalogSource {
     private val http = http.newBuilder().followRedirects(false).followSslRedirects(false)
         .cookieJar(CookieJar.NO_COOKIES).retryOnConnectionFailure(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
@@ -460,6 +465,94 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
         val value = listOf("img","imglr","image","poster","icon").firstNotNullOfOrNull { text(row, it) }
             ?: text(page, "img") ?: text(page, "imglr")
         return value?.let { connection.endpoint.toHttpUrlOrNull()?.resolve(it)?.toString() }?.let(::safeUrl)
+    }
+
+    private val cursorOwner = Any()
+
+    override suspend fun root(): VodCatalogPage = browse(
+        VodCatalogCursor(cursorOwner, JSONObject().put("limit", 100).toString(), "", null), root = true
+    )
+
+    override suspend fun page(cursor: VodCatalogCursor): VodCatalogPage {
+        require(cursor.owner === cursorOwner) { "Catalogue cursor belongs to another source" }
+        return browse(cursor)
+    }
+
+    override suspend fun search(query: String): VodCatalogPage {
+        val q = query.trim()
+        require(q.isNotEmpty() && q.length <= 256) { "Invalid catalogue search" }
+        return browse(VodCatalogCursor(cursorOwner,
+            JSONObject().put("cmd", "search").put("query", q).put("limit", 100).toString(),
+            null, null, search = true))
+    }
+
+    /** Single response only. No child traversal, database mutations or playback resolution. */
+    private suspend fun browse(cursor: VodCatalogCursor, root: Boolean = false): VodCatalogPage {
+        try {
+            val request = normalize(JSONObject(cursor.route))
+            val data = read(request)
+            if (root && data.optString("type") != "videoportal") invalid()
+            if (data.optString("type") !in setOf("videoportal", "category", "multistream") ||
+                data.optBoolean("truncated")) invalid()
+            val items = data.optJSONArray("items") ?: invalid()
+            // Search may ignore limit (observed on a live provider). Fail explicitly, not silently truncate.
+            if (items.length() > 5_000) throw SyncException("VPortal page too large; narrow the search")
+            val entries = ArrayList<VodCatalogEntry>()
+            val pageMeta = metadata(data, emptyMap())
+            var supplied: JSONObject? = null
+            var mediaRows = 0
+            for (i in 0 until items.length()) {
+                val row = items.optJSONObject(i) ?: invalid()
+                val type = row.optString("type")
+                if (type in setOf("search", "filter")) continue
+                if (type == "next") {
+                    if (supplied != null) invalid()
+                    supplied = checkedRoute(row.optJSONObject("request") ?: invalid())
+                    continue
+                }
+                mediaRows++
+                val title = text(row, "title") ?: invalid()
+                val id = identity(row, cursor.categoryKey.orEmpty())
+                if (type == "category") {
+                    val child = route(row).put("limit", 50)
+                    val path = cursor.categoryPath?.let { "$it / $title" } ?: title
+                    entries += VodCatalogEntry.Category(title, id,
+                        VodCatalogCursor(cursorOwner, child.toString(), id, path, cursor.search),
+                        reportedCount(row))
+                } else if (type == "stream" || type == "multistream") {
+                    val series = type == "multistream"
+                    val locator = if (series) route(row).toString()
+                    else if (row.optJSONObject("request") != null) JSONObject().put("request", route(row)).toString()
+                    else {
+                        if (safeUrl(text(row, "url")) == null && row.optJSONObject("variants") == null) invalid()
+                        JSONObject().put("container", request).put("identity", id)
+                            .put("category", cursor.categoryKey.orEmpty()).toString()
+                    }
+                    entries += VodCatalogEntry.Title(title,
+                        if (series) VodCatalogKind.SERIES else VodCatalogKind.MOVIE,
+                        if (cursor.search) null else id, VPortalIdentity.aliases(row),
+                        cursor.categoryPath, poster(row, data), text(row, "description") ?: text(data, "description"),
+                        metadata(row, pageMeta), locator)
+                } else invalid()
+            }
+            val count = reportedCount(data)
+            val following = supplied?.let {
+                val route = next(request, it, mediaRows)
+                // Never let a continuation change the search query or route scope.
+                if (canonical(route) == canonical(request)) invalid()
+                VodCatalogCursor(cursorOwner, route.toString(), cursor.categoryKey, cursor.categoryPath, cursor.search)
+            }
+            val remaining = count?.let { total -> total > request.optLong("offset", 0) + mediaRows } == true
+            val endKnown = following == null && !remaining && !data.optBoolean("has_more") && !data.optBoolean("hasMore")
+            return VodCatalogPage(entries, count, following, endKnown)
+        } catch (_: org.json.JSONException) { invalid() }
+    }
+
+    private fun reportedCount(data: JSONObject): Long? {
+        val values = listOf("count", "total", "total_items", "total_count").mapNotNull { name ->
+            text(data, name)?.toLongOrNull()?.takeIf { it >= 0 }
+        }.distinct()
+        return values.singleOrNull()
     }
 
     /** Publish one server response at a time; series are kept as routes and opened on demand. */
