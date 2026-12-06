@@ -80,6 +80,44 @@ class VPortalSyncTest {
         return requireNotNull(h.db.playlists().get(id))
     }
 
+    @Test fun startupKeepsExistingCatalogueAndDefersMissingOrExpiredBaseline() = runBlocking {
+        serve()
+        val p = playlist()
+        assertEquals(4, syncer.sync(p.id))
+        val schedule = PortalRefreshSchedule()
+        val repo = app.tiviate.data.PlaylistRepository(h.db, h.http, h.playlistSyncer(), h.epgSyncer(),
+            clock = { h.now }, librarySyncer = syncer, portalSchedule = schedule)
+        val mode = app.tiviate.data.PlaylistUpdate.DAILY
+        val before = h.server.requestCount
+        assertFalse(repo.needsStartSync(mode, guideOnStart = false))
+        repo.scheduledUpdate(mode, atStart = true, guideOnStart = false)
+        assertEquals(before, h.server.requestCount)
+        assertEquals(0L, schedule.state(p.id).full)
+        assertEquals(4, h.db.vod().libraryCount(p.id).first())
+        repo.scheduledUpdate(mode, atStart = false, guideOnStart = false)
+        assertTrue(h.server.requestCount > before)
+        assertEquals(h.now, schedule.state(p.id).full)
+        h.now += PortalRefreshSchedule.FULL_INTERVAL
+        val after = h.server.requestCount
+        assertFalse(repo.needsStartSync(mode, guideOnStart = false))
+        repo.scheduledUpdate(mode, atStart = true, guideOnStart = false)
+        assertEquals(after, h.server.requestCount)
+        assertEquals(h.now - PortalRefreshSchedule.FULL_INTERVAL, schedule.state(p.id).full)
+    }
+
+    @Test fun emptyCatalogueStillLoadsAtStartup() = runBlocking {
+        serve()
+        val p = playlist()
+        val schedule = PortalRefreshSchedule()
+        val repo = app.tiviate.data.PlaylistRepository(h.db, h.http, h.playlistSyncer(), h.epgSyncer(),
+            clock = { h.now }, librarySyncer = syncer, portalSchedule = schedule)
+        val mode = app.tiviate.data.PlaylistUpdate.DAILY
+        assertTrue(repo.needsStartSync(mode, guideOnStart = false))
+        repo.scheduledUpdate(mode, atStart = true, guideOnStart = false)
+        assertEquals(4, h.db.vod().libraryCount(p.id).first())
+        assertEquals(h.now, schedule.state(p.id).full)
+    }
+
     @Test fun cabinetLinkValidationAndRedaction() {
         val c = requireNotNull(VPortalLink.parse("portal::[key:secret]https\\://example.test/api"))
         assertEquals("https://example.test/api/", c.endpoint)
