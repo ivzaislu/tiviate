@@ -45,6 +45,19 @@ class PlaylistSyncer(
     suspend fun sync(playlistId: Long, onProgress: (Int) -> Unit = {}): PlaylistSyncResult = withContext(Dispatchers.IO) {
         val playlist = db.playlists().get(playlistId) ?: throw SyncException("Playlist not found")
         val stamp = clock()
+        if (playlist.type == PlaylistType.VPORTAL) {
+            try {
+                app.tiviate.data.vportal.VPortalLibrary(http).validate(playlist)
+                db.channels().deleteAll(playlist.id)
+                db.playlists().markSynced(playlist.id, stamp, null)
+                return@withContext PlaylistSyncResult(0, 0, null)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                val error = SyncException("VPortal connection failed: " + (e.message ?: "unknown error"))
+                db.playlists().setError(playlist.id, error.message)
+                throw error
+            }
+        }
         // What to load: Live TV off (a films-only account) keeps no channels and asks for none.
         if (!playlist.loadLive) {
             db.channels().deleteAll(playlist.id)
@@ -67,6 +80,7 @@ class PlaylistSyncer(
                 PlaylistType.M3U_FILE -> openLocal(requireNotNull(playlist.url)).use { syncM3u(it, writer, keepOneNumber) }
                 PlaylistType.XTREAM -> syncXtream(playlist, writer)
                 PlaylistType.STALKER -> syncStalker(playlist, writer)
+                PlaylistType.VPORTAL -> error("VPortal has no live channels")
             }
             writer.flush()
             // An empty answer (expired account page, provider hiccup) must not wipe the viewer's channels

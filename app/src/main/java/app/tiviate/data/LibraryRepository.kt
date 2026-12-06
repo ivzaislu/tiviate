@@ -3,6 +3,8 @@ package app.tiviate.data
 import androidx.room.withTransaction
 import app.tiviate.core.xtream.XtreamCredentials
 import app.tiviate.data.stalker.StalkerLinks
+import app.tiviate.data.vportal.VPortalLibrary
+import app.tiviate.data.vportal.VPortalLinks
 import app.tiviate.data.stalker.StalkerLibrary
 import app.tiviate.data.stalker.StalkerPortal
 import app.tiviate.core.xtream.XtreamDetails
@@ -62,7 +64,7 @@ class LibraryRepository(private val db: TiviateDatabase, private val http: OkHtt
     fun count(playlistId: Long) = db.vod().libraryCount(playlistId)
 
     suspend fun movieDetails(p: PlaylistEntity, streamId: Long): XtreamDetails = withContext(Dispatchers.IO) {
-        if (p.type == PlaylistType.STALKER) {
+        if (p.type == PlaylistType.STALKER || p.type == PlaylistType.VPORTAL) {
             val m = db.vod().movie(p.id, streamId)
             return@withContext XtreamDetails(plot = m?.portalPlot, genre = m?.portalGenre, year = m?.portalYear, rating = m?.rating)
         }
@@ -73,6 +75,10 @@ class LibraryRepository(private val db: TiviateDatabase, private val http: OkHtt
 
     /** Throws when the provider can't be reached (the page then offers to try again). */
     suspend fun seriesInfo(p: PlaylistEntity, seriesId: Long, client: OkHttpClient = http): XtreamSeriesInfo = withContext(Dispatchers.IO) {
+        if (p.type == PlaylistType.VPORTAL) {
+            val series = requireNotNull(db.vod().seriesItem(p.id, seriesId))
+            return@withContext VPortalLibrary(client).seriesInfo(p, series)
+        }
         if (p.type == PlaylistType.STALKER) {
             val series = requireNotNull(db.vod().seriesItem(p.id, seriesId))
             return@withContext StalkerLibrary(stalker).seriesInfo(p, series)
@@ -81,11 +87,19 @@ class LibraryRepository(private val db: TiviateDatabase, private val http: OkHtt
     }
 
     fun moviePlay(p: PlaylistEntity, m: MovieEntity, startAtMs: Long) =
-        VodPlay(p.id, movieKey(m.streamId), m.name, m.poster, if (p.type == PlaylistType.STALKER) StalkerLinks.vodOf(p.id, requireNotNull(m.portalCommand)) else XtreamUrls.movie(creds(p), m.streamId, m.extension), null, startAtMs, p.userAgent)
+        VodPlay(p.id, movieKey(m.streamId), m.name, m.poster, when (p.type) {
+            PlaylistType.STALKER -> StalkerLinks.vodOf(p.id, requireNotNull(m.portalCommand))
+            PlaylistType.VPORTAL -> VPortalLinks.of(p.id, requireNotNull(m.portalCommand))
+            else -> XtreamUrls.movie(creds(p), m.streamId, m.extension)
+        }, null, startAtMs, p.userAgent)
 
     fun episodePlay(p: PlaylistEntity, seriesId: Long, seriesName: String, e: XtreamEpisode, poster: String?, startAtMs: Long) = VodPlay(
         p.id, episodeKey(e.id), "$seriesName · S${e.season} E${e.episode} · ${e.title}", e.image ?: poster,
-        if (p.type == PlaylistType.STALKER) StalkerLinks.vodOf(p.id, requireNotNull(e.portalCommand), e.portalSeriesNumber) else XtreamUrls.episode(creds(p), e.id, e.extension), seriesId, startAtMs, p.userAgent,
+        when (p.type) {
+            PlaylistType.STALKER -> StalkerLinks.vodOf(p.id, requireNotNull(e.portalCommand), e.portalSeriesNumber)
+            PlaylistType.VPORTAL -> VPortalLinks.of(p.id, requireNotNull(e.portalCommand))
+            else -> XtreamUrls.episode(creds(p), e.id, e.extension)
+        }, seriesId, startAtMs, p.userAgent,
         seriesName = seriesName, season = e.season, episode = e.episode,
     )
 
@@ -154,7 +168,7 @@ class LibraryRepository(private val db: TiviateDatabase, private val http: OkHtt
         val playlist = db.playlists().get(p.playlistId) ?: return null
         val series = db.vod().seriesItem(p.playlistId, p.seriesId ?: return null) ?: return null
         // A new login or user agent changes the links: asked again.
-        val key = "${p.playlistId}:${series.seriesId}:${p.itemKey}:${series.lastModified}:${libraryCreds(playlist).hashCode()}:${listOf(playlist.url, playlist.xtreamUser).hashCode()}:${playlist.userAgent}"
+        val key = "${p.playlistId}:${series.seriesId}:${p.itemKey}:${series.lastModified}:${libraryCreds(playlist).hashCode()}:${listOf(playlist.url, playlist.xtreamUser, playlist.xtreamPass).hashCode()}:${playlist.userAgent}"
         return NextUpAsk(playlist, series, p.itemKey, key)
     }
 
@@ -235,7 +249,7 @@ class LibraryRepository(private val db: TiviateDatabase, private val http: OkHtt
         const val HIDDEN_GROUP = 2
         const val REMOVED_FROM_RESUME = 3
 
-        fun supportsLibrary(p: PlaylistEntity): Boolean = p.type == PlaylistType.STALKER || libraryCreds(p) != null
+        fun supportsLibrary(p: PlaylistEntity): Boolean = p.type == PlaylistType.STALKER || p.type == PlaylistType.VPORTAL || libraryCreds(p) != null
 
         fun creds(p: PlaylistEntity) = requireNotNull(libraryCreds(p))
 
@@ -248,7 +262,7 @@ class LibraryRepository(private val db: TiviateDatabase, private val http: OkHtt
                 XtreamUrls.normalizeServer(requireNotNull(p.xtreamServer)), requireNotNull(p.xtreamUser), requireNotNull(p.xtreamPass),
             )
             PlaylistType.M3U_URL -> p.url?.let(::xtreamCredentialsFromM3uUrl)
-            PlaylistType.M3U_FILE, PlaylistType.STALKER -> null
+            PlaylistType.M3U_FILE, PlaylistType.STALKER, PlaylistType.VPORTAL -> null
         }
     }
 }

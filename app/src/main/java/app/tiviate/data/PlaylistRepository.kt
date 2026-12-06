@@ -79,6 +79,27 @@ class PlaylistRepository(
             ),
         )
 
+    suspend fun addVPortal(name: String, connection: app.tiviate.data.vportal.VPortalLink): Long =
+        db.playlists().insert(PlaylistEntity(name = name, type = PlaylistType.VPORTAL, url = connection.endpoint,
+            xtreamPass = connection.key, loadLive = false))
+
+    suspend fun updateVPortal(id: Long, name: String, connection: app.tiviate.data.vportal.VPortalLink) = syncLock.withLock {
+        val p = db.playlists().get(id) ?: return@withLock
+        require(p.type == PlaylistType.VPORTAL)
+        // Verify changed details before replacing the old connection or invalidating its catalogue.
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            app.tiviate.data.vportal.VPortalLibrary(http).validate(p.copy(url = connection.endpoint, xtreamPass = connection.key))
+        }
+        db.withTransaction {
+            if (p.url != connection.endpoint || p.xtreamPass != connection.key) {
+                db.vod().deleteMovies(id)
+                db.vod().deleteSeries(id)
+            }
+            db.playlists().update(p.copy(name = name.trim().ifEmpty { p.name }, url = connection.endpoint,
+                xtreamPass = connection.key, loadLive = false, lastError = null))
+        }
+    }
+
     /** A Stalker portal: its address (as the provider wrote it) and the MAC address the provider registered. */
     suspend fun addStalker(name: String, portal: String, mac: String, userAgent: String? = null): Long =
         db.playlists().insert(
@@ -116,7 +137,7 @@ class PlaylistRepository(
     }
 
     /** What to load from a playlist (Live TV, Movies, Series); the next update follows it. */
-    suspend fun setLoad(id: Long, live: Boolean, movies: Boolean, series: Boolean) = edit(id) { it.copy(loadLive = live, loadMovies = movies, loadSeries = series) }
+    suspend fun setLoad(id: Long, live: Boolean, movies: Boolean, series: Boolean) = edit(id) { it.copy(loadLive = live && it.type != PlaylistType.VPORTAL, loadMovies = movies, loadSeries = series) }
 
     /** "Match guides more loosely" turned on or off: every playlist's channels matched to their guides again. */
     suspend fun relinkGuides(loose: Boolean, idOnly: Boolean) {
@@ -189,7 +210,7 @@ class PlaylistRepository(
     /** Existing Stalker accounts may never have had a VOD sync before this app upgrade. */
     suspend fun loadStalkerLibraryIfEmpty(playlistId: Long) {
         val p = db.playlists().get(playlistId) ?: return
-        if (p.type == PlaylistType.STALKER && (p.loadMovies || p.loadSeries) &&
+        if ((p.type == PlaylistType.STALKER || p.type == PlaylistType.VPORTAL) && (p.loadMovies || p.loadSeries) &&
             db.vod().libraryCount(playlistId).first() == 0) syncLibraryLater(playlistId)
     }
 
