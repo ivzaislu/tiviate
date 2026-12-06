@@ -306,6 +306,15 @@ class PlaylistRepository(
             app.tiviate.data.catalog.VodCategorySnapshotStore(db).read(playlistId)
         }
 
+    /** Serialize remote selected-title materialization with full import and playlist deletion. */
+    internal suspend fun selectRemoteVPortal(
+        session: app.tiviate.data.vportal.VPortalRemoteSession,
+        entry: app.tiviate.data.catalog.VodCatalogEntry.Title,
+    ): app.tiviate.data.vportal.VPortalSelection? {
+        if (!syncLock.tryLock()) return null
+        try { return session.select(entry) } finally { syncLock.unlock() }
+    }
+
     /** Manual lightweight update; preserves previous snapshot on a failed or incomplete root. */
     internal suspend fun refreshVPortalCategorySnapshot(playlistId: Long): Boolean {
         if (!syncLock.tryLock()) return false
