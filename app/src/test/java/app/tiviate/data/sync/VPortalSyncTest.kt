@@ -115,13 +115,13 @@ class VPortalSyncTest {
                     "" -> text("""{"type":"videoportal","items":[{"type":"category","title":"Films","request":{"cmd":"films"}},
                         {"type":"category","title":"Shows","request":{"cmd":"shows"}}]}""")
                     "films" -> {
-                        assertEquals(1, body.getInt("limit"))
+                        assertEquals(10, body.getInt("limit"))
                         assertEquals(0, body.optInt("offset"))
                         text("""{"type":"category","count":13196,"items":[{"type":"stream","fid":"a","title":"Film A","request":{"cmd":"play","fid":"a"}},
                             {"type":"next","request":{"offset":1}}]}""")
                     }
                     "shows" -> {
-                        assertEquals(1, body.getInt("limit"))
+                        assertEquals(10, body.getInt("limit"))
                         text("""{"type":"category","count":4928,"items":[{"type":"multistream","fid":"s","title":"Show","request":{"cmd":"show","fid":"s"}}]}""")
                     }
                     else -> text("unexpected", 400)
@@ -545,14 +545,14 @@ class VPortalSyncTest {
                         text(JSONObject().put("type", "videoportal").put("items", items).toString())
                     }
                     "films" -> {
-                        assertEquals(1, body.getInt("limit"))
+                        assertEquals(10, body.getInt("limit"))
                         assertEquals(0, body.optInt("offset"))
                         text("""{"type":"category","count":13196,"items":[
                             {"type":"stream","fid":"a","title":"Private film","url":"https://example.test/temporary.mp4"},
                             {"type":"next","request":{"offset":1}}]}""")
                     }
                     "shows" -> {
-                        assertEquals(1, body.getInt("limit"))
+                        assertEquals(10, body.getInt("limit"))
                         if (failCategory) text("unavailable", 404)
                         else text("""{"type":"category","count":4928,"items":[
                             {"type":"multistream","fid":"s","title":"Private show","request":{"cmd":"show","fid":"s"}},
