@@ -49,6 +49,7 @@ class PlaylistRepository(
     /** "Tidier channel names" (Settings, off by default). */
     private val plainNames: suspend () -> Boolean = { false },
     private val portalSchedule: app.tiviate.data.sync.PortalRefreshSchedule = app.tiviate.data.sync.PortalRefreshSchedule(),
+    private val summaryStalker: app.tiviate.data.stalker.StalkerPortal = app.tiviate.data.stalker.StalkerPortal(http),
 ) {
     val playlists: Flow<List<PlaylistEntity>> = db.playlists().observeAll()
 
@@ -57,6 +58,26 @@ class PlaylistRepository(
      * (stale-stamp cleanup) and write into the same next guide generation.
      */
     private val syncLock = Mutex()
+    private val onDemandStore = app.tiviate.data.catalog.PortalOnDemandStore(db)
+    private val snapshots = app.tiviate.data.catalog.VodCategorySnapshotStore(db)
+
+    internal fun portalOnDemand(id: Long) = onDemandStore.observe(id)
+    internal fun portalCategorySummary(id: Long) = snapshots.observe(id)
+
+    /** Refuse a mode change while an existing import is in progress. Never delete library rows. */
+    internal suspend fun setPortalOnDemand(id: Long, enabled: Boolean): Boolean {
+        if (!syncLock.tryLock()) return false
+        try {
+            val p = db.playlists().get(id) ?: return false
+            if (!isPortal(p)) return false
+            if (onDemandStore.enabled(id) != enabled) {
+                onDemandStore.set(id, enabled, clock())
+                portalSchedule.clear(id)
+            }
+        } finally { syncLock.unlock() }
+        if (enabled) syncLibraryLater(id, automatic = true)
+        return true
+    }
 
     suspend fun get(id: Long): PlaylistEntity? = db.playlists().get(id)
 
@@ -180,9 +201,14 @@ class PlaylistRepository(
     private suspend fun edit(id: Long, change: (PlaylistEntity) -> PlaylistEntity) {
         val p = db.playlists().get(id) ?: return
         val next = change(p).copy(lastError = null)
-        if (isPortal(p) && (p.url != next.url || p.xtreamUser != next.xtreamUser || p.xtreamPass != next.xtreamPass ||
-            p.userAgent != next.userAgent || p.loadMovies != next.loadMovies || p.loadSeries != next.loadSeries)) portalSchedule.clear(id)
-        db.playlists().update(next)
+        db.withTransaction {
+            if (isPortal(p) && (p.url != next.url || p.xtreamUser != next.xtreamUser || p.xtreamPass != next.xtreamPass ||
+                p.userAgent != next.userAgent || p.loadMovies != next.loadMovies || p.loadSeries != next.loadSeries)) {
+                portalSchedule.clear(id)
+                snapshots.clear(id)
+            }
+            db.playlists().update(next)
+        }
     }
 
     /** Playlist first, then its guide. Guide failures are recorded per source and never fail the playlist. */
@@ -213,6 +239,7 @@ class PlaylistRepository(
 
     /** Loads Movies & Series again in the background (the empty tab's Try again). */
     fun reloadLibrary(playlistId: Long) = syncLibraryLater(playlistId, forceFull = true)
+    fun retryLibrary(playlistId: Long) = syncLibraryLater(playlistId)
 
     private val _libraryLoading = kotlinx.coroutines.flow.MutableStateFlow<Set<Long>>(emptySet())
     val libraryLoading: kotlinx.coroutines.flow.StateFlow<Set<Long>> = _libraryLoading
@@ -224,8 +251,10 @@ class PlaylistRepository(
     suspend fun loadStalkerLibraryIfEmpty(playlistId: Long) {
         val p = db.playlists().get(playlistId) ?: return
         if (!p.enabled || (!p.loadMovies && !p.loadSeries) || playlistId in libraryImporting.value) return
-        if (isPortal(p) && db.vod().libraryCount(playlistId).first() == 0 &&
-            portalSchedule.mode(p.id, clock()) != PortalRefreshSchedule.Mode.SKIP) {
+        if (!isPortal(p)) return
+        val light = onDemandStore.enabled(p.id)
+        if ((light || db.vod().libraryCount(playlistId).first() == 0) &&
+            portalSchedule.mode(p.id, clock(), summaryOnly = light) != PortalRefreshSchedule.Mode.SKIP) {
             syncLibraryLater(playlistId, automatic = true)
         }
     }
@@ -259,7 +288,10 @@ class PlaylistRepository(
             try { syncer.sync(id) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
             return
         }
-        // Explicit load-flag changes still clear disabled tables.
+        val light = onDemandStore.enabled(id)
+        // On-demand mode retains user data even if both VOD types are switched off.
+        if (light && !p.loadMovies && !p.loadSeries) return
+        // Explicit load-flag changes still clear disabled tables in the old local mode.
         if (!p.loadMovies && !p.loadSeries) {
             if (manual) {
                 try { syncer.sync(id) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
@@ -268,8 +300,14 @@ class PlaylistRepository(
             return
         }
         val mode = if (!manual && !forceFull) automaticPortalMode(p, clock(), atStart)
-            else portalSchedule.mode(id, clock(), manual, forceFull)
+            else portalSchedule.mode(id, clock(), manual, forceFull, summaryOnly = light)
         if (mode == PortalRefreshSchedule.Mode.SKIP) return
+        if (light && !forceFull) {
+            portalSchedule.started(id, clock())
+            EventLog.note("VOD schedule", "playlist=$id mode=SUMMARY atStart=$atStart")
+            if (refreshPortalSummaryLocked(p)) portalSchedule.succeeded(id, clock(), full = false)
+            return
+        }
         val full = mode == PortalRefreshSchedule.Mode.FULL
         val state = portalSchedule.state(id)
         val reason = when {
@@ -292,7 +330,7 @@ class PlaylistRepository(
      * Do not manufacture a completed baseline: the next periodic pass still owes a full scan.
      * An empty catalogue may load immediately. */
     private suspend fun automaticPortalMode(p: PlaylistEntity, now: Long, atStart: Boolean): PortalRefreshSchedule.Mode {
-        val mode = portalSchedule.mode(p.id, now)
+        val mode = portalSchedule.mode(p.id, now, summaryOnly = onDemandStore.enabled(p.id))
         if (atStart && mode == PortalRefreshSchedule.Mode.FULL && db.vod().libraryCount(p.id).first() > 0) {
             return PortalRefreshSchedule.Mode.SKIP
         }
@@ -302,7 +340,7 @@ class PlaylistRepository(
     internal suspend fun vportalCategorySnapshot(playlistId: Long): app.tiviate.data.catalog.VodCategorySnapshot? =
         withContext(Dispatchers.IO) {
             val p = db.playlists().get(playlistId) ?: return@withContext null
-            if (p.type != PlaylistType.VPORTAL) return@withContext null
+            if (!isPortal(p)) return@withContext null
             app.tiviate.data.catalog.VodCategorySnapshotStore(db).read(playlistId)
         }
 
@@ -315,28 +353,43 @@ class PlaylistRepository(
         try { return session.select(entry) } finally { syncLock.unlock() }
     }
 
-    /** Manual lightweight update; preserves previous snapshot on a failed or incomplete root. */
+    /** Caller holds syncLock. No full import fallback; preserve the last summary on failure. */
+    private suspend fun refreshPortalSummaryLocked(p: PlaylistEntity): Boolean = withContext(Dispatchers.IO) {
+        if (!hasPortalLibrary(p)) return@withContext false
+        val snapshot = try {
+            kotlinx.coroutines.withTimeoutOrNull(120_000L) {
+                if (p.type == PlaylistType.VPORTAL) {
+                    val connection = app.tiviate.data.vportal.VPortalLink.of(p.url, p.xtreamPass)
+                        ?: return@withTimeoutOrNull null
+                    app.tiviate.data.vportal.VPortalClient(connection, http).categorySnapshot(clock)
+                } else app.tiviate.data.stalker.StalkerCategorySummary(summaryStalker).read(p, clock)
+            } ?: return@withContext false
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) {
+            EventLog.note("VOD schedule", "playlist=${p.id} summary failed; previous counts kept")
+            return@withContext false
+        }
+        db.withTransaction {
+            val current = db.playlists().get(p.id)
+            if (current == null || !current.enabled || current.type != p.type ||
+                current.url != p.url || current.xtreamPass != p.xtreamPass || current.xtreamUser != p.xtreamUser ||
+                current.userAgent != p.userAgent || current.loadMovies != p.loadMovies ||
+                current.loadSeries != p.loadSeries) return@withTransaction false
+            snapshots.write(p.id, snapshot)
+            EventLog.note("VOD schedule", "playlist=${p.id} summary saved categories=${snapshot.categories.size}")
+            true
+        }
+    }
+
+    /** Manual lightweight refresh for either portal. Does not wait behind full imports. */
     internal suspend fun refreshVPortalCategorySnapshot(playlistId: Long): Boolean {
         if (!syncLock.tryLock()) return false
         try {
-            return withContext(Dispatchers.IO) {
-                val p = db.playlists().get(playlistId) ?: return@withContext false
-                if (p.type != PlaylistType.VPORTAL || !p.enabled) return@withContext false
-                val connection = app.tiviate.data.vportal.VPortalLink.of(p.url, p.xtreamPass) ?: return@withContext false
-                val snapshot = try {
-                    app.tiviate.data.vportal.VPortalClient(connection, http).categorySnapshot(clock)
-                } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
-                    return@withContext false
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { return@withContext false }
-                db.withTransaction {
-                    val current = db.playlists().get(playlistId)
-                    if (current == null || !current.enabled || current.type != PlaylistType.VPORTAL ||
-                        current.url != p.url || current.xtreamPass != p.xtreamPass) return@withTransaction false
-                    app.tiviate.data.catalog.VodCategorySnapshotStore(db).write(playlistId, snapshot)
-                    true
-                }
-            }
+            val p = db.playlists().get(playlistId) ?: return false
+            if (!hasPortalLibrary(p)) return false
+            val result = refreshPortalSummaryLocked(p)
+            if (result && onDemandStore.enabled(p.id)) portalSchedule.succeeded(p.id, clock(), full = false)
+            return result
         } finally { syncLock.unlock() }
     }
 
@@ -523,7 +576,8 @@ class PlaylistRepository(
             db.vod().clearProgress(playlistId)
             db.vod().clearMarks(playlistId)
             db.vod().clearPrefs(playlistId)
-            app.tiviate.data.catalog.VodCategorySnapshotStore(db).clear(playlistId)
+            snapshots.clear(playlistId)
+            onDemandStore.set(playlistId, false, clock())
             db.organise().clearMembersOfPlaylist(playlistId)
             db.organise().clearCustomGroups(playlistId)
             db.organise().clearGroupPrefs(playlistId)
