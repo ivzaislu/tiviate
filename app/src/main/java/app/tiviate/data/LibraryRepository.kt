@@ -65,6 +65,19 @@ class LibraryRepository(private val db: TiviateDatabase, private val http: OkHtt
 
     fun count(playlistId: Long) = db.vod().libraryCount(playlistId)
 
+    /**
+     * Open a single remote browsing session. The caller must keep this instance while using its
+     * cursors; changing playlist or credentials opens a new session. No catalogue import is started.
+     * Other protocols keep their current storage path until their adapters are implemented.
+     */
+    internal fun openRemoteCatalogue(p: PlaylistEntity): app.tiviate.data.catalog.VodCatalogSource? =
+        if (p.type == PlaylistType.VPORTAL && p.enabled) {
+            val connection = app.tiviate.data.vportal.VPortalLink.of(p.url, p.xtreamPass)
+                ?: throw app.tiviate.data.sync.SyncException("Invalid VPortal connection")
+            app.tiviate.data.vportal.VPortalClient(connection, http)
+        } else null
+
+
     suspend fun movieDetails(p: PlaylistEntity, streamId: Long): XtreamDetails = withContext(Dispatchers.IO) {
         if (p.type == PlaylistType.STALKER || p.type == PlaylistType.VPORTAL) {
             val m = db.vod().movie(p.id, streamId)
