@@ -15,8 +15,11 @@ object Logs {
     private val LINK = Regex("""\b([a-z][a-z0-9+.-]*://[^/\s"'<>?#]+)[^\s"'<>]*""", RegexOption.IGNORE_CASE)
     private val SECRET = Regex("""(?i)\b(user(?:name)?|pass(?:word)?|mac|token|key)=([^&\s"'<>]+)""")
 
+    private val CABINET = Regex("""(?i)portal::\[key:[^\]]*\]""")
+
     /** Links keep only their scheme and server (paths and queries can hold a login); `password=…`-style values are masked. */
     fun clean(text: String): String = text
+        .replace(CABINET, "portal::[key:•••]")
         .replace(USER_INFO, "$1")
         .replace(LINK, "$1/…")
         .replace(SECRET, "$1=•••")

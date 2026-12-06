@@ -39,7 +39,7 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
     }
     private class Task(val route: JSONObject, val category: String, val path: String, val depth: Int,
                        val season: Int = 0, val meta: Map<String, String> = emptyMap())
-    private class Failure(val retryable: Boolean, val retryAfter: Long = 0L, message: String) : IOException(message)
+    private class Failure(val retryable: Boolean, val retryAfter: Long = 0L, message: String, val stopScan: Boolean = false) : IOException(message)
 
     private fun invalid(): Nothing = throw SyncException("VPortal returned an invalid or incomplete catalogue")
     private fun checkedRoute(route: JSONObject): JSONObject {
@@ -72,11 +72,11 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
         try {
             call.execute().use { response ->
                 val code = response.code
-                if (code == 401 || code == 403) throw Failure(false, message = "VPortal access denied")
+                if (code == 401 || code == 403) throw Failure(false, message = "VPortal access denied", stopScan = true)
                 if (!response.isSuccessful) {
                     val retry = code == 408 || code == 429 || code in 500..599
                     val after = response.header("Retry-After")?.trim()?.toLongOrNull()?.coerceIn(0, 86400)?.times(1000) ?: 0L
-                    throw Failure(retry && after <= 60_000, after, "VPortal HTTP $code")
+                    throw Failure(retry && after <= 60_000, after, "VPortal HTTP $code", stopScan = code in 300..399 || (code == 429 && after > 60_000))
                 }
                 val reader = response.body.charStream()
                 val out = StringBuilder()
@@ -90,7 +90,7 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
                 }
                 val data = try { JSONObject(out.toString()) }
                 catch (_: org.json.JSONException) { throw Failure(true, message = "VPortal invalid JSON response") }
-                if (data.optString("type") == "error") throw Failure(false, message = "VPortal rejected the request")
+                if (data.optString("type") == "error") throw Failure(false, message = "VPortal rejected the request", stopScan = true)
                 return data
             }
         } catch (e: Failure) { throw e }
@@ -190,29 +190,48 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
     }
 
     /** Publish one server response at a time; series are kept as routes and opened on demand. */
-    suspend fun catalogue(onPage: (List<Item>) -> Unit) = walk(JSONObject(), false, onPage)
+    suspend fun catalogue(onPage: (List<Item>) -> Unit) {
+        try { walk(JSONObject(), false, onPage) } catch (_: org.json.JSONException) { invalid() }
+    }
     suspend fun episodes(locator: String): List<Item> {
         val out = ArrayList<Item>()
-        walk(JSONObject(locator), true) { out.addAll(it) }
+        try { walk(JSONObject(locator), true) { out.addAll(it) } } catch (_: org.json.JSONException) { invalid() }
         return out
     }
     private suspend fun walk(initial: JSONObject, episodes: Boolean, onPage: (List<Item>) -> Unit) {
         val queue = ArrayDeque<Task>()
         queue.add(Task(initial, "", "", 0))
         val visited = HashSet<String>()
-        val ids = HashSet<String>()
+        val ids = HashMap<String, String>()
         val sequence = HashMap<Int, Int>()
+        val deferred = ArrayDeque<Task>()
+        var recovering = false
+        var failed = 0
+        var characters = 0L
         var pages = 0
         var rows = 0L
-        while (queue.isNotEmpty()) {
+        while (queue.isNotEmpty() || deferred.isNotEmpty()) {
             currentCoroutineContext().ensureActive()
+            if (queue.isEmpty()) {
+                recovering = true
+                queue.addAll(deferred)
+                deferred.clear()
+                delay(1000L)
+            }
             val task = queue.removeFirst()
             if (++pages > 12_000 || task.depth > 32 || queue.size > 100_000) throw SyncException("VPortal catalogue limit reached; existing titles kept")
             val request = normalize(task.route)
             // Distinct category paths can intentionally point at the same provider route.
             val visit = task.category + ":" + canonical(request)
             if (!visited.add(visit)) invalid()
-            val data = read(request)
+            val data = try { read(request) } catch (e: Failure) {
+                if (e.stopScan || task.depth == 0 && task.category.isEmpty() && task.route.length() == 0) throw e
+                if (!recovering && e.retryable) { visited.remove(visit); deferred.addLast(task) } else failed++
+                continue
+            }
+            characters += data.toString().length
+            if (characters > 256L * 1024 * 1024) throw SyncException("VPortal catalogue size limit reached; existing titles kept")
+            if (!episodes && task.depth == 0 && task.category.isEmpty() && task.route.length() == 0 && data.optString("type") != "videoportal") invalid()
             if (data.optString("type") !in setOf("videoportal", "category", "multistream") || data.optBoolean("truncated")) invalid()
             val items = data.optJSONArray("items") ?: invalid()
             rows += items.length()
@@ -243,12 +262,17 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
                     }
                     kind == "multistream" || kind == "stream" -> {
                         val itemKind = if (kind == "multistream") Kind.SERIES else if (episodes) Kind.EPISODE else Kind.MOVIE
-                        if (!ids.add("$itemKind:$id")) invalid()
                         val locator = if (itemKind == Kind.SERIES) route(row).toString()
                         else if (row.optJSONObject("request") != null) JSONObject().put("request", route(row)).toString()
                         else {
                             if (safeUrl(text(row, "url")) == null && row.optJSONObject("variants") == null) invalid()
                             JSONObject().put("container", request).put("identity", id).put("category", task.category).toString()
+                        }
+                        val previous = ids.putIfAbsent("$itemKind:$id", locator)
+                        if (previous != null) {
+                            // Identical catalogue rows are harmless overlaps; conflicting identities are not.
+                            if (previous != locator) invalid()
+                            continue
                         }
                         val s = if (episodes) season(row, title, pageSeason.coerceAtLeast(1)) else 0
                         val e = if (episodes) episode(row, title, (sequence[s] ?: 0) + 1) else 0
@@ -261,6 +285,7 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
             }
             if (batch.isNotEmpty()) onPage(batch)
         }
+        if (failed > 0) throw SyncException("VPortal: $failed routes remained unavailable; existing titles kept")
     }
 
     /** Resolve at play time, including direct rows whose URLs expire. Never send the cabinet key to a stream host. */

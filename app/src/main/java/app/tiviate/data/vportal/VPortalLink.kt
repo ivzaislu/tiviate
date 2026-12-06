@@ -23,6 +23,6 @@ class VPortalLink private constructor(val endpoint: String, val key: String) {
             return VPortalLink(endpoint.toString(), key)
         }
         fun of(endpoint: String?, key: String?): VPortalLink? =
-            if (endpoint == null || key == null) null else parse("portal::[key:$key]$endpoint")
+            if (endpoint == null || key == null || ']' in key) null else parse("portal::[key:$key]$endpoint")?.takeIf { it.key == key }
     }
 }

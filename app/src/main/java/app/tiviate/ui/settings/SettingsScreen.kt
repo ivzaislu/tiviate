@@ -771,7 +771,16 @@ private fun PlaylistsSection() {
         playlists.forEachIndexed { i, p ->
             // Keyed: after Move up / down the focused button travels with its playlist.
             androidx.compose.runtime.key(p.id) {
-                PlaylistCard(i, p, active = p.id == settings.activePlaylistId, movable = playlists.size > 1, onDelete = { confirm = p }, onUse = { player.switchPlaylist(p.id); nav.replaceAll(Screen.Player) })
+                PlaylistCard(i, p, active = p.id == settings.activePlaylistId, movable = playlists.size > 1, onDelete = { confirm = p }, onUse = {
+                    if (p.type == PlaylistType.VPORTAL) {
+                        scope.launch {
+                            graph.settings.update { it.copy(activePlaylistId = p.id, lastChannelKey = null, lastGroup = null) }
+                            graph.player.stop()
+                            nav.replaceAll(Screen.Player)
+                            nav.push(Screen.Library)
+                        }
+                    } else { player.switchPlaylist(p.id); nav.replaceAll(Screen.Player) }
+                })
             }
         }
         if (playlists.any { !it.enabled }) Caption(t("A playlist that is off keeps its channels but is not updated, not offered when switching and not used as a backup."))
