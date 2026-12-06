@@ -249,7 +249,8 @@ class PlaylistRepository(
 
     /** Caller holds syncLock. Automatic work respects a per-source cooldown and records successful
      * full traversals separately from sampled checks. No parallel catalogue imports across sources. */
-    private suspend fun refreshLibrary(id: Long, manual: Boolean, forceFull: Boolean = false) {
+    private suspend fun refreshLibrary(id: Long, manual: Boolean, forceFull: Boolean = false,
+                                       atStart: Boolean = false) {
         val syncer = librarySyncer ?: return
         val p = db.playlists().get(id) ?: return
         if (!p.enabled) return
@@ -265,15 +266,36 @@ class PlaylistRepository(
             }
             return
         }
-        val mode = portalSchedule.mode(id, clock(), manual, forceFull)
+        val mode = if (!manual && !forceFull) automaticPortalMode(p, clock(), atStart)
+            else portalSchedule.mode(id, clock(), manual, forceFull)
         if (mode == PortalRefreshSchedule.Mode.SKIP) return
         val full = mode == PortalRefreshSchedule.Mode.FULL
+        val state = portalSchedule.state(id)
+        val reason = when {
+            forceFull -> "forced"
+            full && state.full == 0L -> "missing-baseline"
+            full -> "reconciliation-due"
+            manual -> "manual-check"
+            else -> "daily-check"
+        }
+        EventLog.note("VOD schedule", "playlist=$id mode=$mode reason=$reason atStart=$atStart")
         portalSchedule.started(id, clock())
         try {
             syncer.sync(id, full = full)
             portalSchedule.succeeded(id, clock(), full)
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { /* LibrarySyncer reports the failure; retry after cooldown. */ }
+    }
+
+    /** Existing local libraries never trigger a full traversal merely on app startup.
+     * Do not manufacture a completed baseline: the next periodic pass still owes a full scan.
+     * An empty catalogue may load immediately. */
+    private suspend fun automaticPortalMode(p: PlaylistEntity, now: Long, atStart: Boolean): PortalRefreshSchedule.Mode {
+        val mode = portalSchedule.mode(p.id, now)
+        if (atStart && mode == PortalRefreshSchedule.Mode.FULL && db.vod().libraryCount(p.id).first() > 0) {
+            return PortalRefreshSchedule.Mode.SKIP
+        }
+        return mode
     }
 
     suspend fun refreshGuide(playlistId: Long) = syncLock.withLock { epgSyncer.syncForPlaylist(playlistId) }
@@ -400,9 +422,9 @@ class PlaylistRepository(
         // At most one full portal reconciliation per automatic worker pass, oldest attempted first.
         // Quick checks for other sources run before the long full scan.
         val portals = enabled.filter(::hasPortalLibrary).sortedBy { portalSchedule.state(it.id).attempt }
-        val plans = portals.map { it to portalSchedule.mode(it.id, clock()) }
-        for ((p, plan) in plans) if (plan == PortalRefreshSchedule.Mode.QUICK) refreshLibrary(p.id, manual = false)
-        plans.firstOrNull { it.second == PortalRefreshSchedule.Mode.FULL }?.let { refreshLibrary(it.first.id, manual = false) }
+        val plans = portals.map { it to automaticPortalMode(it, clock(), atStart) }
+        for ((p, plan) in plans) if (plan == PortalRefreshSchedule.Mode.QUICK) refreshLibrary(p.id, manual = false, atStart = atStart)
+        plans.firstOrNull { it.second == PortalRefreshSchedule.Mode.FULL }?.let { refreshLibrary(it.first.id, manual = false, atStart = atStart) }
     }
 
     /** Is there anything for the start-up update to do? */
@@ -410,7 +432,7 @@ class PlaylistRepository(
         val enabled = db.playlists().all().filter { it.enabled }
         val now = clock()
         return enabled.any { it.type != PlaylistType.VPORTAL && SyncScheduler.playlistDue(mode, it.lastSyncAt, now, atStart = true, appUpdatedAt()) } ||
-            (librarySyncer != null && enabled.filter(::hasPortalLibrary).any { portalSchedule.mode(it.id, now) != PortalRefreshSchedule.Mode.SKIP }) ||
+            (librarySyncer != null && enabled.filter(::hasPortalLibrary).any { automaticPortalMode(it, now, atStart = true) != PortalRefreshSchedule.Mode.SKIP }) ||
             (enabled.any { it.type != PlaylistType.VPORTAL && it.loadLive } && SyncScheduler.shouldSyncOnStart(guideOnStart, oldestGuideUpdate(enabled.filter { it.type != PlaylistType.VPORTAL && it.loadLive }), now))
     }
 
