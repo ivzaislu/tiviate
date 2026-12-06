@@ -197,7 +197,8 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
                             Chip(source.name, source.id == pid, "library_source_${source.id}") { onSource(source.id) }
                         }
                     }
-                    Chip(t(if (home) "All" else "Home"), !home, "library_view_all") { home = !home }
+                    // TV already has All in the left-hand category drawer. Keep the touch-device shortcut.
+                    if (!tv) Chip(t(if (home) "All" else "Home"), !home, "library_view_all") { home = !home }
                     if (!phone) {
                         Box(Modifier.width(240.dp)) { SearchField(query) { query = it } }
                     }
@@ -205,7 +206,7 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
                 if (phone) SearchField(query) { query = it }
                 if (search.isNotEmpty()) {
                     LibraryGrid(pid, seriesTab, all = true, category = null, search = search, sort = VodSort.PROVIDER, modifier = Modifier.weight(1f), remoteData = remoteData)
-                } else if (!home) {
+                } else if (!tv && !home) {
                     LocalCatalogue(pid, seriesTab, Modifier.weight(1f), rowsFocus, remoteData)
                 } else {
                     HomeRows(
