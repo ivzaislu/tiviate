@@ -299,7 +299,7 @@ class PlaylistRepository(
     }
 
     /** Manual read-only diagnostic; never queue behind an active full import. */
-    suspend fun diagnoseVPortal(playlistId: Long): Boolean {
+    suspend fun diagnoseVPortal(playlistId: Long, extended: Boolean = false): Boolean {
         if (!syncLock.tryLock()) {
             EventLog.note("VPortal probe", "playlist=$playlistId skipped: synchronization busy")
             return false
@@ -309,8 +309,10 @@ class PlaylistRepository(
                 val p = db.playlists().get(playlistId) ?: return@withContext false
                 if (p.type != PlaylistType.VPORTAL || !p.enabled) return@withContext false
                 val connection = app.tiviate.data.vportal.VPortalLink.of(p.url, p.xtreamPass) ?: return@withContext false
-                EventLog.note("VPortal probe", "playlist=$playlistId begin (max 7 requests, no retries)")
-                val lines = app.tiviate.data.vportal.VPortalClient(connection, http).diagnose()
+                val maxRequests = if (extended) 32 else 7
+                EventLog.note("VPortal probe", "playlist=$playlistId begin extended=$extended (max $maxRequests requests, no retries)")
+                val client = app.tiviate.data.vportal.VPortalClient(connection, http)
+                val lines = if (extended) client.diagnoseExtended() else client.diagnose()
                 lines.forEach { EventLog.note("VPortal probe", "playlist=$playlistId $it") }
                 true
             }
