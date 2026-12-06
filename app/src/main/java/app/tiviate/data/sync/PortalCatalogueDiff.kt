@@ -20,6 +20,20 @@ internal class PortalCatalogueDiff(private val db: TiviateDatabase, private val 
     var removed = 0
         private set
 
+    var inserted = 0
+        private set
+    var updated = 0
+        private set
+    private var movieCommandChanges = 0
+    private var moviePosterChanges = 0
+    private var movieCategoryChanges = 0
+
+    /** Counters only: never expose commands, signed URLs, credentials or titles to logs.
+     * Field counters can overlap when one movie has multiple changed fields. */
+    fun diagnostics(): String =
+        "inserted=$inserted updated=$updated movieCommandChanges=$movieCommandChanges " +
+            "moviePosterChanges=$moviePosterChanges movieCategoryChanges=$movieCategoryChanges"
+
     fun save(movies: List<MovieEntity>, series: List<SeriesEntity>) {
         val changedMovies = ArrayList<MovieEntity>()
         val changedSeries = ArrayList<SeriesEntity>()
@@ -30,7 +44,15 @@ internal class PortalCatalogueDiff(private val db: TiviateDatabase, private val 
                 val next = if (old == null) row.copy(addedAt = row.addedAt ?: row.syncStamp)
                 else row.copy(addedAt = row.addedAt ?: old.addedAt,
                     sortIndex = if (old.category == row.category) old.sortIndex else row.sortIndex)
-                if (old != null && next.copy(syncStamp = old.syncStamp) == old) unchanged++ else changedMovies.add(next)
+                if (old != null && next.copy(syncStamp = old.syncStamp) == old) unchanged++ else {
+                    changedMovies.add(next)
+                    if (old == null) inserted++ else {
+                        updated++
+                        if (next.portalCommand != old.portalCommand) movieCommandChanges++
+                        if (next.poster != old.poster) moviePosterChanges++
+                        if (next.category != old.category) movieCategoryChanges++
+                    }
+                }
                 oldMovies.remove(row.streamId)
             }
         }
@@ -39,7 +61,10 @@ internal class PortalCatalogueDiff(private val db: TiviateDatabase, private val 
             for (row in batch) {
                 val old = stored[row.seriesId]
                 val next = if (old != null && old.category == row.category) row.copy(sortIndex = old.sortIndex) else row
-                if (old != null && next.copy(syncStamp = old.syncStamp) == old) unchanged++ else changedSeries.add(next)
+                if (old != null && next.copy(syncStamp = old.syncStamp) == old) unchanged++ else {
+                    changedSeries.add(next)
+                    if (old == null) inserted++ else updated++
+                }
                 oldSeries.remove(row.seriesId)
             }
         }
