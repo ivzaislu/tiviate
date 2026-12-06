@@ -10,6 +10,7 @@ import app.tiviate.data.LibraryRepository
 import app.tiviate.data.catalog.*
 import app.tiviate.data.db.PlaylistEntity
 import app.tiviate.data.db.PlaylistType
+import app.tiviate.data.db.VodSort
 import app.tiviate.ui.LocalGraph
 import app.tiviate.ui.LocalNavigator
 import app.tiviate.ui.Screen
@@ -19,7 +20,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
-internal class OnlineTitle(val session: RemoteVodSession, val title: VodCatalogEntry.Title)
+internal class OnlineTitle(val session: RemoteVodSession, val title: VodCatalogEntry.Title) {
+    override fun equals(other: Any?) = other is OnlineTitle && session === other.session && title === other.title
+    override fun hashCode() = 31 * System.identityHashCode(session) + System.identityHashCode(title)
+}
 internal class OnlineGroup(val name: String, val category: VodCatalogEntry.Category, val session: RemoteVodSession, val count: Long?)
 internal class OnlineLibraryData(
     val groups: List<OnlineGroup>,
@@ -27,6 +31,7 @@ internal class OnlineLibraryData(
     val direct: List<OnlineTitle>,
     val hidden: Set<String>,
     val allGroups: List<OnlineGroup>,
+    val ready: Boolean,
     val loading: Boolean,
     val failed: Boolean,
     val retry: () -> Unit,
@@ -86,7 +91,7 @@ internal fun rememberOnlineLibrary(pid: Long, series: Boolean): OnlineLibraryDat
             .filter { it.kind == kind && it.categoryPath.orEmpty() !in hidden }
             .map { OnlineTitle(session, it) }
     } }
-    return OnlineLibraryData(groups, if (marks == null) emptyList() else sessions, direct, hidden, allGroups,
+    return OnlineLibraryData(groups, if (marks == null) emptyList() else sessions, direct, hidden, allGroups, marks != null,
         loading || marks == null, failed, { attempt++ })
 }
 
@@ -132,28 +137,72 @@ internal fun rememberOpenOnlineTitle(): (OnlineTitle, Boolean) -> Unit {
 }
 
 
+/** Map only sort options backed by an actual provider route. */
+private fun serverSort(sort: Int): String? = when (sort) {
+    VodSort.PROVIDER, VodSort.NEWEST -> "added"
+    VodSort.NAME -> "name"
+    else -> null
+}
+
+/** A recent row is only available when the provider has a genuine global added-order route. */
+internal fun OnlineLibraryData.recentRoute(): LibraryFeedRoute? {
+    if (!ready || hidden.isNotEmpty() || sessions.size != 1) return null
+    val session = sessions.single()
+    return session.allCursor("added")?.let { LibraryFeedRoute(session, initial = it) }
+}
+
+internal fun OnlineLibraryData.supportsSort(sort: Int, all: Boolean, category: String?): Boolean {
+    if (sort == VodSort.PROVIDER) return true
+    val order = serverSort(sort) ?: return false
+    if (all) return ready && hidden.isEmpty() && sessions.size == 1 && sessions.single().allCursor(order) != null
+    val matched = groups.filter { it.name == category }
+    return matched.size == 1 && direct.none { it.title.categoryPath == category } &&
+        matched.single().session.sortedCursor(matched.single().category.cursor, order) != null
+}
+
 /** Keep the source choice outside the visual components. One group can contain several endpoints. */
 @Composable
-internal fun rememberOnlineFeed(data: OnlineLibraryData?, all: Boolean, category: String?, query: String = ""): LibraryFeed? {
+internal fun rememberOnlineFeed(data: OnlineLibraryData?, all: Boolean, category: String?, query: String = "",
+                                sort: Int = VodSort.PROVIDER): LibraryFeed? {
     val groups = data?.groups
     val direct = data?.direct
     val sessions = data?.sessions
     val hidden = data?.hidden
-    return remember(groups, direct, sessions, hidden, all, category, query) {
-        if (data == null) null
+    val ready = data?.ready
+    return remember(groups, direct, sessions, hidden, ready, all, category, query, sort) {
+        if (data == null || !data.ready) null
         else {
+            val order = serverSort(sort)
+            // Use one wildcard stream only when it cannot bypass any hidden group and there is
+            // exactly one endpoint. Multiple endpoints have no verified global merge order.
+            val global = if (query.isBlank() && all && hidden.isNullOrEmpty() &&
+                sessions?.size == 1 && order != null) sessions.single().allCursor(order) else null
             val routes = if (query.isNotBlank()) {
                 if (hidden.isNullOrEmpty()) sessions.orEmpty().map { LibraryFeedRoute(it, query = query) }
                 else emptyList()
+            } else if (global != null) {
+                listOf(LibraryFeedRoute(requireNotNull(sessions).single(), initial = global))
             } else buildList {
                 direct.orEmpty().filter { all || it.title.categoryPath == category }.groupBy { it.session }
                     .forEach { (session, titles) -> add(LibraryFeedRoute(session, fixed = VodCatalogPage(titles.map { it.title }, null, null, true))) }
                 groups.orEmpty().filter { all || it.name == category }.forEach {
-                    add(LibraryFeedRoute(it.session, initial = it.category.cursor))
+                    val cursor = if (sort == VodSort.PROVIDER || order == null) it.category.cursor
+                        else it.session.sortedCursor(it.category.cursor, order) ?: it.category.cursor
+                    add(LibraryFeedRoute(it.session, initial = cursor))
                 }
             }
             LibraryFeed(routes).takeIf { it.start() != null }
         }
+    }
+}
+
+@Composable
+internal fun rememberRecentOnlineFeed(data: OnlineLibraryData?): LibraryFeed? {
+    val sessions = data?.sessions
+    val hidden = data?.hidden
+    val ready = data?.ready
+    return remember(sessions, hidden, ready) {
+        data?.recentRoute()?.let { LibraryFeed(listOf(it)) }
     }
 }
 
