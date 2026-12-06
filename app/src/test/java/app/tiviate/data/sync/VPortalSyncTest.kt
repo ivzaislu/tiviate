@@ -82,6 +82,65 @@ class VPortalSyncTest {
         return requireNotNull(h.db.playlists().get(id))
     }
 
+    @Test fun optedInVPortalUpdatesOnlySummariesAndKeepsLocalUserState() = runBlocking {
+        serve()
+        val p = playlist()
+        assertEquals(4, syncer.sync(p.id))
+        val movie = requireNotNull(h.db.vod().findMovies(p.id, "Film A").singleOrNull())
+        val key = "movie:${movie.streamId}"
+        h.db.vod().addMark(app.tiviate.data.db.VodMarkEntity(p.id, key, 1, h.now))
+        h.db.vod().saveProgress(app.tiviate.data.db.WatchProgressEntity(p.id, key, movie.name, null, 123, 500, h.now))
+        val schedule = PortalRefreshSchedule()
+        val repo = app.tiviate.data.PlaylistRepository(h.db, h.http, h.playlistSyncer(), h.epgSyncer(),
+            clock = { h.now }, librarySyncer = syncer, portalSchedule = schedule)
+        assertTrue(repo.setPortalOnDemand(p.id, true))
+        assertTrue(h.repo().portalOnDemand(p.id).first())
+        h.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val body = JSONObject(request.body.readUtf8())
+                return when (body.optString("cmd")) {
+                    "" -> text("""{"type":"videoportal","items":[{"type":"category","title":"Films","request":{"cmd":"films"}},
+                        {"type":"category","title":"Shows","request":{"cmd":"shows"}}]}""")
+                    "films" -> {
+                        assertEquals(1, body.getInt("limit"))
+                        assertEquals(0, body.optInt("offset"))
+                        text("""{"type":"category","count":13196,"items":[{"type":"stream","fid":"a","title":"Film A","request":{"cmd":"play","fid":"a"}},
+                            {"type":"next","request":{"offset":1}}]}""")
+                    }
+                    "shows" -> {
+                        assertEquals(1, body.getInt("limit"))
+                        text("""{"type":"category","count":4928,"items":[{"type":"multistream","fid":"s","title":"Show","request":{"cmd":"show","fid":"s"}}]}""")
+                    }
+                    else -> text("unexpected", 400)
+                }
+            }
+        }
+        val mode = app.tiviate.data.PlaylistUpdate.DAILY
+        val before = h.server.requestCount
+        assertTrue(repo.needsStartSync(mode, guideOnStart = false))
+        repo.scheduledUpdate(mode, atStart = true, guideOnStart = false)
+        assertEquals(before + 3, h.server.requestCount)
+        assertEquals(0L, schedule.state(p.id).full)
+        assertEquals(18124L, repo.portalCategorySummary(p.id).first()?.membershipSum)
+        assertEquals(4, h.db.vod().libraryCount(p.id).first())
+        assertFalse(repo.needsStartSync(mode, guideOnStart = false))
+        h.now += PortalRefreshSchedule.FULL_INTERVAL
+        val later = h.server.requestCount
+        repo.scheduledUpdate(mode, atStart = false, guideOnStart = false)
+        assertEquals(later + 3, h.server.requestCount)
+        assertEquals(0L, schedule.state(p.id).full)
+        repo.syncAll()
+        assertEquals(later + 6, h.server.requestCount)
+        assertEquals(movie, h.db.vod().movie(p.id, movie.streamId))
+        assertTrue(h.db.vod().isMarked(p.id, key, 1).first())
+        assertEquals(123L, h.db.vod().progress(p.id, key)?.positionMs)
+        assertTrue(repo.setPortalOnDemand(p.id, false))
+        assertFalse(repo.portalOnDemand(p.id).first())
+        serve()
+        repo.scheduledUpdate(mode, atStart = false, guideOnStart = false)
+        assertEquals(h.now, schedule.state(p.id).full)
+    }
+
     @Test fun startupKeepsExistingCatalogueAndDefersMissingOrExpiredBaseline() = runBlocking {
         serve()
         val p = playlist()
