@@ -469,6 +469,8 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
 
     private val cursorOwner = Any()
 
+    internal fun owns(entry: VodCatalogEntry.Title): Boolean = entry.owner === cursorOwner
+
     override suspend fun root(): VodCatalogPage = browse(
         VodCatalogCursor(cursorOwner, JSONObject().put("limit", 100).toString(), "", null), root = true
     )
@@ -532,7 +534,7 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
                         if (series) VodCatalogKind.SERIES else VodCatalogKind.MOVIE,
                         if (cursor.search) null else id, VPortalIdentity.aliases(row),
                         cursor.categoryPath, poster(row, data), text(row, "description") ?: text(data, "description"),
-                        metadata(row, pageMeta), locator)
+                        metadata(row, pageMeta), locator, cursorOwner)
                 } else invalid()
             }
             val count = reportedCount(data)
