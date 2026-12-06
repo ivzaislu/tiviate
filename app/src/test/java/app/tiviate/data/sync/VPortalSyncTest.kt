@@ -165,6 +165,68 @@ class VPortalSyncTest {
         assertTrue(report.contains("stopped=true"))
     }
 
+    @Test fun extendedProbeChecksCategoriesAndIndependentSearchPages() = runBlocking {
+        h.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val body = JSONObject(request.body.readUtf8())
+                assertEquals(key, body.getString("key"))
+                val cmd = body.optString("cmd")
+                val offset = body.optInt("offset")
+                val query = body.optString("query")
+                assertEquals(if (cmd.isEmpty()) 100 else if (query == "Private") 2 else 10, body.getInt("limit"))
+                return when (cmd) {
+                    "" -> text("""{"type":"videoportal","items":[
+                        {"type":"category","title":"All movies","request":{"cmd":"films"}},
+                        {"type":"category","title":"All series","request":{"cmd":"shows"}},
+                        {"type":"category","title":"Private selection","request":{"cmd":"selection"}}]}""")
+                    "films" -> if (offset == 0) text("""{"type":"category","count":45,"items":[
+                        {"type":"stream","fid":"a","title":"Private film","url":"https://example.test/secret"},
+                        {"type":"next","request":{"offset":1}}]}""")
+                        else text("""{"type":"category","count":45,"items":[{"type":"stream","fid":"b","title":"Other film"}]}""")
+                    "shows" -> if (offset == 0) text("""{"type":"category","count":7,"items":[
+                        {"type":"multistream","fid":"s","title":"Private series","request":{"cmd":"show"}},
+                        {"type":"next","request":{"offset":1}}]}""")
+                        else text("""{"type":"category","items":[{"type":"multistream","fid":"t","title":"Other series"}]}""")
+                    "selection" -> text("""{"type":"category","count":1,"items":[{"type":"stream","fid":"a","title":"Private film"}]}""")
+                    "search" -> when (query) {
+                        "Private film" -> text("""{"type":"category","items":[{"type":"stream","fid":"a","title":"Private film"}]}""")
+                        "Private series" -> text("""{"type":"category","items":[{"type":"multistream","fid":"s","title":"Private series"}]}""")
+                        "Private" -> if (offset == 0) text("""{"type":"category","items":[{"type":"stream","fid":"a","title":"Private film"},
+                            {"type":"multistream","fid":"s","title":"Private series"},{"type":"next","request":{"offset":2}}]}""")
+                            else text("""{"type":"category","items":[{"type":"stream","fid":"c","title":"Private third"}]}""")
+                        else -> text("unexpected", 400)
+                    }
+                    else -> text("unexpected", 400)
+                }
+            }
+        }
+        val p = playlist()
+        val before = h.db.vod().libraryCount(p.id).first()
+        val report = VPortalClient(connection, h.http).diagnoseExtended().joinToString("\n")
+        assertEquals(10, h.server.requestCount)
+        assertTrue(report.contains("categorySamples=3 advertised=3 rootHasNext=false"))
+        assertTrue(report.contains("category1 titleHint=all-movies-hint"))
+        assertTrue(report.contains("category2 titleHint=all-series-hint"))
+        assertTrue(report.contains("movieNext overlap firstPlayable=1 secondPlayable=1 firstIds=1 secondIds=1 sharedIds=0"))
+        assertTrue(report.contains("seriesNext overlap firstPlayable=1 secondPlayable=1 firstIds=1 secondIds=1 sharedIds=0"))
+        assertTrue(report.contains("category3 vs category1 firstPlayable=1 secondPlayable=1 firstIds=1 secondIds=1 sharedIds=1"))
+        assertTrue(report.contains("searchSeries titleMatches=1 seriesMatches=1"))
+        assertTrue(report.contains("searchBroadNext overlap"))
+        assertTrue(report.contains("extended finished attempts=10 timedOut=false stopped=false"))
+        assertFalse(report.contains(key))
+        assertFalse(report.contains("Private"))
+        assertFalse(report.contains("https://"))
+        assertEquals(before, h.db.vod().libraryCount(p.id).first())
+    }
+
+    @Test fun extendedProbeStopsOnRateLimitWithoutRetry() = runBlocking {
+        h.routes["/portal/"] = { MockResponse().setResponseCode(429).setHeader("Retry-After", "1") }
+        val report = VPortalClient(connection, h.http).diagnoseExtended().joinToString("\n")
+        assertEquals(1, h.server.requestCount)
+        assertTrue(report.contains("http=429"))
+        assertTrue(report.contains("stopped=true"))
+    }
+
     @Test fun cabinetLinkValidationAndRedaction() {
         val c = requireNotNull(VPortalLink.parse("portal::[key:secret]https\\://example.test/api"))
         assertEquals("https://example.test/api/", c.endpoint)
