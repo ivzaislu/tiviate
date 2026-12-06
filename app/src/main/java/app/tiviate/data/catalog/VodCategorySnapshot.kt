@@ -24,8 +24,11 @@ internal class VodCategoryCount(
  * A clear root title can guide initial placement until a contradictory sample arrives.
  */
 internal object VPortalCategoryKind {
-    private val movieNames = setOf("movie", "movies", "film", "films", "фильм", "фильмы", "кино", "filme", "spielfilme")
-    private val seriesNames = setOf("series", "serials", "shows", "сериал", "сериалы", "serien", "tv series", "tv shows")
+    private val movieNames = setOf("movie", "movies", "film", "films", "фильм", "фильмы", "кино",
+        "мультфильм", "мультфильмы", "анимационные фильмы", "animated movies", "animated films",
+        "filme", "spielfilme", "animationsfilme")
+    private val seriesNames = setOf("series", "serials", "shows", "сериал", "сериалы", "serien", "tv series", "tv shows",
+        "мультсериал", "мультсериалы", "анимационные сериалы", "animated series", "zeichentrickserien")
 
     private fun hint(name: String): VodCatalogKind? {
         val normalized = name.trim().lowercase(java.util.Locale.ROOT)
