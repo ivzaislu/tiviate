@@ -47,6 +47,70 @@ class StalkerLibrarySyncTest {
         route("vod&action=create_link", """{"cmd":"ffmpeg https://edge.example/film.mp4?token=short"}""")
     }
 
+    @Test fun remoteStalkerUsesIndividualPagesAndExistingKeysForBothSeriesTypes() = runBlocking {
+        serve()
+        val p = playlist()
+        val vod = requireNotNull(library.openStalkerCatalogue(p, nativeSeries = false))
+        val root = vod.root()
+        val category = root.entries.filterIsInstance<app.tiviate.data.catalog.VodCatalogEntry.Category>().single()
+        assertEquals("Films", category.title)
+        val before = h.server.requestCount
+        val first = vod.page(category.cursor)
+        assertEquals(before + 1, h.server.requestCount)
+        assertEquals(2L, first.reportedCount)
+        val movie = first.entries.filterIsInstance<app.tiviate.data.catalog.VodCatalogEntry.Title>().single()
+        assertSame(first, vod.page(category.cursor))
+        assertEquals(before + 1, h.server.requestCount)
+        val second = vod.page(requireNotNull(first.next))
+        assertEquals(before + 2, h.server.requestCount)
+        assertNull(second.next)
+        assertTrue(second.endKnown)
+        val legacy = second.entries.filterIsInstance<app.tiviate.data.catalog.VodCatalogEntry.Title>().single()
+        assertEquals(app.tiviate.data.catalog.VodCatalogKind.SERIES, legacy.kind)
+        val native = requireNotNull(library.openStalkerCatalogue(p, nativeSeries = true))
+        val seriesCategory = native.root().entries.filterIsInstance<app.tiviate.data.catalog.VodCatalogEntry.Category>().single()
+        val show = native.page(seriesCategory.cursor).entries.filterIsInstance<app.tiviate.data.catalog.VodCatalogEntry.Title>().single()
+        assertEquals(0, h.db.vod().libraryCount(p.id).first())
+        val movieRow = (vod.select(movie) as app.tiviate.data.catalog.RemoteVodSelection.Movie).row
+        val legacyRow = (vod.select(legacy) as app.tiviate.data.catalog.RemoteVodSelection.Series).row
+        val seriesRow = (native.select(show) as app.tiviate.data.catalog.RemoteVodSelection.Series).row
+        assertEquals(StalkerLibrary.stableId("movie", "film-a"), movieRow.streamId)
+        assertEquals(StalkerLibrary.stableId("legacy", "old-s"), legacyRow.seriesId)
+        assertEquals(StalkerLibrary.stableId("series", "show-b"), seriesRow.seriesId)
+        assertEquals(true, legacyRow.portalLegacy)
+        assertEquals("1,2", legacyRow.portalEpisodes)
+        assertEquals(false, seriesRow.portalLegacy)
+        assertEquals(3, h.db.vod().libraryCount(p.id).first())
+        val key = "movie:${movieRow.streamId}"
+        h.db.vod().addMark(app.tiviate.data.db.VodMarkEntity(p.id, key, 1, 10))
+        assertEquals(movieRow, (vod.select(movie) as app.tiviate.data.catalog.RemoteVodSelection.Movie).row)
+        assertTrue(h.db.vod().isMarked(p.id, key, 1).first())
+        assertEquals(listOf(1, 2), library.seriesInfo(p, legacyRow.seriesId).episodes.map { it.episode })
+        assertEquals(3, library.seriesInfo(p, seriesRow.seriesId).episodes.single().episode)
+        try {
+            native.select(movie)
+            fail("Cross-session selection must fail")
+        } catch (_: IllegalArgumentException) {}
+    }
+
+    @Test fun remoteStalkerSearchDoesNotDisplayUnrelatedResultsOrScanOtherPages() = runBlocking {
+        serve()
+        val p = playlist()
+        val vod = requireNotNull(library.openStalkerCatalogue(p, nativeSeries = false))
+        vod.root()
+        // The fixture ignores search, like some panels. The client must not pretend every returned row matches.
+        val before = h.server.requestCount
+        val results = vod.search("Missing")
+        assertEquals(before + 1, h.server.requestCount)
+        assertTrue(results.entries.isEmpty())
+        assertNull(results.reportedCount)
+        assertFalse(results.endKnown)
+        assertNotNull(results.next)
+        assertEquals(0, h.db.vod().libraryCount(p.id).first())
+        val matching = vod.search("Film")
+        assertEquals("Film", matching.entries.single().title)
+    }
+
     @Test fun cataloguesAndBothKindsOfSeriesUseTheExistingLibrary() = runBlocking {
         serve()
         val p = playlist()
