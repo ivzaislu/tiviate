@@ -49,6 +49,7 @@ internal sealed interface VodCatalogEntry {
         val metadata: Map<String, String>,
         /** Opaque playback or series-details locator; not a resolved video URL. */
         val locator: String,
+        internal val owner: Any? = null,
     ) : VodCatalogEntry {
         override fun toString() = "VodCatalogTitle(redacted)"
     }
