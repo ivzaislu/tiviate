@@ -850,6 +850,12 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
     var syncing by remember(p.id) { mutableStateOf(false) }
     var probing by remember(p.id) { mutableStateOf(false) }
     var probeMessage by remember(p.id) { mutableStateOf<String?>(null) }
+    var countSnapshot by remember(p.id, p.url, p.xtreamPass) { mutableStateOf<app.tiviate.data.catalog.VodCategorySnapshot?>(null) }
+    var refreshingCounts by remember(p.id, p.url, p.xtreamPass) { mutableStateOf(false) }
+    var countsFailed by remember(p.id, p.url, p.xtreamPass) { mutableStateOf(false) }
+    LaunchedEffect(p.id, p.url, p.xtreamPass) {
+        if (p.type == PlaylistType.VPORTAL) countSnapshot = graph.playlists.vportalCategorySnapshot(p.id)
+    }
     var namesEditor by remember(p.id) { mutableStateOf(false) }
     // Choose countries (an imd-tv idea, 0.7.4): offered when the groups name two countries or more.
     var choosingCountries by remember { mutableStateOf(false) }
@@ -918,6 +924,14 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
                 a.maxConnections?.let { InfoChip(Icons.Rounded.Devices, "${a.activeConnections ?: 0}/$it") }
             }
         }
+        if (p.type == PlaylistType.VPORTAL) {
+            countSnapshot?.let { snapshot ->
+                val sum = snapshot.membershipSum
+                val date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(snapshot.fetchedAt))
+                Caption("Server categories: ${snapshot.categories.size} · Category entries (sum, not unique): ${sum ?: "unknown"} · $date")
+            }
+            if (countsFailed) Caption("Counts not refreshed: provider unavailable, incomplete response or synchronization busy. Previous counts kept.")
+        }
         p.lastError?.let { Text(it, style = TextStyle(color = Tokens.Danger, fontSize = Tokens.CaptionSize)) }
         if (namesEditor) {
             Caption(t("Remove these from the start and end of channel names, separated by commas — for example \"UK:, IN |\" and \"| FHD, HEVC\"."))
@@ -954,8 +968,20 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
                 }, tag = "playlist_full_vod_$index")
             }
             if (p.enabled && p.type == PlaylistType.VPORTAL) {
+                ActionButton(if (refreshingCounts) "Refreshing counts…" else "Refresh VPortal counts", {
+                    if (!refreshingCounts && !probing) {
+                        refreshingCounts = true
+                        countsFailed = false
+                        scope.launch {
+                            try {
+                                countsFailed = !graph.playlists.refreshVPortalCategorySnapshot(p.id)
+                                countSnapshot = graph.playlists.vportalCategorySnapshot(p.id)
+                            } finally { refreshingCounts = false }
+                        }
+                    }
+                }, tag = "playlist_vportal_counts_$index")
                 ActionButton(if (probing) "VPortal: checking…" else "VPortal diagnostics 2", {
-                    if (!probing) {
+                    if (!probing && !refreshingCounts) {
                         probing = true
                         probeMessage = null
                         scope.launch {
