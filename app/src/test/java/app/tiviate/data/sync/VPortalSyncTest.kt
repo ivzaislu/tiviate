@@ -160,4 +160,32 @@ class VPortalSyncTest {
         assertEquals(h.now, h.db.playlists().get(p.id)?.lastSyncAt)
         assertNull(h.db.playlists().get(p.id)?.lastError)
     }
+
+    @Test fun localCategoryPagingCanReadPastTwentyWithoutPortalRequests() = runBlocking {
+        serve()
+        val p = playlist()
+        syncer.sync(p.id)
+        val vod = h.db.vod()
+        val seed = vod.findMovies(p.id, "Film A").single()
+        val records = (1..105).map { i ->
+            seed.copy(streamId = 100000L + i, name = "Local $i", category = "Large group", sortIndex = i)
+        }
+        vod.upsertMoviesBlocking(records)
+        val requestsBefore = h.server.requestCount
+        val source = vod.movies(p.id, false, "Large group", "", app.tiviate.data.db.VodSort.PROVIDER)
+        val first = source.load(androidx.paging.PagingSource.LoadParams.Refresh(null, 40, true))
+                as androidx.paging.PagingSource.LoadResult.Page<Int, app.tiviate.data.db.MovieEntity>
+        assertEquals(40, first.data.size)
+        assertEquals("Local 1", first.data.first().name)
+        val second = source.load(androidx.paging.PagingSource.LoadParams.Append(requireNotNull(first.nextKey), 40, true))
+                as androidx.paging.PagingSource.LoadResult.Page<Int, app.tiviate.data.db.MovieEntity>
+        assertEquals("Local 41", second.data.first().name)
+        val last = source.load(androidx.paging.PagingSource.LoadParams.Append(requireNotNull(second.nextKey), 40, true))
+                as androidx.paging.PagingSource.LoadResult.Page<Int, app.tiviate.data.db.MovieEntity>
+        assertEquals("Local 105", last.data.last().name)
+        assertNull(last.nextKey)
+        assertEquals(105, (first.data + second.data + last.data).map { it.streamId }.toSet().size)
+        assertEquals(requestsBefore, h.server.requestCount)
+        source.invalidate()
+    }
 }

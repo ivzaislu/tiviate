@@ -63,6 +63,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingSource
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemKey
 import androidx.tv.material3.Text
 import app.tiviate.core.xtream.XtreamDetails
 import app.tiviate.data.AppSettings
@@ -506,29 +511,26 @@ private fun HomeRows(
                 verticalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
                 if (phone && shown != null) item(key = "hero") { Hero(pid, shown, filmDetails, Modifier.fillMaxWidth(), full = true) }
                 if (resumeHere.isNotEmpty()) item(key = "resume") { Box(Modifier.homeRow("resume")) { ResumeRow(pid, resumeHere, if (phone) 200.dp else card * 2.2f, onResumeHold) } }
-                if (top10.isNotEmpty()) item(key = "top10") { Box(Modifier.homeRow("top10")) { TitleRow(pid, t("Top 10 today"), "top10", top10, card, newEpisodes, highlight, ranked = true, showAll = null) } }
+                if (top10.isNotEmpty()) item(key = "top10") { Box(Modifier.homeRow("top10")) { TitleRow(pid, t("Top 10 today"), "top10", top10, card, newEpisodes, highlight, ranked = true) } }
                 because?.let { (name, titles) ->
-                    item(key = "because") { Box(Modifier.homeRow("because")) { TitleRow(pid, tf("Because you watched %s", name), "because", titles, card, newEpisodes, highlight, showAll = null) } }
+                    item(key = "because") { Box(Modifier.homeRow("because")) { TitleRow(pid, tf("Because you watched %s", name), "because", titles, card, newEpisodes, highlight) } }
                 }
                 if (recent.isNotEmpty()) item(key = "recent") {
                     Box(Modifier.homeRow("recent")) {
-                        TitleRow(pid, t("Recently added"), "recent", recent, card, newEpisodes, highlight, showAll = if (showCategories) ({ nav.push(Screen.LibraryAll(series = false, category = null, all = true, newest = true, playlistId = pid)) }) else null)
+                        PagedTitleRow<MovieEntity>(pid, t("Recently added"), "recent", card, newEpisodes, highlight,
+                            pageKey = "recent", source = { vod.recentMoviesPaged(pid) })
                     }
                 }
-                if (myList.isNotEmpty()) item(key = "mylist") { Box(Modifier.homeRow("mylist")) { TitleRow(pid, t("My list"), "mylist", myList, card, newEpisodes, highlight, showAll = null) } }
-                if (favorites.isNotEmpty()) item(key = "favorites") { Box(Modifier.homeRow("favorites")) { TitleRow(pid, t("Favorites"), "favorites", favorites, card, newEpisodes, highlight, showAll = null) } }
+                if (myList.isNotEmpty()) item(key = "mylist") { Box(Modifier.homeRow("mylist")) { TitleRow(pid, t("My list"), "mylist", myList, card, newEpisodes, highlight) } }
+                if (favorites.isNotEmpty()) item(key = "favorites") { Box(Modifier.homeRow("favorites")) { TitleRow(pid, t("Favorites"), "favorites", favorites, card, newEpisodes, highlight) } }
                 if (categories?.isEmpty() == true) item(key = "empty") { EmptyLibrary(pid, series) }
                 items(if (showCategories) categories.orEmpty() else emptyList(), key = { "c:" + it.name }) { c ->
-                    // Each group's row asks for its own first posters only when it comes into view.
-                    val titles by remember(pid, series, c.name) { if (series) vod.seriesIn(pid, c.name, 20) else vod.moviesIn(pid, c.name, 20) }
-                        .collectAsStateWithLifecycle(null)
+                    // Only composed rows create a local pager; scrolling reads the rest from Room.
                     Box(Modifier.homeRow("c:" + c.name)) {
-                        when {
-                            titles == null -> Box(Modifier.fillMaxWidth().height(card * 1.5f + 100.dp)) // loading: the row's room
-                            titles!!.isNotEmpty() -> TitleRow(pid, c.name ?: t("Other"), c.name ?: "other", titles!!, card, newEpisodes, highlight) {
-                                nav.push(Screen.LibraryAll(series = series, category = c.name, all = false, playlistId = pid))
-                            }
-                        }
+                        if (series) PagedTitleRow<SeriesEntity>(pid, c.name ?: t("Other"), c.name ?: "other", card,
+                            newEpisodes, highlight, pageKey = c.name, source = { vod.series(pid, false, c.name, "", VodSort.PROVIDER) })
+                        else PagedTitleRow<MovieEntity>(pid, c.name ?: t("Other"), c.name ?: "other", card,
+                            newEpisodes, highlight, pageKey = c.name, source = { vod.movies(pid, false, c.name, "", VodSort.PROVIDER) })
                     }
                 }
             }
@@ -618,40 +620,64 @@ private fun Hero(pid: Long, shown: Any, filmDetails: Map<Long, XtreamDetails>, m
     }
 }
 
-/** A row of posters with its name; the last card opens all of them ([showAll], when there are more). */
+/** Common poster renderer for local catalogue pages and curated rows. */
+@Composable
+private fun RowPoster(pid: Long, key: String, i: Int, item: Any, card: Dp, newEpisodes: List<Long>,
+                      onHighlight: (Any) -> Unit, ranked: Boolean = false) {
+    val nav = LocalNavigator.current
+    val tag = "library_row_${key}_item_$i"
+    when (item) {
+        is MovieEntity -> PosterCard(item.name, item.poster, tag, { if (it) onHighlight(item) }, width = card, rank = if (ranked) i + 1 else null) {
+            nav.push(Screen.MovieDetails(pid, item.streamId))
+        }
+        is SeriesEntity -> PosterCard(item.name, item.cover, tag, { if (it) onHighlight(item) },
+            newTag = item.seriesId.takeIf { it in newEpisodes }?.let { "library_new_$it" }, width = card, rank = if (ranked) i + 1 else null) {
+            nav.push(Screen.SeriesDetails(pid, item.seriesId))
+        }
+    }
+}
+
+/** Full local row, fetched in small pages; no Show all sentinel and no provider requests. */
+@Composable
+private fun <T : Any> PagedTitleRow(
+    pid: Long, name: String, key: String, card: Dp, newEpisodes: List<Long>, onHighlight: (Any) -> Unit,
+    pageKey: String?, source: () -> PagingSource<Int, T>,
+) {
+    val pages = remember(pid, key, pageKey) {
+        Pager(PagingConfig(pageSize = 40, initialLoadSize = 80, prefetchDistance = 20,
+            enablePlaceholders = true, maxSize = 320), pagingSourceFactory = source).flow
+    }.collectAsLazyPagingItems()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(name, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
+        if (pages.itemCount == 0) {
+            Box(Modifier.fillMaxWidth().height(card * 1.5f + 36.dp))
+        } else LazyRow(Modifier.roomForFocus().testTag("library_row_$key"),
+            contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(pages.itemCount, key = pages.itemKey {
+                when (it) {
+                    is MovieEntity -> "m${it.streamId}"
+                    is SeriesEntity -> "s${it.seriesId}"
+                    else -> error("Unsupported title")
+                }
+            }) { i ->
+                val item = pages[i]
+                if (item != null) RowPoster(pid, key, i, item, card, newEpisodes, onHighlight)
+                else Box(Modifier.width(card).aspectRatio(2f / 3f).background(Tokens.Raised, Tokens.SmallShape))
+            }
+        }
+    }
+}
+
+/** A finite curated row (favorites, watch list, recommendations, top ten). */
 @Composable
 private fun TitleRow(
     pid: Long, name: String, key: String, titles: List<Any>, card: Dp, newEpisodes: List<Long>, onHighlight: (Any) -> Unit, ranked: Boolean = false,
-    showAll: (() -> Unit)?,
 ) {
-    val nav = LocalNavigator.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(name, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
         LazyRow(Modifier.roomForFocus().testTag("library_row_$key"), contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             itemsIndexed(titles, key = { _, it -> if (it is MovieEntity) "m${it.streamId}" else "s${(it as SeriesEntity).seriesId}" }) { i, item ->
-                val tag = "library_row_${key}_item_$i"
-                when (item) {
-                    is MovieEntity -> PosterCard(item.name, item.poster, tag, { if (it) onHighlight(item) }, width = card, rank = if (ranked) i + 1 else null) {
-                        nav.push(Screen.MovieDetails(pid, item.streamId))
-                    }
-                    is SeriesEntity -> PosterCard(
-                        item.name, item.cover, tag, { if (it) onHighlight(item) },
-                        newTag = item.seriesId.takeIf { it in newEpisodes }?.let { "library_new_$it" }, width = card, rank = if (ranked) i + 1 else null,
-                    ) { nav.push(Screen.SeriesDetails(pid, item.seriesId)) }
-                }
-            }
-            if (showAll != null && titles.size >= 20) item(key = "all") {
-                FocusSurface(onClick = showAll, modifier = Modifier.width(card).aspectRatio(2f / 3f).testTag("library_all_$key"), shape = Tokens.SmallShape, scale = 1.05f) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(t("Show all"), style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold))
-                    }
-                }
-            }
-        }
-        if (showAll != null && titles.size < 20) {
-            // Few titles: the row shows them all, so "Show all" is only the group's grid (with its chips).
-            FocusSurface(onClick = showAll, modifier = Modifier.testTag("library_all_$key"), shape = Tokens.PillShape, scale = 1.04f) {
-                Text(t("Show all"), Modifier.padding(horizontal = 14.dp, vertical = 6.dp), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+                RowPoster(pid, key, i, item, card, newEpisodes, onHighlight, ranked)
             }
         }
     }

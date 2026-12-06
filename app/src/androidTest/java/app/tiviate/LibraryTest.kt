@@ -144,8 +144,8 @@ class LibraryTest {
     private fun focusedTag(): String = rule.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes()
         .firstNotNullOfOrNull { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag) } ?: "nothing"
 
-    /** In a group's row: its posters, or its "Show all" below them (groups with few titles). */
-    private fun inRow(name: String) = focusedIn("library_row_$name") || focusedTag() == "library_all_$name"
+    /** In a group's paged poster row. */
+    private fun inRow(name: String) = focusedIn("library_row_$name")
 
     /** Sam: Up from a lower row went to Watch now instead of the row above. */
     @Test
@@ -157,7 +157,7 @@ class LibraryTest {
         Remote.up()
         runCatching { rule.waitUntil(3_000) { inRow("Open Films") } }
         assertTrue("Up from Shorts went to ${focusedTag()}", inRow("Open Films"))
-        // Through that row (its Show all, then its posters), then on to the row above it: never the hero.
+        // From that row to the row above it: never the hero.
         repeat(3) { if (inRow("Open Films")) { Remote.up(); rule.waitForIdle() } }
         runCatching { rule.waitUntil(3_000) { inRow("Films") } }
         assertTrue("Up from Open Films went to ${focusedTag()}", inRow("Films"))
@@ -235,9 +235,10 @@ class LibraryTest {
     @Test
     fun aHighlightedTitleShowsItsDescription() {
         openLibrary()
-        // The grid with the panel: a row's "Show all".
-        scrollToRow("c:Films")
-        rule.onNodeWithTag("library_all_Films").activate()
+        // The grid with the panel: open a group from the side menu.
+        rule.onNodeWithTag("library_section_menu").activate()
+        rule.waitUntil(3_000) { rule.onAllNodesWithTagExists("library_drawer_0") }
+        rule.onNodeWithTag("library_drawer_0").activate()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("library_all_screen") }
         rule.waitForIdle()
         // Down from the tabs, through the groups, to the first poster.
@@ -261,8 +262,9 @@ class LibraryTest {
             )
         }
         openLibrary()
-        scrollToRow("c:Films")
-        rule.onNodeWithTag("library_all_Films").activate()
+        rule.onNodeWithTag("library_section_menu").activate()
+        rule.waitUntil(3_000) { rule.onAllNodesWithTagExists("library_drawer_0") }
+        rule.onNodeWithTag("library_drawer_0").activate()
         rule.waitUntil(5_000) { shows("library_item_0", "Test Film") }
         rule.onNodeWithTag("library_cat_recent").activate()
         rule.waitUntil(5_000) { shows("library_item_0", "New Film") && shows("library_item_1", "Tears of Steel") }

@@ -164,7 +164,7 @@ interface VodDao {
            ORDER BY CASE WHEN :sort = 1 THEN -IFNULL(addedAt, 0) ELSE 0 END,
                     CASE WHEN :sort = 2 THEN name END COLLATE NOCASE,
                     CASE WHEN :sort = 3 THEN -CAST(IFNULL(rating, 0) AS REAL) ELSE 0 END,
-                    sortIndex""",
+                    sortIndex, streamId""",
     )
     fun movies(playlistId: Long, all: Boolean, category: String?, query: String, sort: Int): PagingSource<Int, MovieEntity>
 
@@ -175,7 +175,7 @@ interface VodDao {
            ORDER BY CASE WHEN :sort = 1 THEN -IFNULL(lastModified, 0) ELSE 0 END,
                     CASE WHEN :sort = 2 THEN name END COLLATE NOCASE,
                     CASE WHEN :sort = 3 THEN -CAST(IFNULL(rating, 0) AS REAL) ELSE 0 END,
-                    sortIndex""",
+                    sortIndex, seriesId""",
     )
     fun series(playlistId: Long, all: Boolean, category: String?, query: String, sort: Int = VodSort.PROVIDER, genre: String? = null): PagingSource<Int, SeriesEntity>
 
@@ -185,6 +185,9 @@ interface VodDao {
     // --- Movies & Series home rows (each a few titles; a group's row asks only when it comes into view)
     @Query("SELECT * FROM movie WHERE playlistId = :playlistId AND addedAt IS NOT NULL AND NOT $MOVIE_GROUP_HIDDEN ORDER BY addedAt DESC LIMIT :limit")
     fun recentMovies(playlistId: Long, limit: Int): Flow<List<MovieEntity>>
+
+    @Query("SELECT * FROM movie WHERE playlistId = :playlistId AND addedAt IS NOT NULL AND NOT $MOVIE_GROUP_HIDDEN ORDER BY addedAt DESC, sortIndex, streamId")
+    fun recentMoviesPaged(playlistId: Long): PagingSource<Int, MovieEntity>
     @Query("SELECT * FROM movie WHERE playlistId = :playlistId AND category IS :category ORDER BY sortIndex LIMIT :limit")
     fun moviesIn(playlistId: Long, category: String?, limit: Int): Flow<List<MovieEntity>>
     @Query("SELECT * FROM series WHERE playlistId = :playlistId AND category IS :category ORDER BY sortIndex LIMIT :limit")
