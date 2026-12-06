@@ -59,7 +59,7 @@ class StalkerPortal(private val http: OkHttpClient, private val zone: () -> Stri
     fun vodPage(
         portal: String, mac: String, userAgent: String?, type: String, page: Int = 1,
         categoryId: String? = null, movieId: String? = null, seasonId: String? = null,
-        search: String? = null,
+        search: String? = null, sortBy: String = "added",
     ): StalkerVodPage {
         require(type == "vod" || type == "series")
         require(page > 0)
@@ -67,7 +67,8 @@ class StalkerPortal(private val http: OkHttpClient, private val zone: () -> Stri
         if (movieId == null) {
             params["category"] = categoryId ?: "*"
             params["genre"] = "*"
-            params["sortby"] = "added"
+            require(sortBy in setOf("added", "name"))
+            params["sortby"] = sortBy
             params["fav"] = "0"
             if (!search.isNullOrBlank()) params["search"] = search
         } else {
