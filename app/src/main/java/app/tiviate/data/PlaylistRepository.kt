@@ -239,7 +239,7 @@ class PlaylistRepository(
 
     /** Loads Movies & Series again in the background (the empty tab's Try again). */
     fun reloadLibrary(playlistId: Long) = syncLibraryLater(playlistId, forceFull = true)
-    fun retryLibrary(playlistId: Long) = syncLibraryLater(playlistId)
+    fun retryLibrary(playlistId: Long) = syncLibraryLater(playlistId, retryFullIfLocal = true)
 
     private val _libraryLoading = kotlinx.coroutines.flow.MutableStateFlow<Set<Long>>(emptySet())
     val libraryLoading: kotlinx.coroutines.flow.StateFlow<Set<Long>> = _libraryLoading
@@ -259,7 +259,7 @@ class PlaylistRepository(
         }
     }
 
-    private fun syncLibraryLater(playlistId: Long, forceFull: Boolean = false, automatic: Boolean = false) {
+    private fun syncLibraryLater(playlistId: Long, forceFull: Boolean = false, automatic: Boolean = false, retryFullIfLocal: Boolean = false) {
         if (librarySyncer == null) return
         val owner = scope ?: return
         synchronized(_libraryLoading) {
@@ -267,7 +267,7 @@ class PlaylistRepository(
             _libraryLoading.value = _libraryLoading.value + playlistId
         }
         owner.launch {
-            try { syncLock.withLock { refreshLibrary(playlistId, manual = !automatic, forceFull = forceFull) } }
+            try { syncLock.withLock { refreshLibrary(playlistId, manual = !automatic, forceFull = forceFull || (retryFullIfLocal && !onDemandStore.enabled(playlistId))) } }
             finally {
                 synchronized(_libraryLoading) { _libraryLoading.value = _libraryLoading.value - playlistId }
             }
@@ -320,7 +320,7 @@ class PlaylistRepository(
         EventLog.note("VOD schedule", "playlist=$id mode=$mode reason=$reason atStart=$atStart")
         portalSchedule.started(id, clock())
         try {
-            syncer.sync(id, full = full)
+            syncer.sync(id, full = full, preserveDisabled = light)
             portalSchedule.succeeded(id, clock(), full)
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { /* LibrarySyncer reports the failure; retry after cooldown. */ }
