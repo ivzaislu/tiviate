@@ -33,18 +33,19 @@ class PortalRefreshSchedule(private val prefs: SharedPreferences? = null) {
         prefs?.edit()?.remove("$id.full")?.remove("$id.checked")?.remove("$id.attempt")?.apply()
     }
 
-    fun mode(id: Long, now: Long, manual: Boolean = false, forceFull: Boolean = false): Mode =
-        decide(state(id), now, manual, forceFull)
+    fun mode(id: Long, now: Long, manual: Boolean = false, forceFull: Boolean = false, summaryOnly: Boolean = false): Mode =
+        decide(state(id), now, manual, forceFull, summaryOnly)
 
     companion object {
         const val DAY = 86_400_000L
         const val FULL_INTERVAL = 7 * DAY
         const val RETRY_INTERVAL = 6 * 3_600_000L
 
-        fun decide(s: State, now: Long, manual: Boolean = false, forceFull: Boolean = false): Mode {
+        fun decide(s: State, now: Long, manual: Boolean = false, forceFull: Boolean = false, summaryOnly: Boolean = false): Mode {
             if (forceFull) return Mode.FULL
             fun fresh(time: Long, age: Long) = time > 0 && now >= time && now - time < age
             if (!manual && fresh(s.attempt, RETRY_INTERVAL)) return Mode.SKIP
+            if (summaryOnly) return if (manual || !fresh(s.checked, DAY)) Mode.QUICK else Mode.SKIP
             if (!fresh(s.full, FULL_INTERVAL)) return Mode.FULL
             if (manual || !fresh(s.checked, DAY)) return Mode.QUICK
             return Mode.SKIP
