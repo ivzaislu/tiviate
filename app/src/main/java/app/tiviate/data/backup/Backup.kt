@@ -63,6 +63,8 @@ class Backup(private val db: TiviateDatabase, private val settings: SettingsStor
             sql.beginTransaction()
             try {
                 for (table in CLEAR_ORDER) sql.execSQL("DELETE FROM `$table`")
+                // Restores can reuse playlist IDs; provider-derived summaries are not backup data.
+                sql.execSQL("DELETE FROM meta_cache WHERE kind = ?", arrayOf<Any?>(app.tiviate.data.catalog.VodCategorySnapshotStore.KIND))
                 // A restored playlist counts as not loaded until its reload finishes: a restore cut short (GitHub #45)
                 // then loads it at the next start, instead of it looking loaded with no channels.
                 for (table in tables) insertAll(sql, table, t.optJSONArray(table)) { if (table == "playlist") it.putNull("lastSyncAt") }
