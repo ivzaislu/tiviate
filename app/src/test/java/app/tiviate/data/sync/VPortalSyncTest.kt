@@ -158,7 +158,7 @@ class VPortalSyncTest {
     }
 
     @Test fun capabilityProbeStopsOnRateLimitWithoutRetry() = runBlocking {
-        h.server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "1"))
+        h.routes["/portal/"] = { MockResponse().setResponseCode(429).setHeader("Retry-After", "1") }
         val report = VPortalClient(connection, h.http).diagnose().joinToString("\n")
         assertEquals(1, h.server.requestCount)
         assertTrue(report.contains("http=429"))
