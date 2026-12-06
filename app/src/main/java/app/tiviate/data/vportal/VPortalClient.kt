@@ -549,8 +549,38 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
             val explicitEnd = data.opt("has_more") == false || data.opt("hasMore") == false
             val endKnown = following == null && !remaining && !data.optBoolean("has_more") && !data.optBoolean("hasMore") &&
                 (!cursor.search || count != null || explicitEnd)
-            return VodCatalogPage(entries, count, following, endKnown)
+            return VodCatalogPage(entries, count, following, endKnown, if (root) genreFilters(data) else emptyList())
         } catch (_: org.json.JSONException) { invalid() }
+    }
+
+    /** Preserve complete provider-advertised genre requests. They are unscoped, like search:
+     * do not invent category membership or merge request fields into other routes. */
+    private fun genreFilters(data: JSONObject): List<app.tiviate.data.catalog.VodGenreFilter> {
+        val groups = data.optJSONObject("controls")?.optJSONArray("filters") ?: return emptyList()
+        val out = ArrayList<app.tiviate.data.catalog.VodGenreFilter>()
+        var chars = 0
+        for (i in 0 until minOf(groups.length(), 20)) {
+            val options = groups.optJSONObject(i)?.optJSONArray("items") ?: continue
+            for (j in 0 until minOf(options.length(), 100)) {
+                if (out.size >= 100) return out
+                val option = options.optJSONObject(j) ?: continue
+                val raw = option.optJSONObject("request") ?: continue
+                if (!raw.has("genre") || raw.isNull("genre")) continue
+                val title = text(option, "title")?.takeIf { it.length <= 120 } ?: continue
+                val request = try { checkedRoute(raw) } catch (_: SyncException) { continue }
+                if (request.optString("cmd").lowercase() in setOf("play", "create_link", "delete", "remove", "set", "update")) continue
+                request.put("limit", 50)
+                val route = request.toString()
+                if (chars + route.length + title.length > 128_000) return out
+                chars += route.length + title.length
+                out += app.tiviate.data.catalog.VodGenreFilter(title,
+                    VodCatalogCursor(cursorOwner, route, null, null, search = true))
+            }
+        }
+        // Identical labels with distinct requests are ambiguous in the existing genre chip UI.
+        return out.groupBy { it.title }.values.mapNotNull { options ->
+            options.first().takeIf { options.all { it.cursor.route == options.first().cursor.route } }
+        }
     }
 
     /**
