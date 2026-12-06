@@ -1,0 +1,138 @@
+package app.tiviate.data.sync
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.tiviate.data.LibraryRepository
+import app.tiviate.data.db.PlaylistEntity
+import app.tiviate.data.db.PlaylistType
+import app.tiviate.data.vportal.VPortalClient
+import app.tiviate.data.vportal.VPortalLibrary
+import app.tiviate.data.vportal.VPortalLink
+import app.tiviate.data.vportal.VPortalLinks
+import app.tiviate.data.Logs
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.RecordedRequest
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class VPortalSyncTest {
+    private val h = SyncHarness()
+    private val key = "test-cabinet-key"
+    private val connection get() = requireNotNull(VPortalLink.of(h.url("/portal/"), key))
+    private val syncer = LibrarySyncer(h.db, h.http, clock = { h.now })
+    private val library = LibraryRepository(h.db, h.http)
+    private var incomplete = false
+    private var links = 0
+
+    @After fun close() = h.close()
+
+    private fun serve() {
+        h.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                assertEquals("POST", request.method)
+                val body = JSONObject(request.body.readUtf8())
+                assertEquals(key, body.getString("key"))
+                assertEquals("LunaTV", body.getString("app"))
+                assertFalse(request.path.orEmpty().contains(key))
+                return when (body.optString("cmd")) {
+                    "" -> text("""{"type":"videoportal","items":[
+                        {"type":"category","title":"Films","request":{"cmd":"films","limit":1000}},
+                        {"type":"category","title":"Shows","request":{"cmd":"shows"}},
+                        {"type":"stream","fid":"root","title":"Root film","request":{"cmd":"play","fid":"root"}}
+                    ]}""")
+                    "films" -> {
+                        assertEquals(300, body.getInt("limit"))
+                        if (body.optInt("offset") == 0) text("""{"type":"category","items":[
+                            {"type":"stream","fid":"a","title":"Film A","year":2024,"genre":"Drama","description":"Plot","request":{"cmd":"play","fid":"a"}},
+                            {"type":"next","request":{"offset":1}}
+                        ]}""")
+                        else if (incomplete) text("unavailable", 404)
+                        else text("""{"type":"category","items":[
+                            {"type":"stream","fid":"b","title":"Film B","url":"https://example.test/expiring.mp4"}
+                        ]}""")
+                    }
+                    "shows" -> text("""{"type":"category","items":[{"type":"multistream","fid":"s","title":"Show","request":{"cmd":"show","fid":"s"}}]}""")
+                    "show" -> text("""{"type":"multistream","items":[{"type":"category","title":"Season 2","request":{"cmd":"season","fid":"s","season":2}}]}""")
+                    "season" -> text("""{"type":"category","items":[
+                        {"type":"stream","fid":"e7","title":"Episode 7","request":{"cmd":"play","fid":"e7"}},
+                        {"type":"stream","fid":"e8","title":"Another episode","request":{"cmd":"play","fid":"e8"}}
+                    ]}""")
+                    "play" -> {
+                        links++
+                        text("""{"type":"stream","url":"https://example.test/video.m3u8?temporary=$links"}""")
+                    }
+                    else -> text("not found", 404)
+                }
+            }
+        }
+    }
+
+    private suspend fun playlist(): PlaylistEntity {
+        val id = h.db.playlists().insert(PlaylistEntity(name = "VPortal", type = PlaylistType.VPORTAL,
+            url = connection.endpoint, xtreamPass = key, loadLive = false))
+        return requireNotNull(h.db.playlists().get(id))
+    }
+
+    @Test fun cabinetLinkValidationAndRedaction() {
+        val c = requireNotNull(VPortalLink.parse("portal::[key:secret]https\\://example.test/api"))
+        assertEquals("https://example.test/api/", c.endpoint)
+        assertFalse(c.toString().contains("secret"))
+        assertFalse(Logs.clean("portal::[key:secret]https://example.test/api").contains("secret"))
+        assertNull(VPortalLink.parse("portal::[key:a b]https://example.test/"))
+        assertNull(VPortalLink.parse("portal::[key:a]https://user:pass@example.test/"))
+        assertNull(VPortalLink.parse("portal::[key:a]https://example.test/?x=1"))
+        assertNull(VPortalLink.of("https://example.test/", "a]"))
+    }
+
+    @Test fun catalogueIncludesRootNestedAndPagedTitlesAndResolvesFreshLinks() = runBlocking {
+        serve()
+        val p = playlist()
+        VPortalLibrary(h.http).validate(p)
+        assertEquals(4, syncer.sync(p.id))
+        assertEquals(4, h.db.vod().libraryCount(p.id).first())
+        val items = ArrayList<VPortalClient.Item>()
+        VPortalClient(connection, h.http).catalogue { items.addAll(it) }
+        val movieItem = items.first { it.title == "Film A" }
+        val movieId = app.tiviate.data.stalker.StalkerLibrary.stableId("vportal-movie", movieItem.id)
+        val movie = requireNotNull(h.db.vod().movie(p.id, movieId))
+        assertEquals("Films", movie.category)
+        assertEquals("Plot", library.movieDetails(p, movieId).plot)
+        assertTrue(LibraryRepository.supportsLibrary(p))
+        val playable = library.moviePlay(p, movie, 321L)
+        val ref = requireNotNull(VPortalLinks.parse(playable.url))
+        assertEquals(321L, playable.startAtMs)
+        assertFalse(playable.url.contains(key))
+        assertFalse(ref.locator.contains(key))
+        val first = VPortalLibrary(h.http).resolve(p, ref.locator)
+        val second = VPortalLibrary(h.http).resolve(p, ref.locator)
+        assertNotEquals(first, second)
+        val direct = items.first { it.title == "Film B" }
+        assertFalse(direct.locator.contains("expiring.mp4"))
+        assertEquals("https://example.test/expiring.mp4", VPortalLibrary(h.http).resolve(p, direct.locator))
+
+        val seriesItem = items.first { it.title == "Show" }
+        val seriesId = app.tiviate.data.stalker.StalkerLibrary.stableId("vportal-series", seriesItem.id)
+        val info = library.seriesInfo(p, seriesId)
+        assertEquals(listOf(2, 2), info.episodes.map { it.season })
+        assertEquals(listOf(7, 8), info.episodes.map { it.episode })
+        val ep = library.episodePlay(p, seriesId, "Show", info.episodes.first(), null, 0)
+        assertNotNull(VPortalLinks.parse(ep.url))
+    }
+
+    @Test fun missingCategoryPageKeepsOldCatalogueAndOtherCategories() = runBlocking {
+        serve()
+        val p = playlist()
+        assertEquals(4, syncer.sync(p.id))
+        incomplete = true
+        h.now += 1000
+        assertTrue(runCatching { syncer.sync(p.id) }.isFailure)
+        assertEquals(4, h.db.vod().libraryCount(p.id).first())
+        assertNotNull(syncer.problems.value[p.id])
+    }
+}
