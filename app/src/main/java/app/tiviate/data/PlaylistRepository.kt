@@ -307,10 +307,10 @@ class PlaylistRepository(
         }
 
     /** Serialize remote selected-title materialization with full import and playlist deletion. */
-    internal suspend fun selectRemoteVPortal(
-        session: app.tiviate.data.vportal.VPortalRemoteSession,
+    internal suspend fun selectRemoteVod(
+        session: app.tiviate.data.catalog.RemoteVodSession,
         entry: app.tiviate.data.catalog.VodCatalogEntry.Title,
-    ): app.tiviate.data.vportal.VPortalSelection? {
+    ): app.tiviate.data.catalog.RemoteVodSelection? {
         if (!syncLock.tryLock()) return null
         try { return session.select(entry) } finally { syncLock.unlock() }
     }

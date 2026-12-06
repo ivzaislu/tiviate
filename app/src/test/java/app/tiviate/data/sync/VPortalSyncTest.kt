@@ -348,26 +348,26 @@ class VPortalSyncTest {
         assertEquals(2, h.server.requestCount)
         val titles = page.entries.filterIsInstance<VodCatalogEntry.Title>()
         assertEquals(0, h.db.vod().libraryCount(p.id).first())
-        val movie = (remote.select(titles[0]) as app.tiviate.data.vportal.VPortalSelection.Movie).row
-        val series = (remote.select(titles[2]) as app.tiviate.data.vportal.VPortalSelection.Series).row
+        val movie = (remote.select(titles[0]) as app.tiviate.data.catalog.RemoteVodSelection.Movie).row
+        val series = (remote.select(titles[2]) as app.tiviate.data.catalog.RemoteVodSelection.Series).row
         assertEquals(2, h.db.vod().libraryCount(p.id).first())
         val key = "movie:${movie.streamId}"
         h.db.vod().addMark(app.tiviate.data.db.VodMarkEntity(p.id, key, 1, 10))
         h.db.vod().saveProgress(app.tiviate.data.db.WatchProgressEntity(p.id, key, movie.name, null, 123, 500, 10))
         h.db.vod().savePref(app.tiviate.data.db.TitlePrefEntity(p.id, key, audioLang = "de"))
         val results = remote.search("First").entries.filterIsInstance<VodCatalogEntry.Title>()
-        assertEquals(movie.streamId, (remote.select(results[0]) as app.tiviate.data.vportal.VPortalSelection.Movie).row.streamId)
-        assertEquals(series.seriesId, (remote.select(results[2]) as app.tiviate.data.vportal.VPortalSelection.Series).row.seriesId)
-        assertEquals(app.tiviate.data.vportal.VPortalSelection.Unresolved.CATEGORY_REQUIRED, remote.select(results[1]))
+        assertEquals(movie.streamId, (remote.select(results[0]) as app.tiviate.data.catalog.RemoteVodSelection.Movie).row.streamId)
+        assertEquals(series.seriesId, (remote.select(results[2]) as app.tiviate.data.catalog.RemoteVodSelection.Series).row.seriesId)
+        assertEquals(app.tiviate.data.catalog.RemoteVodSelection.Unresolved.CATEGORY_REQUIRED, remote.select(results[1]))
         val other = remote.page(cats[1].cursor).entries.filterIsInstance<VodCatalogEntry.Title>().single()
-        assertEquals(app.tiviate.data.vportal.VPortalSelection.Unresolved.AMBIGUOUS, remote.select(other))
+        assertEquals(app.tiviate.data.catalog.RemoteVodSelection.Unresolved.AMBIGUOUS, remote.select(other))
         assertEquals(2, h.db.vod().libraryCount(p.id).first())
         assertTrue(h.db.vod().isMarked(p.id, key, 1).first())
         assertEquals(123L, h.db.vod().progress(p.id, key)?.positionMs)
         assertEquals("de", h.db.vod().pref(p.id, key)?.audioLang)
         val reserved = app.tiviate.data.stalker.StalkerLibrary.stableId("vportal-movie", requireNotNull(titles[1].membershipId))
         h.db.vod().addMark(app.tiviate.data.db.VodMarkEntity(p.id, "movie:$reserved", 1, 10))
-        assertEquals(app.tiviate.data.vportal.VPortalSelection.Unresolved.RESERVED_KEY, remote.select(titles[1]))
+        assertEquals(app.tiviate.data.catalog.RemoteVodSelection.Unresolved.RESERVED_KEY, remote.select(titles[1]))
         assertEquals(2, h.db.vod().libraryCount(p.id).first())
         val fresh = requireNotNull(library.openRemoteCatalogue(p))
         try {

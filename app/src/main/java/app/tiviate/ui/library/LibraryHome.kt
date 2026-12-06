@@ -142,7 +142,8 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
     val phone = !tv && LocalFormFactor.current == FormFactor.PHONE
     var home by rememberSaveable(pid) { mutableStateOf(true) }
     val selectedSource = sources.firstOrNull { it.id == pid }
-    val remoteAvailable = selectedSource?.type == app.tiviate.data.db.PlaylistType.VPORTAL
+    val remoteAvailable = selectedSource?.type == app.tiviate.data.db.PlaylistType.VPORTAL ||
+        selectedSource?.type == app.tiviate.data.db.PlaylistType.STALKER
     var remote by remember(pid, seriesTab, selectedSource?.url, selectedSource?.xtreamPass) { mutableStateOf(false) }
     LaunchedEffect(pid, remote) { if (!remote) graph.playlists.loadStalkerLibraryIfEmpty(pid) }
     var query by rememberSaveable { mutableStateOf("") }

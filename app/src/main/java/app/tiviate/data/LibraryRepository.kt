@@ -78,6 +78,12 @@ class LibraryRepository(private val db: TiviateDatabase, private val http: OkHtt
         } else null
 
 
+    internal fun openStalkerCatalogue(p: PlaylistEntity, nativeSeries: Boolean): app.tiviate.data.catalog.RemoteVodSession? =
+        if (p.type == PlaylistType.STALKER && p.enabled) {
+            val source = app.tiviate.data.stalker.StalkerRemoteCatalogue(p, stalker, if (nativeSeries) "series" else "vod")
+            app.tiviate.data.stalker.StalkerRemoteSession(db, p, source)
+        } else null
+
     suspend fun movieDetails(p: PlaylistEntity, streamId: Long): XtreamDetails = withContext(Dispatchers.IO) {
         if (p.type == PlaylistType.STALKER || p.type == PlaylistType.VPORTAL) {
             val m = db.vod().movie(p.id, streamId)

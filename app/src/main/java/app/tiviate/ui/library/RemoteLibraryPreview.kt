@@ -34,8 +34,9 @@ import app.tiviate.data.catalog.VodCatalogEntry
 import app.tiviate.data.catalog.VodCatalogKind
 import app.tiviate.data.catalog.VodCatalogPage
 import app.tiviate.data.db.PlaylistEntity
-import app.tiviate.data.vportal.VPortalRemoteSession
-import app.tiviate.data.vportal.VPortalSelection
+import app.tiviate.data.catalog.RemoteVodSession
+import app.tiviate.data.db.PlaylistType
+import app.tiviate.data.catalog.RemoteVodSelection
 import app.tiviate.ui.LocalGraph
 import app.tiviate.ui.LocalNavigator
 import app.tiviate.ui.Screen
@@ -58,8 +59,12 @@ internal fun RemoteLibraryPreview(
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
     val scope = rememberCoroutineScope()
-    val session = remember(playlist.id, playlist.url, playlist.xtreamPass) {
-        runCatching { graph.library.openRemoteCatalogue(playlist) }.getOrNull()
+    var nativeSeries by remember(playlist.id, series) { mutableStateOf(series) }
+    val session: RemoteVodSession? = remember(playlist.id, playlist.url, playlist.xtreamPass, playlist.xtreamUser, playlist.userAgent, nativeSeries) {
+        runCatching {
+            if (playlist.type == PlaylistType.STALKER) graph.library.openStalkerCatalogue(playlist, nativeSeries)
+            else graph.library.openRemoteCatalogue(playlist)
+        }.getOrNull()
     }
     if (session == null) {
         Text(t("The provider's list could not be loaded"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
@@ -84,11 +89,11 @@ internal fun RemoteLibraryPreview(
             selectionError = null
             scope.launch {
                 try {
-                    when (val result = graph.playlists.selectRemoteVPortal(session, entry)) {
-                        is VPortalSelection.Movie -> nav.push(Screen.MovieDetails(playlist.id, result.row.streamId))
-                        is VPortalSelection.Series -> nav.push(Screen.SeriesDetails(playlist.id, result.row.seriesId))
+                    when (val result = graph.playlists.selectRemoteVod(session, entry)) {
+                        is RemoteVodSelection.Movie -> nav.push(Screen.MovieDetails(playlist.id, result.row.streamId))
+                        is RemoteVodSelection.Series -> nav.push(Screen.SeriesDetails(playlist.id, result.row.seriesId))
                         null -> selectionError = "Synchronization busy. Try again."
-                        VPortalSelection.Unresolved.CATEGORY_REQUIRED -> selectionError = "Open this title in its category or the local library."
+                        RemoteVodSelection.Unresolved.CATEGORY_REQUIRED -> selectionError = "Open this title in its category or the local library."
                         else -> selectionError = "Title identity could not be matched safely. Use the local library."
                     }
                 } catch (e: CancellationException) { throw e }
@@ -113,6 +118,10 @@ internal fun RemoteLibraryPreview(
         catch (_: Exception) { rootFailed = true }
     }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (playlist.type == PlaylistType.STALKER && series) {
+            ActionButton(if (nativeSeries) "Series · switch to legacy VOD" else "Legacy VOD · switch to series",
+                { nativeSeries = !nativeSeries }, tag = "remote_stalker_series_type")
+        }
         selectionError?.let { Text(it, style = TextStyle(color = Tokens.Danger, fontSize = Tokens.CaptionSize)) }
         if (hidden == null) {
             Text(t("Loading…"))
@@ -163,7 +172,7 @@ internal fun RemoteLibraryPreview(
 /** Append/prepend on poster access; stable item keys preserve the focused card across appends. */
 @Composable
 private fun RemotePosterRow(
-    session: VPortalRemoteSession,
+    session: RemoteVodSession,
     name: String,
     initial: VodCatalogCursor?,
     kind: VodCatalogKind,
