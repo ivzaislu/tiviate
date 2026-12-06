@@ -75,8 +75,16 @@ class AppGraph(context: Context) {
         else stalker.link(url, mac, requireNotNull(live).second, p.userAgent)
     }
 
+    fun resolveVPortalLink(link: String): String? {
+        val ref = app.tiviate.data.vportal.VPortalLinks.parse(link) ?: return null
+        val p = kotlinx.coroutines.runBlocking { db.playlists().get(ref.playlistId) } ?: return null
+        if (p.type != app.tiviate.data.db.PlaylistType.VPORTAL) return null
+        return app.tiviate.data.vportal.VPortalLibrary(http).resolve(p, ref.locator)
+    }
+
     val player: PlayerController by lazy {
         app.tiviate.data.stalker.StalkerLinks.resolve = ::resolveStalkerLink
+        app.tiviate.data.vportal.VPortalLinks.resolve = ::resolveVPortalLink
         PlayerController(appContext, http, settings, channels, appScope)
     }
 

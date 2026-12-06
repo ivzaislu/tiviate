@@ -148,7 +148,11 @@ class RecordingWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 if (now - lastSaved > 5_000) { lastSaved = now; kotlinx.coroutines.runBlocking { dao.setFile(id, file?.path, total) } }
             }
             bytes = if (download != null) {
-                val url = if (download.startsWith("stalker://")) graph.resolveStalkerLink(download) ?: throw java.io.IOException("The portal gave no VOD link") else download
+                val url = when {
+                    download.startsWith("vportal://") -> graph.resolveVPortalLink(download) ?: throw java.io.IOException("VPortal gave no video link")
+                    download.startsWith("stalker://") -> graph.resolveStalkerLink(download) ?: throw java.io.IOException("The portal gave no VOD link")
+                    else -> download
+                }
                 StreamRecorder(graph.http).download(url, playlist?.userAgent ?: settings.defaultUserAgent ?: HttpClients.defaultUserAgent, emptyMap(), open, onProgress)
             } else {
                 StreamRecorder(graph.http).record(

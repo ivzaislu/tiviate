@@ -33,6 +33,11 @@ import app.tiviate.data.AppSettings
 import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
+import app.tiviate.data.vportal.VPortalLinks
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import okhttp3.OkHttpClient
@@ -83,6 +88,10 @@ class Media3Engine(
     override val state: StateFlow<PlaybackState> = _state
 
     private var request: Request? = null
+    private var portalResolveJob: Job? = null
+    private var portalGeneration = 0L
+    private var portalResumeMs: Long? = null
+    private fun isVPortal(url: String): Boolean = url.startsWith(VPortalLinks.SCHEME + "://")
 
     /** Sound against picture, µs (+ = sound later); read by the audio sink on the playback thread. */
     @Volatile private var audioOffsetUs: Long = settings.audioOffsetMs * 1_000L
@@ -181,7 +190,7 @@ class Media3Engine(
     private val tick = object : Runnable {
         override fun run() {
             val p = player
-            if (request != null && pausedAtMs == null) {
+            if (request != null && pausedAtMs == null && portalResolveJob?.isActive != true) {
                 reconnector.onSample(SystemClock.elapsedRealtime(), p.isPlaying, p.playbackState == Player.STATE_BUFFERING, p.currentPosition)
             }
             main.postDelayed(this, 1_000)
@@ -350,6 +359,9 @@ class Media3Engine(
         alternatives: List<String>, subtitle: ExternalSubtitle?, quick: Boolean,
     ) {
         main.removeCallbacks(retryRunnable)
+        portalResolveJob?.cancel()
+        portalGeneration++
+        portalResumeMs = null
         request = Request(
             workingUrl[channelKey]?.takeIf { StreamFallback.otherFormat(it) == url } ?: url, headers, userAgent, channelKey,
             originalUrl = url, startAtMs = startAtMs, drm = drm, manifestMime = manifestMime, alternatives = alternatives, subtitle = subtitle,
@@ -367,18 +379,45 @@ class Media3Engine(
     }
 
     /** A film keeps its place when reconnecting or resuming after a long pause. */
-    private fun isFilm(): Boolean = request?.film == true || archiveSpan != null
+    private fun isFilm(): Boolean = request?.let { it.film || isVPortal(it.url) } == true || archiveSpan != null
 
-    private fun startCurrent(keepPlace: Boolean = false) {
+    private fun startCurrent(keepPlace: Boolean = false, resolvedPortalUrl: String? = null, resolvedPortalPlace: Long? = null) {
         val r = request ?: return
         handingOver = false
         // A film reconnecting mid-way carries on where it was (at its end it starts again, as before).
-        val place = if (keepPlace && isFilm() && player.playbackState != Player.STATE_ENDED) player.currentPosition
+        val place = if (resolvedPortalUrl != null) resolvedPortalPlace
+            else if (keepPlace && isFilm() && player.playbackState != Player.STATE_ENDED)
+                (if (isVPortal(r.url) && player.mediaItemCount == 0) portalResumeMs else player.currentPosition)
             else r.startAtMs.takeIf { it > 0 && !r.played }
                 // An archive starts at the programme's start: some servers hand it as a list the player reads as live, whose
                 // default place is its live end, "now" (GitHub #16, EDEM). 1 ms, not 0: Media3 reads a start of 0 as "no start given".
                 ?: 1L.takeIf { archiveSpan != null }
         // (A reconnecting archive stays where it was too: starting over would replay what was seen.)
+        if (resolvedPortalUrl == null) {
+            portalResolveJob?.cancel()
+            val ticket = ++portalGeneration
+            if (isVPortal(r.url)) {
+                main.removeCallbacks(retryRunnable)
+                portalResumeMs = place
+                handingOver = true
+                player.stop()
+                player.clearMediaItems()
+                _state.update { it.copy(isBuffering = true, isPlaying = false) }
+                portalResolveJob = bufferScope.launch {
+                    val link = try { runInterruptible(Dispatchers.IO) { VPortalLinks.resolve(r.url) } }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { null }
+                    if (ticket != portalGeneration || request?.url != r.url) return@launch
+                    if (link == null) {
+                        showIssue(PlaybackIssue.NO_CONNECTION, "VPortal could not resolve the video")
+                    } else {
+                        // Resolve before selecting Media3's source factory: the real URL may be HLS, DASH or progressive.
+                        startCurrent(resolvedPortalUrl = link, resolvedPortalPlace = portalResumeMs)
+                    }
+                }
+                return
+            }
+        }
         startCount++
         main.removeCallbacks(retryRunnable)
         reconnector.onStarted()
@@ -397,8 +436,8 @@ class Media3Engine(
         // Rewind live TV: an ordinary live link plays from the buffer once it has a few seconds (else as usual).
         val local = if (bufferable(r)) bufferedLocal?.takeIf { bufferedLink == r.url && liveBuffer?.alive == true } ?: run { startBuffer(r); return } else null
         val item = MediaItem.Builder()
-            .setUri(local ?: r.url)
-            .setMimeType(if (local != null) androidx.media3.common.MimeTypes.APPLICATION_M3U8 else r.forcedMime ?: r.manifestMime ?: StreamType.mimeFromUrl(r.url))
+            .setUri(local ?: resolvedPortalUrl ?: r.url)
+            .setMimeType(if (local != null) androidx.media3.common.MimeTypes.APPLICATION_M3U8 else r.forcedMime ?: r.manifestMime ?: StreamType.mimeFromUrl(resolvedPortalUrl ?: r.url))
             .setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build())
             .apply {
                 r.subtitle?.let { s ->
@@ -467,7 +506,7 @@ class Media3Engine(
         // produces a URL the provider never promised. On Huawei UWP archives the .ts form of a playseek
         // link 404s unconditionally, so when such a link hiccuped mid-playback the swap abandoned the
         // working stream for a dead one and the reconnect loop kept hitting 404.
-        val other = if (r.url.contains("playseek=", ignoreCase = true)) null else StreamFallback.otherFormat(r.url)
+        val other = if (isVPortal(r.url) || r.url.contains("playseek=", ignoreCase = true)) null else StreamFallback.otherFormat(r.url)
         if (other != null && !r.played && StreamFallback.worthTrying(issue, r.triedOtherFormat)) {
             request = r.copy(url = other, forcedMime = null, triedOtherFormat = true)
             workingUrl[r.channelKey] = other // kept only if it plays (cleared below on a second failure)
@@ -576,6 +615,10 @@ class Media3Engine(
         // Callers may arrive from a background coroutine (e.g. after a playlist sync): the player only runs on its own thread.
         if (Looper.myLooper() != player.applicationLooper) { main.post { stop() }; return }
         main.removeCallbacks(retryRunnable)
+        portalGeneration++
+        portalResolveJob?.cancel()
+        portalResolveJob = null
+        portalResumeMs = null
         request = null
         pausedAtMs = null
         handingOver = false
@@ -587,6 +630,9 @@ class Media3Engine(
     }
 
     override fun release() {
+        portalGeneration++
+        portalResolveJob?.cancel()
+        portalResolveJob = null
         main.removeCallbacksAndMessages(null)
         liveBuffer?.clear()
         player.removeListener(listener)
