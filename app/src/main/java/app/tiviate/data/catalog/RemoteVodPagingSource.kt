@@ -20,6 +20,10 @@ internal class RemoteVodRowItem(
     override fun toString() = "RemoteVodRowItem(redacted)"
 }
 
+/** Paging markers alone must never create a visible movie/series home row. */
+internal fun hasVisibleCatalogueContent(items: List<RemoteVodRowItem>): Boolean =
+    items.any { it.entry != null }
+
 /**
  * Provider cursors are retained only for this PagingSource generation. The pager can drop old
  * poster pages and fetch them again on backward scrolling. No server-wide scan or Room writes.
