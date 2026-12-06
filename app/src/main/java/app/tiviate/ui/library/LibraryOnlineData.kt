@@ -26,6 +26,7 @@ internal class OnlineLibraryData(
     val sessions: List<RemoteVodSession>,
     val direct: List<OnlineTitle>,
     val hidden: Set<String>,
+    val allGroups: List<OnlineGroup>,
     val loading: Boolean,
     val failed: Boolean,
     val retry: () -> Unit,
@@ -75,17 +76,17 @@ internal fun rememberOnlineLibrary(pid: Long, series: Boolean): OnlineLibraryDat
     }
     val kind = if (series) VodCatalogKind.SERIES else VodCatalogKind.MOVIE
     // Wait for hidden group marks before publishing anything from the server.
-    val groups = remember(roots, marks, hidden, counts) { if (marks == null) emptyList() else roots.flatMap { (session, root) ->
+    val allGroups = remember(roots, marks, counts) { if (marks == null) emptyList() else roots.flatMap { (session, root) ->
         root.entries.filterIsInstance<VodCatalogEntry.Category>()
-            .filter { it.title !in hidden }
             .map { OnlineGroup(it.title, it, session, counts[it.key] ?: it.advertisedCount) }
     } }
+    val groups = remember(allGroups, hidden) { allGroups.filter { it.name !in hidden } }
     val direct = remember(roots, marks, hidden, kind) { if (marks == null) emptyList() else roots.flatMap { (session, root) ->
         root.entries.filterIsInstance<VodCatalogEntry.Title>()
             .filter { it.kind == kind && it.categoryPath.orEmpty() !in hidden }
             .map { OnlineTitle(session, it) }
     } }
-    return OnlineLibraryData(groups, if (marks == null) emptyList() else sessions, direct, hidden,
+    return OnlineLibraryData(groups, if (marks == null) emptyList() else sessions, direct, hidden, allGroups,
         loading || marks == null, failed, { attempt++ })
 }
 
