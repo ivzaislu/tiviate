@@ -119,7 +119,7 @@ fun LibraryAllScreen(series: Boolean, category: String?, all: Boolean, newestFir
             }
             LibraryGrid(pid, series, everything, chosen, search = "", sort = sort, genre = genre, modifier = Modifier.weight(1f))
         }
-        if (phone) PhoneBottomBar(PhoneTab.LIBRARY)
+        if (phone) PhoneBottomBar(if (series) PhoneTab.SERIES else PhoneTab.LIBRARY)
     }
 }
 

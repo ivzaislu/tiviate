@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.Composable
@@ -48,7 +49,7 @@ import app.tiviate.ui.t
 import app.tiviate.ui.tf
 import app.tiviate.ui.theme.Tokens
 
-enum class PhoneTab { LIVE, GUIDE, LIBRARY }
+enum class PhoneTab { LIVE, GUIDE, LIBRARY, SERIES }
 
 /** What the Live screen shows below the video (GitHub issue #5: watching while browsing). */
 enum class PhoneView { CHANNELS, PROGRAMMES, GUIDE }
@@ -88,9 +89,17 @@ fun PhoneBottomBar(selected: PhoneTab, onHome: Boolean = false) {
         // Movies & Series: Xtream accounts that have them.
         val pid by graph.settings.screenSettings.map { it.activePlaylistId }.collectAsState(initial = null)
         val library by remember(pid) { pid?.let { graph.library.count(it) } ?: kotlinx.coroutines.flow.flowOf(0) }.collectAsState(initial = 0)
-        if (library > 0 || selected == PhoneTab.LIBRARY) {
+        val playlists by graph.playlists.playlists.collectAsState(initial = emptyList())
+        val source = playlists.firstOrNull { it.id == pid }
+        val hasLibrary = library > 0 || source?.let { it.type == app.tiviate.data.db.PlaylistType.STALKER || it.type == app.tiviate.data.db.PlaylistType.VPORTAL } == true
+        if ((hasLibrary && source?.loadMovies != false) || selected == PhoneTab.LIBRARY) {
             BarItem(Icons.Rounded.Movie, t("Movies"), selected == PhoneTab.LIBRARY, "tab_library") {
                 if (selected != PhoneTab.LIBRARY) { nav.replaceAll(Screen.Player); nav.push(Screen.Library) }
+            }
+        }
+        if ((hasLibrary && source?.loadSeries != false) || selected == PhoneTab.SERIES) {
+            BarItem(Icons.Rounded.Tv, t("Series"), selected == PhoneTab.SERIES, "tab_series") {
+                if (selected != PhoneTab.SERIES) { nav.replaceAll(Screen.Player); nav.push(Screen.SeriesLibrary) }
             }
         }
         BarItem(Icons.Rounded.Search, t("Search"), false, "tab_search") { nav.push(Screen.Search) }
@@ -101,7 +110,7 @@ fun PhoneBottomBar(selected: PhoneTab, onHome: Boolean = false) {
 @Composable
 private fun BarItem(icon: ImageVector, label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
     FocusSurface(onClick = onClick, modifier = Modifier.testTag(tag), container = Color.Transparent, shape = Tokens.SmallShape, scale = 1f) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.padding(horizontal = 7.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(icon, contentDescription = null, tint = if (selected) Tokens.Cyan else Tokens.TextSecondary, modifier = Modifier.size(24.dp))
             Text(label, maxLines = 1, style = TextStyle(color = if (selected) Tokens.Cyan else Tokens.TextSecondary, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold))
         }

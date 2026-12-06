@@ -25,8 +25,9 @@ sealed interface Screen {
     data object OptionCards : Screen
     /** Settings → Remote buttons. */
     data object RemoteButtonSettings : Screen
-    /** Movies & Series (Xtream accounts). */
+    /** Movies; the legacy route name is retained for existing shortcuts. */
     data object Library : Screen
+    data object SeriesLibrary : Screen
     /** A Movies & Series row in full: a group ([category]), every title ([all]) or the newest films first ([newest]). */
     /** Someone from a title's cast (TMDB). */
     data class Person(val playlistId: Long, val personId: Long) : Screen
@@ -50,6 +51,14 @@ class Navigator(initial: Screen) {
 
     fun push(screen: Screen) {
         if (stack.last() != screen) stack.add(screen)
+    }
+
+    /** Switch between the two library sections without stacking each switch on Back. */
+    fun openLibrary(series: Boolean) {
+        val target = if (series) Screen.SeriesLibrary else Screen.Library
+        if (current == target) return
+        if (current == Screen.Library || current == Screen.SeriesLibrary) stack[stack.lastIndex] = target
+        else push(target)
     }
 
     fun replaceAll(screen: Screen) {

@@ -242,7 +242,8 @@ fun AppRoot() {
                 Screen.OptionCards -> app.tiviate.ui.organise.OptionCardsScreen()
                 Screen.RemoteButtonSettings -> app.tiviate.ui.organise.RemoteButtonsScreen()
                 Screen.Settings -> SettingsScreen()
-                Screen.Library -> app.tiviate.ui.library.LibraryScreen()
+                Screen.Library -> androidx.compose.runtime.key(false) { app.tiviate.ui.library.LibraryScreen(seriesTab = false) }
+                Screen.SeriesLibrary -> androidx.compose.runtime.key(true) { app.tiviate.ui.library.LibraryScreen(seriesTab = true) }
                 is Screen.Person -> app.tiviate.ui.library.PersonScreen(screen.playlistId, screen.personId)
                 is Screen.LibraryAll -> app.tiviate.ui.library.LibraryAllScreen(screen.series, screen.category, screen.all, screen.newest)
                 is Screen.MovieDetails -> app.tiviate.ui.library.MovieDetailsScreen(screen.playlistId, screen.streamId)

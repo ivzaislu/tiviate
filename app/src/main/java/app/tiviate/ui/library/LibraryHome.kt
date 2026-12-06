@@ -104,7 +104,7 @@ import kotlinx.coroutines.launch
  * Typing a search shows the matching posters instead.
  */
 @Composable
-fun LibraryScreen() {
+fun LibraryScreen(seriesTab: Boolean = false) {
     val graph = LocalGraph.current
     val tv = LocalFormFactor.current == FormFactor.TV
     val phone = !tv && LocalFormFactor.current == FormFactor.PHONE
@@ -114,7 +114,6 @@ fun LibraryScreen() {
     val vportal = playlists.firstOrNull { it.id == pid }?.type == app.tiviate.data.db.PlaylistType.VPORTAL
     var home by rememberSaveable(pid) { mutableStateOf(false) }
     LaunchedEffect(pid) { graph.playlists.loadStalkerLibraryIfEmpty(pid) }
-    var seriesTab by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     val search = query.trim()
     var heroImage by remember { mutableStateOf<String?>(null) }
@@ -149,13 +148,17 @@ fun LibraryScreen() {
         Column(Modifier.fillMaxSize()) {
             Column(Modifier.weight(1f).padding(horizontal = Tokens.SafeMargin).padding(top = Tokens.SafeMargin), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!phone) Text(t("Movies & Series"), modifier = Modifier.padding(end = 12.dp), style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
                     // Left on the first tab led nowhere (a viewer's email): it opens the groups and the menu too.
                     val leftOpens = if (tv) Modifier.onPreviewKeyEvent { e ->
                         (e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft).also { if (it) openDrawer(fromTabs = true) }
                     } else Modifier
-                    Chip(t("Movies"), !seriesTab, "library_tab_movies", Modifier.focusRequester(first).then(leftOpens)) { seriesTab = false }
-                    Chip(t("Series"), seriesTab, "library_tab_series") { seriesTab = true }
+                    if (tv) {
+                        FocusSurface(onClick = { openDrawer(fromTabs = true) }, modifier = Modifier.focusRequester(first).then(leftOpens).testTag("library_section_menu"),
+                            container = Color.Transparent, shape = Tokens.SmallShape, scale = 1.02f) {
+                            Text(t(if (seriesTab) "Series" else "Movies"), Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
+                        }
+                    } else Text(t(if (seriesTab) "Series" else "Movies"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
                     if (vportal) Chip(t("Home"), home, "vportal_home") { home = !home }
                     if (!phone) {
                         Box(Modifier.weight(1f))
@@ -176,7 +179,7 @@ fun LibraryScreen() {
                     )
                 }
             }
-            if (phone) PhoneBottomBar(PhoneTab.LIBRARY)
+            if (phone) PhoneBottomBar(if (seriesTab) PhoneTab.SERIES else PhoneTab.LIBRARY)
         }
         if (drawer) LibraryDrawer(pid, seriesTab) { drawer = false }
         holding?.let { ResumeMenu(it, onRemove = { removing = it.progress.itemKey }) { holding = null } }
@@ -273,12 +276,13 @@ private fun LibraryDrawer(pid: Long, series: Boolean, onClose: () -> Unit) {
                 if (nav.current != Screen.Guide) nav.push(Screen.Guide)
             },
             onSettings = { go(Screen.Settings) },
-            onLibrary = onClose,
+            onLibrary = { onClose(); nav.openLibrary(false) },
+            onSeries = { onClose(); nav.openLibrary(true) },
             onRecordings = { go(Screen.Recordings) },
             onSports = if (hasGuide || settings.sportsScores) ({ go(Screen.Sports) }) else null,
             profileName = if (settings.profiles) profiles.firstOrNull { it.id == settings.activeProfileId }?.name ?: t("Profiles") else null,
             onProfile = { graph.askProfile.value = true },
-            here = app.tiviate.ui.guide.RailItem.LIBRARY, focusFirst = null,
+            here = if (series) app.tiviate.ui.guide.RailItem.SERIES else app.tiviate.ui.guide.RailItem.LIBRARY, focusFirst = null,
             onRight = { runCatching { first.requestFocus() } },
         )
         Column(
@@ -300,16 +304,21 @@ private fun LibraryDrawer(pid: Long, series: Boolean, onClose: () -> Unit) {
         ) {
             Text(if (series) t("Series") else t("Movies"), modifier = Modifier.padding(horizontal = 14.dp), style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                item(key = "all") {
+                    Entry(t("All"), categories.sumOf { it.count }, "library_drawer_all", Modifier.focusRequester(first)) {
+                        onClose(); nav.push(Screen.LibraryAll(series = series, category = null, all = true))
+                    }
+                }
                 item(key = "manage") {
                     Entry(t("Manage groups"), null, "library_drawer_manage") { onClose(); nav.push(Screen.ManageLibraryGroups(pid, series)) }
                 }
                 if (!series) item(key = "recent") {
-                    Entry(t("Recently added"), null, "library_drawer_recent", Modifier.focusRequester(first)) {
+                    Entry(t("Recently added"), null, "library_drawer_recent") {
                         onClose(); nav.push(Screen.LibraryAll(series = false, category = null, all = true, newest = true))
                     }
                 }
                 itemsIndexed(categories, key = { _, c -> "c:" + c.name }) { i, c ->
-                    Entry(c.name ?: t("Other"), c.count, "library_drawer_$i", if (series && i == 0) Modifier.focusRequester(first) else Modifier) {
+                    Entry(c.name ?: t("Other"), c.count, "library_drawer_$i", Modifier) {
                         onClose(); nav.push(Screen.LibraryAll(series = series, category = c.name, all = false))
                     }
                 }

@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -249,13 +250,14 @@ fun GroupsColumn(
 }
 
 /** The side menu's entries a screen can be on. */
-enum class RailItem { TV, LIBRARY }
+enum class RailItem { TV, LIBRARY, SERIES }
 
 /** The side menu: Search, TV (this screen), Sports (with a guide or scores) and Settings at the bottom. */
 @Composable
 fun NavRail(
     onSearch: () -> Unit, onTv: () -> Unit, onSettings: () -> Unit, onLibrary: (() -> Unit)? = null, onRecordings: () -> Unit = {},
     onSports: (() -> Unit)? = null,
+    onSeries: (() -> Unit)? = null,
     /** Profiles on: who is watching, to switch. */
     profileName: String? = null, onProfile: () -> Unit = {},
     /** The screen the menu is on (marked), and the entry that takes the focus when it opens (none: it doesn't take it). */
@@ -267,9 +269,14 @@ fun NavRail(
     val tv = remember { FocusRequester() }
     val settings = remember { FocusRequester() }
     val library = remember { FocusRequester() }
-    LaunchedEffect(Unit) { if (focusFirst != null) focusSoon(if (focusFirst == RailItem.LIBRARY && onLibrary != null) library else tv) }
-    // Movies & Series shows once its titles are counted: the focus moves there when it does.
-    LaunchedEffect(onLibrary != null) { if (focusFirst == RailItem.LIBRARY && onLibrary != null) focusSoon(library) }
+    val series = remember { FocusRequester() }
+    LaunchedEffect(focusFirst, onLibrary != null, onSeries != null) {
+        if (focusFirst != null) focusSoon(when {
+            focusFirst == RailItem.LIBRARY && onLibrary != null -> library
+            focusFirst == RailItem.SERIES && onSeries != null -> series
+            else -> tv
+        })
+    }
     Column(
         Modifier
             .width(200.dp)
@@ -278,25 +285,28 @@ fun NavRail(
             .padding(vertical = 20.dp, horizontal = 10.dp)
             .leftRight(onLeft = {}, onRight = onRight)
             .testTag("guide_rail"),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(t("Tiviate"), modifier = Modifier.padding(start = 14.dp, bottom = 20.dp), style = TextStyle(brush = Tokens.BrandGradient, fontSize = Tokens.TitleSize, fontWeight = FontWeight.Bold))
+        Text(t("Tiviate"), modifier = Modifier.padding(start = 14.dp, bottom = 12.dp), style = TextStyle(brush = Tokens.BrandGradient, fontSize = Tokens.TitleSize, fontWeight = FontWeight.Bold))
         // Up/Down stay inside the menu (the groups column beside it would otherwise be "closer").
         RailRow(Icons.Rounded.Search, t("Search"), "rail_search", onSearch, Modifier.focusRequester(search).focusProperties { up = FocusRequester.Cancel; down = tv })
         val sports = remember { FocusRequester() }
         val recordings = remember { FocusRequester() }
-        val belowSports = if (onLibrary != null) library else recordings
+        val belowSports = if (onLibrary != null) library else if (onSeries != null) series else recordings
         val aboveLibrary = if (onSports != null) sports else tv
         RailRow(Icons.Rounded.LiveTv, "TV", "rail_tv", onTv, Modifier.focusRequester(tv).focusProperties { up = search; down = if (onSports != null) sports else belowSports }, selected = here == RailItem.TV)
         onSports?.let {
             RailRow(Icons.Rounded.SportsSoccer, t("Sports"), "rail_sports", it, Modifier.focusRequester(sports).focusProperties { up = tv; down = belowSports })
         }
         onLibrary?.let {
-            RailRow(Icons.Rounded.Movie, t("Movies & Series"), "rail_library", it, Modifier.focusRequester(library).focusProperties { up = aboveLibrary; down = recordings }, selected = here == RailItem.LIBRARY)
+            RailRow(Icons.Rounded.Movie, t("Movies"), "rail_library", it, Modifier.focusRequester(library).focusProperties { up = aboveLibrary; down = if (onSeries != null) series else recordings }, selected = here == RailItem.LIBRARY)
+        }
+        onSeries?.let {
+            RailRow(Icons.Rounded.Tv, t("Series"), "rail_series", it, Modifier.focusRequester(series).focusProperties { up = if (onLibrary != null) library else aboveLibrary; down = recordings }, selected = here == RailItem.SERIES)
         }
         RailRow(
             Icons.Rounded.FiberManualRecord, t("Recordings"), "rail_recordings", onRecordings,
-            Modifier.focusRequester(recordings).focusProperties { up = if (onLibrary != null) library else aboveLibrary; down = settings },
+            Modifier.focusRequester(recordings).focusProperties { up = if (onSeries != null) series else if (onLibrary != null) library else aboveLibrary; down = settings },
         )
         Spacer(Modifier.weight(1f))
         val profile = remember { FocusRequester() }
@@ -313,7 +323,7 @@ fun NavRail(
 @Composable
 private fun RailRow(icon: ImageVector, label: String, tag: String, onClick: () -> Unit, modifier: Modifier = Modifier, selected: Boolean = false) {
     FocusSurface(onClick = onClick, modifier = modifier.fillMaxWidth().testTag(tag), container = if (selected) Tokens.Selected else Color.Transparent, shape = Tokens.SmallShape, scale = 1.02f) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(icon, contentDescription = null, tint = if (selected) Tokens.Cyan else Tokens.Text, modifier = Modifier.size(22.dp))
             Text(label, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.Medium))
         }

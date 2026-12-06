@@ -110,7 +110,7 @@ fun GuideScreen() {
     LaunchedEffect(Unit) { GuideLaunch.fromVideo = false }
     // Back from Movies & Series (opened from the menu) comes back to the menu, on Movies & Series (a viewer's email).
     var side by remember { mutableStateOf(if (GuideLaunch.menuOnLibrary) SideNav.RAIL else SideNav.GRID) }
-    var railStart by remember { mutableStateOf(if (GuideLaunch.menuOnLibrary) RailItem.LIBRARY else RailItem.TV) }
+    var railStart by remember { mutableStateOf(if (GuideLaunch.menuOnLibrary) GuideLaunch.libraryRail else RailItem.TV) }
     LaunchedEffect(Unit) { GuideLaunch.menuOnLibrary = false }
     LaunchedEffect(side) { if (side == SideNav.GRID) railStart = RailItem.TV }
     val playlists by vm.playlists.collectAsStateWithLifecycle()
@@ -484,7 +484,8 @@ fun GuideScreen() {
                     onSearch = { side = SideNav.GRID; nav.push(Screen.Search) },
                     onTv = { side = SideNav.GROUPS },
                     onSettings = { side = SideNav.GRID; nav.push(Screen.Settings) },
-                    onLibrary = if (!kids && (libraryCount > 0 || playlist?.let { (it.type == app.tiviate.data.db.PlaylistType.STALKER || it.type == app.tiviate.data.db.PlaylistType.VPORTAL) && (it.loadMovies || it.loadSeries) } == true)) ({ side = SideNav.GRID; GuideLaunch.menuOnLibrary = true; nav.push(Screen.Library) }) else null,
+                    onLibrary = if (!kids && ((libraryCount > 0 && playlist?.loadMovies == true) || playlist?.let { (it.type == app.tiviate.data.db.PlaylistType.STALKER || it.type == app.tiviate.data.db.PlaylistType.VPORTAL) && it.loadMovies } == true)) ({ side = SideNav.GRID; GuideLaunch.menuOnLibrary = true; GuideLaunch.libraryRail = RailItem.LIBRARY; nav.push(Screen.Library) }) else null,
+                    onSeries = if (!kids && ((libraryCount > 0 && playlist?.loadSeries == true) || playlist?.let { (it.type == app.tiviate.data.db.PlaylistType.STALKER || it.type == app.tiviate.data.db.PlaylistType.VPORTAL) && it.loadSeries } == true)) ({ side = SideNav.GRID; GuideLaunch.menuOnLibrary = true; GuideLaunch.libraryRail = RailItem.SERIES; nav.push(Screen.SeriesLibrary) }) else null,
                     onRecordings = { side = SideNav.GRID; nav.push(Screen.Recordings) },
                     onSports = if (hasGuide || settings.sportsScores) ({ side = SideNav.GRID; nav.push(Screen.Sports) }) else null,
                     profileName = if (settings.profiles) activeProfile?.name ?: t("Profiles") else null,
@@ -702,6 +703,7 @@ private fun ProgrammeDetailsDialog(block: FocusBlock, onClose: () -> Unit) {
 
 /** A one-shot request from the player: open the guide on this channel's archive ("This channel", what aired last). */
 object GuideLaunch {
+    var libraryRail: RailItem = RailItem.LIBRARY
     var archiveOf: String? = null
     /** The guide was opened from the playing video (not by backing out of it): Back returns there. */
     var fromVideo = false
