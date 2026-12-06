@@ -850,12 +850,12 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
     var syncing by remember(p.id) { mutableStateOf(false) }
     var probing by remember(p.id) { mutableStateOf(false) }
     var probeMessage by remember(p.id) { mutableStateOf<String?>(null) }
-    var countSnapshot by remember(p.id, p.url, p.xtreamPass) { mutableStateOf<app.tiviate.data.catalog.VodCategorySnapshot?>(null) }
+    val countSnapshot by remember(p.id) { graph.playlists.portalCategorySummary(p.id) }.collectAsStateWithLifecycle(null)
+    val onDemand by remember(p.id) { graph.playlists.portalOnDemand(p.id) }.collectAsStateWithLifecycle(false)
+    var changingMode by remember(p.id) { mutableStateOf(false) }
+    var modeFailed by remember(p.id) { mutableStateOf(false) }
     var refreshingCounts by remember(p.id, p.url, p.xtreamPass) { mutableStateOf(false) }
     var countsFailed by remember(p.id, p.url, p.xtreamPass) { mutableStateOf(false) }
-    LaunchedEffect(p.id, p.url, p.xtreamPass) {
-        if (p.type == PlaylistType.VPORTAL) countSnapshot = graph.playlists.vportalCategorySnapshot(p.id)
-    }
     var namesEditor by remember(p.id) { mutableStateOf(false) }
     // Choose countries (an imd-tv idea, 0.7.4): offered when the groups name two countries or more.
     var choosingCountries by remember { mutableStateOf(false) }
@@ -924,11 +924,26 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
                 a.maxConnections?.let { InfoChip(Icons.Rounded.Devices, "${a.activeConnections ?: 0}/$it") }
             }
         }
-        if (p.type == PlaylistType.VPORTAL) {
+        if (p.type == PlaylistType.VPORTAL || p.type == PlaylistType.STALKER) {
             countSnapshot?.let { snapshot ->
-                val sum = snapshot.membershipSum
                 val date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(snapshot.fetchedAt))
-                Caption("Server categories: ${snapshot.categories.size} · Category entries (sum, not unique): ${sum ?: "unknown"} · $date")
+                if (p.type == PlaylistType.VPORTAL)
+                    Caption("Server categories: ${snapshot.categories.size} · Category entries (sum, not unique): ${snapshot.membershipSum ?: "unknown"} · $date")
+                else Caption("Server categories: ${snapshot.categories.size} · VOD entries: ${snapshot.vodEndpointCount ?: "unknown"} · Native series: ${snapshot.seriesEndpointCount ?: "unknown"} · $date")
+            }
+            if (p.enabled && (p.loadMovies || p.loadSeries)) {
+                ToggleRow("On-demand VOD (experimental)", onDemand, {
+                    if (!changingMode) {
+                        changingMode = true
+                        modeFailed = false
+                        scope.launch {
+                            try { modeFailed = !graph.playlists.setPortalOnDemand(p.id, !onDemand) }
+                            finally { changingMode = false }
+                        }
+                    }
+                }, tag = "playlist_on_demand_$index")
+                if (onDemand) Caption("Automatic VOD updates refresh categories/counts only. Full VOD refresh remains manual. Local library is retained.")
+                if (modeFailed) Caption("Mode not changed: synchronization busy or playlist unavailable.")
             }
             if (countsFailed) Caption("Counts not refreshed: provider unavailable, incomplete response or synchronization busy. Previous counts kept.")
         }
@@ -967,19 +982,20 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
                     if (p.id !in importing && p.id !in queued) graph.playlists.reloadLibrary(p.id)
                 }, tag = "playlist_full_vod_$index")
             }
-            if (p.enabled && p.type == PlaylistType.VPORTAL) {
-                ActionButton(if (refreshingCounts) "Refreshing counts…" else "Refresh VPortal counts", {
+            if (p.enabled && (p.type == PlaylistType.VPORTAL || p.type == PlaylistType.STALKER) && (p.loadMovies || p.loadSeries)) {
+                ActionButton(if (refreshingCounts) "Refreshing counts…" else if (p.type == PlaylistType.VPORTAL) "Refresh VPortal counts" else "Refresh Stalker counts", {
                     if (!refreshingCounts && !probing) {
                         refreshingCounts = true
                         countsFailed = false
                         scope.launch {
                             try {
                                 countsFailed = !graph.playlists.refreshVPortalCategorySnapshot(p.id)
-                                countSnapshot = graph.playlists.vportalCategorySnapshot(p.id)
                             } finally { refreshingCounts = false }
                         }
                     }
                 }, tag = "playlist_vportal_counts_$index")
+            }
+            if (p.enabled && p.type == PlaylistType.VPORTAL) {
                 ActionButton(if (probing) "VPortal: checking…" else "VPortal diagnostics 2", {
                     if (!probing && !refreshingCounts) {
                         probing = true
