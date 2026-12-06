@@ -6,7 +6,6 @@ import app.tiviate.data.catalog.RemoteVodSession
 import app.tiviate.data.catalog.RemoteVodSelection
 import app.tiviate.data.catalog.VodCatalogEntry
 import app.tiviate.data.catalog.VodCatalogKind
-import app.tiviate.data.catalog.VodCatalogSource
 import app.tiviate.data.db.MovieEntity
 import app.tiviate.data.db.PlaylistEntity
 import app.tiviate.data.db.PlaylistType
@@ -25,7 +24,10 @@ internal class VPortalRemoteSession(
     private val playlist: PlaylistEntity,
     private val client: VPortalClient,
     private val cache: CachedVodCatalogSource = CachedVodCatalogSource(client),
-) : RemoteVodSession, VodCatalogSource by cache {
+) : RemoteVodSession {
+    override suspend fun root() = cache.root()
+    override suspend fun page(cursor: app.tiviate.data.catalog.VodCatalogCursor) = cache.page(cursor)
+    override suspend fun search(query: String) = cache.search(query)
     private val hash = Regex("[0-9a-f]{64}")
 
     override suspend fun clearCache() = cache.clear()
