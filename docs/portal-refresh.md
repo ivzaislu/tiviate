@@ -23,3 +23,14 @@ For reuse in another application, keep scheduling (PortalRefreshSchedule), proto
 Diagnostics now distinguish inserted versus updated rows and count existing movies whose commands, posters or categories changed (field counts may overlap). They log only aggregate numbers, not actual commands or URLs. A changed command may be essential to playback; do not strip arbitrary query parameters or ignore changes without a protocol-specific identity contract. These counters are intended to diagnose the large changed counts observed in Stalker logs, not to assert their cause.
 
 Remaining work: durable cross-process checkpoints and safe bounded reconciliation, protocol-specific delta capability verification, independent Xtream scheduling and selective writes, real-device and network measurements. Startup deferral is not a reduction in the network cost of an eventual full scan.
+
+
+## Manual VPortal capability probe
+
+Settings → Playlists → VPortal diagnostics. This is a read-only experiment using the existing LunaTV transport and the configured account; it neither imports titles nor changes sync timestamps, cache, history or favorites. If a synchronization already holds the repository lock the probe reports busy instead of waiting.
+
+At most seven HTTP calls (no retries, 45-second overall timeout): root with limit=10, up to three advertised category routes, at most one continuation, positive search using a sampled title (fallback Matrix), and a negative search with an unlikely query. Stops on access denial, rate limiting, retryable transport errors or server refusal. The server may ignore the requested limit, so actual page sizes are reported. This does not open series or request playback URLs.
+
+Logcat tag Tiviate, message prefix VPortal probe. The report includes observed item types and counts, allowlisted numeric count fields, search/continuation flags, filter and route parameter names from an allowlist, and case-insensitive title match counts. It never outputs raw titles, queries, category names, route values, URLs, credentials or response JSON. The app event diary also receives these summaries. A timeout or error is not proof that a feature is unsupported.
+
+Independent reference: https://github.com/open-ott-play/ottplay-foss/blob/main/src/plugins/vportal.ts and https://github.com/open-ott-play/ottplay-foss/blob/main/tests/test_vportal_search.cjs show cmd=search, query, limit and continuation handling. Their client identifies itself as ott-play; our probe retains the existing LunaTV identification. A server may behave differently. A numeric total on a category or search result is not necessarily a global unique movie/series total. No unadvertised sorting or delta commands are guessed. A positive/negative search sample is evidence, not proof of exhaustive global search. Dynamic VPortal browsing remains a future decision after real-provider results.
