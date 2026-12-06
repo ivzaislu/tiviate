@@ -193,3 +193,20 @@ internal fun rememberOnlinePages(feed: LibraryFeed?, series: Boolean, hidden: Se
         }
     }, { next -> cursor = next })
 }
+
+
+/** Keep the existing group chips/drawer; unknown counts are not shown as zero. */
+internal fun libraryCategories(
+    local: List<app.tiviate.data.db.LibraryCategory>,
+    data: OnlineLibraryData?,
+): List<app.tiviate.data.db.LibraryCategory> {
+    if (data == null) return local
+    val names = (data.groups.map { it.name } + data.direct.map { it.title.categoryPath }).distinct()
+    return names.map { name ->
+        val matching = data.groups.filter { it.name == name }
+        val count = if (matching.size == 1 && data.direct.none { it.title.categoryPath == name })
+            matching.single().count?.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt()
+        else null
+        app.tiviate.data.db.LibraryCategory(name, count ?: -1)
+    }
+}
