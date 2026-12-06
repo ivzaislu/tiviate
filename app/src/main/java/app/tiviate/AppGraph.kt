@@ -97,6 +97,7 @@ class AppGraph(context: Context) {
             librarySyncer = app.tiviate.data.sync.LibrarySyncer(db, http, stalker = stalker),
             scope = appScope,
             portalSchedule = app.tiviate.data.sync.PortalRefreshSchedule(appContext.getSharedPreferences("portal-refresh-v1", android.content.Context.MODE_PRIVATE)),
+            summaryStalker = stalker,
             appUpdatedAt = { appContext.packageManager.getPackageInfo(appContext.packageName, 0).lastUpdateTime },
             plainNames = { settings.settings.first().plainChannelNames },
         )
