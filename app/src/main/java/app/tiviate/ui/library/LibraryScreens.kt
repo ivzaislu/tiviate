@@ -89,9 +89,13 @@ fun LibraryAllScreen(series: Boolean, category: String?, all: Boolean, newestFir
     // Series genres, most common first ("Drama, Crime" counts for both).
     val genreValues by remember(pid, series) { if (series) graph.db.vod().seriesGenreValues(pid) else kotlinx.coroutines.flow.flowOf(emptyList()) }
         .collectAsStateWithLifecycle(emptyList())
-    val genres = remember(genreValues) {
+    val localGenres = remember(genreValues) {
         genreValues.flatMap { it.split(',', '/', '|') }.map { it.trim() }.filter { it.isNotEmpty() }
             .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(20).map { it.key }
+    }
+    val genres = if (remoteData == null) localGenres else if (everything) remoteData.genreRoutes.keys.toList() else emptyList()
+    LaunchedEffect(remoteData != null, everything, genres) {
+        if (remoteData != null && genre != null && genre !in genres) genre = null
     }
     val sortNames = listOf(t("As listed"), t("Newest"), t("A–Z"), t("Rating"))
     val first = remember { FocusRequester() }
@@ -141,7 +145,7 @@ internal fun LibraryGrid(
     val useRemote = remoteData != null && (search.isBlank() || remoteData.hidden.isEmpty())
     var debouncedSearch by remember(search) { mutableStateOf(if (search.isBlank()) search else "") }
     LaunchedEffect(search) { if (search.isNotBlank()) { delay(350); debouncedSearch = search } }
-    val feed = rememberOnlineFeed(remoteData.takeIf { useRemote && debouncedSearch == search }, all, category, debouncedSearch, sort)
+    val feed = rememberOnlineFeed(remoteData.takeIf { useRemote && debouncedSearch == search }, all, category, debouncedSearch, sort, genre)
     val online = rememberOnlinePages(feed, series, remoteData?.hidden.orEmpty())
     val remotePages = online?.pages
     val openOnline = rememberOpenOnlineTitle()
@@ -168,7 +172,8 @@ internal fun LibraryGrid(
         val count = if (useRemote) remotePages?.itemCount ?: 0 else if (series) shows?.itemCount ?: 0 else movies?.itemCount ?: 0
         if (useRemote && remoteData?.failed == true) app.tiviate.ui.components.ActionButton(t("Try again"), remoteData.retry)
         if (online?.canBack == true) app.tiviate.ui.components.ActionButton(t("Back"), online.back)
-        if (useRemote && (remoteData?.supportsSort(sort, all, category) == false || genre != null)) {
+        val genreSupported = genre == null || (all && remoteData?.genreRoutes?.containsKey(genre) == true)
+        if (useRemote && (remoteData?.supportsSort(sort, all, category) == false || !genreSupported || (genre != null && sort != VodSort.PROVIDER))) {
             Text("This sort or genre filter is not verified for this online source. Results may remain in provider order.",
                 style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
         }
