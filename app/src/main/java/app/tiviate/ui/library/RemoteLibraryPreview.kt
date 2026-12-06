@@ -173,6 +173,14 @@ private fun RemotePosterRow(
     var failed by remember(session, initial, query) { mutableStateOf(false) }
     var repeated by remember(session, initial, query) { mutableStateOf(false) }
     var lastForwardPage by remember(session, initial, query) { mutableStateOf<Set<String>?>(null) }
+    val rowKey = initial?.categoryKey ?: "search"
+    fun identities(page: VodCatalogPage): Set<String> = page.entries.mapNotNull { entry ->
+        when (entry) {
+            is VodCatalogEntry.Category -> "category:" + entry.key
+            is VodCatalogEntry.Title -> entry.membershipId?.let { "title:" + it }
+                ?: entry.aliases.takeIf { it.isNotEmpty() }?.sorted()?.joinToString(":")
+        }
+    }.toSet()
     var retry by remember(session, initial, query) { mutableIntStateOf(0) }
     val rowState = rememberLazyListState()
     LaunchedEffect(session, cursor, query, retry) {
@@ -183,13 +191,7 @@ private fun RemotePosterRow(
             if (query != null && cursor == null) delay(350)
             val result = cursor?.let { session.page(it) } ?: session.search(requireNotNull(query))
             val next = result.next
-            val identities = result.entries.mapNotNull { entry ->
-                when (entry) {
-                    is VodCatalogEntry.Category -> "category:" + entry.key
-                    is VodCatalogEntry.Title -> entry.membershipId?.let { "title:" + it }
-                        ?: entry.aliases.takeIf { it.isNotEmpty() }?.sorted()?.joinToString(":")
-                }
-            }.toSet()
+            val identities = identities(result)
             repeated = next != null && (next.route == cursor?.route || previous.any { it?.route == next.route } ||
                 (identities.isNotEmpty() && identities == lastForwardPage))
             lastForwardPage = null
@@ -210,11 +212,11 @@ private fun RemotePosterRow(
         Text(heading + (total?.let { " · $it entries" } ?: ""), style = TextStyle(color = Tokens.Text,
             fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
         if (loading) Text(t("Loading…"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
-        if (failed) ActionButton(t("Try again"), { retry++ }, tag = "remote_page_retry")
+        if (failed) ActionButton(t("Try again"), { retry++ }, tag = "remote_page_retry_$rowKey")
         if (!loading && !failed && titles.isEmpty() && folders.isEmpty()) {
             Text("No matching titles on this page.", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
         }
-        LazyRow(state = rowState, modifier = Modifier.roomForFocus().testTag("remote_poster_row"),
+        LazyRow(state = rowState, modifier = Modifier.roomForFocus().testTag("remote_poster_row_$rowKey"),
             contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             itemsIndexed(folders) { _, folder ->
                 ActionButton(folder.title, {
@@ -222,7 +224,7 @@ private fun RemotePosterRow(
                 })
             }
             itemsIndexed(titles) { i, title ->
-                PosterCard(title.title, title.poster, "remote_title_$i", width = 100.dp) {
+                PosterCard(title.title, title.poster, "remote_title_${rowKey}_$i", width = 100.dp) {
                     if (!loading && !failed) select(title)
                 }
             }
@@ -230,19 +232,13 @@ private fun RemotePosterRow(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (previous.isNotEmpty()) ActionButton("Previous page", {
                 if (!loading) { lastForwardPage = null; cursor = previous.last(); previous = previous.dropLast(1) }
-            })
+            }, tag = "remote_previous_$rowKey")
             if (current?.next != null && !repeated && previous.size < 64) ActionButton("Next page", {
                 if (!loading && !failed) {
-                    lastForwardPage = current.entries.mapNotNull { entry ->
-                        when (entry) {
-                            is VodCatalogEntry.Category -> "category:" + entry.key
-                            is VodCatalogEntry.Title -> entry.membershipId?.let { "title:" + it }
-                                ?: entry.aliases.takeIf { it.isNotEmpty() }?.sorted()?.joinToString(":")
-                        }
-                    }.toSet()
+                    lastForwardPage = identities(current)
                     previous = previous + listOf(cursor); cursor = current.next
                 }
-            })
+            }, tag = "remote_next_$rowKey")
         }
         if (repeated || (current != null && current.next == null && !current.endKnown) || previous.size >= 64)
             Text("Further results are not confirmed.", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
