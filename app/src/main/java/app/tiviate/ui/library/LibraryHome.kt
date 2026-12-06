@@ -394,12 +394,14 @@ private fun HomeRows(
     val phone = LocalFormFactor.current == FormFactor.PHONE
     val vod = graph.db.vod()
     val resume by remember(pid) { graph.library.continueWatching(pid) }.collectAsStateWithLifecycle(emptyList())
-    val recent by remember(pid, series) { if (series) flowOf(emptyList()) else vod.recentMovies(pid, 20) }.collectAsStateWithLifecycle(emptyList())
+    val recent by remember(pid, series, remoteData != null) { if (series || remoteData != null) flowOf(emptyList()) else vod.recentMovies(pid, 20) }.collectAsStateWithLifecycle(emptyList())
+    val recentFeed = rememberRecentOnlineFeed(remoteData.takeUnless { series })
+    var recentOnlineTitles by remember(recentFeed) { mutableStateOf<List<OnlineTitle>>(emptyList()) }
     val myList by remember(pid, series) { if (series) vod.markedSeries(pid, LibraryRepository.MY_LIST) else vod.markedMovies(pid, LibraryRepository.MY_LIST) }.collectAsStateWithLifecycle(emptyList())
     val favorites by remember(pid, series) { if (series) vod.markedSeries(pid, LibraryRepository.FAVORITE) else vod.markedMovies(pid, LibraryRepository.FAVORITE) }.collectAsStateWithLifecycle(emptyList())
     val localCategories by remember(pid, series) { if (series) vod.seriesCategories(pid) else vod.movieCategories(pid) }.collectAsStateWithLifecycle(null)
     val categories = if (remoteData == null) localCategories else if (remoteData.loading && remoteData.groups.isEmpty() && remoteData.direct.isEmpty()) null else libraryCategories(emptyList(), remoteData)
-    val heroSeries by remember(pid, series) { if (series) vod.heroSeries(pid, 6) else flowOf(emptyList()) }.collectAsStateWithLifecycle(emptyList())
+    val heroSeries by remember(pid, series, remoteData != null) { if (series && remoteData == null) vod.heroSeries(pid, 6) else flowOf(emptyList()) }.collectAsStateWithLifecycle(emptyList())
     val newEpisodes by remember(pid) { vod.seriesWithNewEpisodes(pid) }.collectAsStateWithLifecycle(emptyList())
     val resumeHere = remember(resume, series) { resume.filter { (it.progress.seriesId != null) == series } }
     // With a TMDB key: today's most watched that this playlist has, and more like the title watched last.
@@ -422,7 +424,7 @@ private fun HomeRows(
 
     // The hero: the highlighted title; until one is highlighted, recent titles in turn (every 8 s, not without animations).
     var highlighted by remember(series, remoteData != null) { mutableStateOf<Any?>(null) }
-    val pool: List<Any> = if (remoteData != null) remoteData.direct.take(6) else if (series) heroSeries else recent.take(6)
+    val pool: List<Any> = if (remoteData != null) (recentOnlineTitles.ifEmpty { remoteData.direct }).take(6) else if (series) heroSeries else recent.take(6)
     var turn by remember(series) { mutableIntStateOf(0) }
     LaunchedEffect(pool.size, highlighted == null, ThemeState.animations, busyImport) {
         if (busyImport || highlighted != null || pool.size < 2 || !ThemeState.animations) return@LaunchedEffect
@@ -527,9 +529,12 @@ private fun HomeRows(
                 because?.let { (name, titles) ->
                     item(key = "because") { Box(Modifier.homeRow("because")) { TitleRow(pid, tf("Because you watched %s", name), "because", titles, card, newEpisodes, highlight) } }
                 }
-                if (recent.isNotEmpty()) item(key = "recent") {
+                if (recentFeed != null || recent.isNotEmpty()) item(key = "recent") {
                     Box(Modifier.homeRow("recent")) {
-                        PagedTitleRow<MovieEntity>(pid, t("Recently added"), "recent", card, newEpisodes, highlight,
+                        if (recentFeed != null) OnlineTitleRow(pid, t("Recently added"), "recent", card, recentFeed,
+                            false, remoteData?.hidden.orEmpty(), newEpisodes, highlight, onInitial = {},
+                            onSample = { if (recentOnlineTitles.isEmpty() && it.isNotEmpty()) recentOnlineTitles = it })
+                        else PagedTitleRow<MovieEntity>(pid, t("Recently added"), "recent", card, newEpisodes, highlight,
                             pageKey = "recent", source = { vod.recentMoviesPaged(pid) })
                     }
                 }
@@ -703,14 +708,16 @@ private fun <T : Any> PagedTitleRow(
 private fun OnlineTitleRow(
     pid: Long, name: String, key: String, card: Dp, feed: app.tiviate.data.catalog.LibraryFeed?,
     series: Boolean, hidden: Set<String>, newEpisodes: List<Long>, highlight: (Any) -> Unit, onInitial: (OnlineTitle) -> Unit,
+    onSample: (List<OnlineTitle>) -> Unit = {},
 ) {
     val view = rememberOnlinePages(feed, series, hidden)
     val pages = view?.pages
-    val initial = pages?.itemSnapshotList?.items?.firstNotNullOfOrNull { item ->
-        val title = item.entry as? app.tiviate.data.catalog.VodCatalogEntry.Title ?: return@firstNotNullOfOrNull null
+    val sample = pages?.itemSnapshotList?.items.orEmpty().asSequence().mapNotNull { item ->
+        val title = item.entry as? app.tiviate.data.catalog.VodCatalogEntry.Title ?: return@mapNotNull null
         view?.feed?.sessionFor(title)?.let { OnlineTitle(it, title) }
-    }
-    LaunchedEffect(initial?.title) { initial?.let(onInitial) }
+    }.take(6).toList()
+    val initial = sample.firstOrNull()
+    LaunchedEffect(sample) { initial?.let(onInitial); onSample(sample) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(name, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
         if (view?.canBack == true) ActionButton(t("Back"), view.back)
