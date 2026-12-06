@@ -298,6 +298,25 @@ class PlaylistRepository(
         return mode
     }
 
+    /** Manual read-only diagnostic; never queue behind an active full import. */
+    suspend fun diagnoseVPortal(playlistId: Long): Boolean {
+        if (!syncLock.tryLock()) {
+            EventLog.note("VPortal probe", "playlist=$playlistId skipped: synchronization busy")
+            return false
+        }
+        try {
+            return withContext(Dispatchers.IO) {
+                val p = db.playlists().get(playlistId) ?: return@withContext false
+                if (p.type != PlaylistType.VPORTAL || !p.enabled) return@withContext false
+                val connection = app.tiviate.data.vportal.VPortalLink.of(p.url, p.xtreamPass) ?: return@withContext false
+                EventLog.note("VPortal probe", "playlist=$playlistId begin (max 7 requests, no retries)")
+                val lines = app.tiviate.data.vportal.VPortalClient(connection, http).diagnose()
+                lines.forEach { EventLog.note("VPortal probe", "playlist=$playlistId $it") }
+                true
+            }
+        } finally { syncLock.unlock() }
+    }
+
     suspend fun refreshGuide(playlistId: Long) = syncLock.withLock { epgSyncer.syncForPlaylist(playlistId) }
 
     /** The guide update running now (any of them: Settings, the daily one, a playlist's), null when none. */
