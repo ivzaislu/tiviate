@@ -141,7 +141,10 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
     val tv = LocalFormFactor.current == FormFactor.TV
     val phone = !tv && LocalFormFactor.current == FormFactor.PHONE
     var home by rememberSaveable(pid) { mutableStateOf(true) }
-    LaunchedEffect(pid) { graph.playlists.loadStalkerLibraryIfEmpty(pid) }
+    val selectedSource = sources.firstOrNull { it.id == pid }
+    val remoteAvailable = selectedSource?.type == app.tiviate.data.db.PlaylistType.VPORTAL
+    var remote by remember(pid, seriesTab, selectedSource?.url, selectedSource?.xtreamPass) { mutableStateOf(false) }
+    LaunchedEffect(pid, remote) { if (!remote) graph.playlists.loadStalkerLibraryIfEmpty(pid) }
     var query by rememberSaveable { mutableStateOf("") }
     val search = query.trim()
     var heroImage by remember { mutableStateOf<String?>(null) }
@@ -195,13 +198,19 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
                             Chip(source.name, source.id == pid, "library_source_${source.id}") { onSource(source.id) }
                         }
                     }
-                    Chip(t(if (home) "All" else "Home"), !home, "library_view_all") { home = !home }
+                    if (remoteAvailable) Chip(if (remote) "Local library" else "Online preview", remote, "library_remote_preview") {
+                        remote = !remote
+                        heroImage = null
+                    }
+                    if (!remote) Chip(t(if (home) "All" else "Home"), !home, "library_view_all") { home = !home }
                     if (!phone) {
                         Box(Modifier.width(240.dp)) { SearchField(query) { query = it } }
                     }
                 }
                 if (phone) SearchField(query) { query = it }
-                if (search.isNotEmpty()) {
+                if (remote && selectedSource != null && remoteAvailable) {
+                    RemoteLibraryPreview(selectedSource, seriesTab, search, Modifier.weight(1f))
+                } else if (search.isNotEmpty()) {
                     LibraryGrid(pid, seriesTab, all = true, category = null, search = search, sort = VodSort.PROVIDER, modifier = Modifier.weight(1f))
                 } else if (!home) {
                     LocalCatalogue(pid, seriesTab, Modifier.weight(1f), rowsFocus)
