@@ -40,6 +40,7 @@ import app.tiviate.ui.t
 import app.tiviate.ui.theme.Tokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
@@ -50,7 +51,7 @@ internal fun GlobalRemoteSearchRows(
     query: String,
     targets: List<GlobalVodTarget>,
     local: List<GlobalVodLocalHit>,
-    onOpen: (RemoteVodSession, VodCatalogEntry.Title) -> Unit,
+    onOpen: (Long, RemoteVodSession, VodCatalogEntry.Title) -> Unit,
 ) {
     val permits = remember { Semaphore(2) }
     var ready by remember(query) { mutableStateOf(false) }
@@ -78,7 +79,7 @@ private fun GlobalRemoteLane(
     query: String,
     local: List<GlobalVodLocalHit>,
     permits: Semaphore,
-    onOpen: (RemoteVodSession, VodCatalogEntry.Title) -> Unit,
+    onOpen: (Long, RemoteVodSession, VodCatalogEntry.Title) -> Unit,
 ) {
     val graph = LocalGraph.current
     val marks by remember(target.playlist.id) {
@@ -106,13 +107,15 @@ private fun GlobalRemoteLaneResults(
     query: String,
     local: List<GlobalVodLocalHit>,
     permits: Semaphore,
-    onOpen: (RemoteVodSession, VodCatalogEntry.Title) -> Unit,
+    onOpen: (Long, RemoteVodSession, VodCatalogEntry.Title) -> Unit,
 ) {
     val graph = LocalGraph.current
     val session = remember { runCatching { target.open(graph.library) }.getOrNull() }
     var page by remember { mutableStateOf<VodCatalogPage?>(null) }
     var request by remember { mutableStateOf<VodCatalogCursor?>(null) }
     var prior by remember { mutableStateOf<List<VodCatalogCursor?>>(emptyList()) }
+    var displayedRequest by remember { mutableStateOf<VodCatalogCursor?>(null) }
+    var displayedPrior by remember { mutableStateOf<List<VodCatalogCursor?>>(emptyList()) }
     var retry by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
@@ -126,12 +129,15 @@ private fun GlobalRemoteLaneResults(
                     request?.let { source.page(it) } ?: source.search(query)
                 } ?: throw SyncException("Search timed out")
             }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             GlobalVodSearch.visible(result, kinds, query)
             val old = page
             if (old != null && request != null && prior.lastOrNull()?.route != request?.route &&
                 GlobalVodSearch.samePage(old, result) && old.next?.route == request?.route)
                 throw SyncException("Provider repeated a search page")
             page = result
+            displayedRequest = request
+            displayedPrior = prior
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
         finally { loading = false }
@@ -149,7 +155,7 @@ private fun GlobalRemoteLaneResults(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 itemsIndexed(matches) { i, entry ->
                     PosterCard(entry.title, entry.poster, "global_remote_${target.key}_$i", width = 100.dp) {
-                        if (!loading && session != null) onOpen(session, entry)
+                        if (!loading && session != null) onOpen(target.playlist.id, session, entry)
                     }
                 }
             } else if (!loading && !failed) Text("No additional matching titles on this page.",
@@ -159,7 +165,7 @@ private fun GlobalRemoteLaneResults(
                 prior.none { it?.route == next.route }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (prior.isNotEmpty()) ActionButton("Previous results", {
-                    if (!loading) { request = prior.last(); prior = prior.dropLast(1) }
+                    if (!loading && !failed) { request = prior.last(); prior = prior.dropLast(1) }
                 }, tag = "global_remote_prev_${target.key}")
                 if (canAdvance) ActionButton("More results", {
                     if (!loading && !failed) { prior = prior + listOf(request); request = next }
@@ -171,7 +177,12 @@ private fun GlobalRemoteLaneResults(
         if (failed) {
             Text("Online search unavailable or incomplete. Local results are still available.",
                 style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
-            ActionButton(t("Try again"), { if (!loading) retry++ }, tag = "global_remote_retry_${target.key}")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionButton(t("Try again"), { if (!loading) retry++ }, tag = "global_remote_retry_${target.key}")
+                if (page != null) ActionButton("Keep loaded results", {
+                    if (!loading) { request = displayedRequest; prior = displayedPrior; failed = false }
+                }, tag = "global_remote_keep_${target.key}")
+            }
         }
     }
 }
