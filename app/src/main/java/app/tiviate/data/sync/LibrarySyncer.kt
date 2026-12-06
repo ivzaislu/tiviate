@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import okhttp3.OkHttpClient
 
 /**
@@ -34,6 +35,7 @@ class LibrarySyncer(
     private val http: OkHttpClient,
     private val clock: () -> Long = System::currentTimeMillis,
     private val stalker: StalkerPortal = StalkerPortal(http),
+    private val catalogueWait: suspend (Long) -> Unit = { delay(it) },
 ) {
     private val _problems = MutableStateFlow<Map<Long, String>>(emptyMap())
     /** Why the last load of a playlist's films or series failed (shown on an empty Movies & Series tab). */
@@ -83,26 +85,42 @@ class LibrarySyncer(
 
     /** Import movies and series independently so a large movie library cannot delay the series tab. */
     private suspend fun syncStalker(p: PlaylistEntity, stamp: Long): Int = coroutineScope {
-        val adapter = StalkerLibrary(stalker)
+        val adapter = StalkerLibrary(stalker, catalogueWait)
         if (!p.loadMovies) db.vod().deleteMovies(p.id)
         if (!p.loadSeries) db.vod().deleteSeries(p.id)
 
         suspend fun importType(type: String): Result<Int> {
             var count = 0
+            val movies = ArrayList<MovieEntity>(STALKER_BATCH)
+            val series = ArrayList<SeriesEntity>(STALKER_BATCH)
+            var lastWrite = System.nanoTime()
+            var storageFailed = false
+            fun flush() {
+                if (movies.isEmpty() && series.isEmpty()) return
+                try {
+                    db.runInTransaction {
+                        movies.chunked(BATCH).forEach(db.vod()::upsertMoviesBlocking)
+                        series.chunked(BATCH).forEach(db.vod()::upsertSeriesBlocking)
+                    }
+                } catch (e: Exception) {
+                    storageFailed = true
+                    throw e
+                }
+                count += movies.size + series.size
+                movies.clear()
+                series.clear()
+                lastWrite = System.nanoTime()
+                app.tiviate.data.EventLog.note("Stalker VOD", "playlist=${p.id} $type saved=$count")
+            }
             return try {
                 adapter.importCatalog(p, type, stamp) { batch ->
-                    db.runInTransaction {
-                        if (p.loadMovies && type == "vod") {
-                            batch.movies.chunked(BATCH).forEach(db.vod()::upsertMoviesBlocking)
-                            count += batch.movies.size
-                        }
-                        if (p.loadSeries) {
-                            batch.series.chunked(BATCH).forEach(db.vod()::upsertSeriesBlocking)
-                            count += batch.series.size
-                        }
-                    }
-                    app.tiviate.data.EventLog.note("Stalker VOD", "playlist=${p.id} $type saved=$count")
+                    if (p.loadMovies && type == "vod") movies.addAll(batch.movies)
+                    if (p.loadSeries) series.addAll(batch.series)
+                    // First page is visible immediately. Coalesce later tiny pages.
+                    if (count == 0 || movies.size + series.size >= STALKER_BATCH ||
+                        System.nanoTime() - lastWrite >= 1_000_000_000L) flush()
                 }
+                flush()
                 // Only prune this catalogue after all its pages were fetched and written successfully.
                 db.runInTransaction {
                     if (p.loadMovies && type == "vod") db.vod().deleteStaleMoviesBlocking(p.id, stamp)
@@ -112,8 +130,11 @@ class LibrarySyncer(
                 Result.success(count)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
+                if (!storageFailed) {
+                    try { flush() } catch (write: Exception) { e.addSuppressed(write) }
+                }
                 val reason = app.tiviate.data.Logs.clean(e.message ?: e.javaClass.simpleName)
-                app.tiviate.data.EventLog.note("Stalker VOD", "playlist=${p.id} $type failed after saving $count titles: $reason")
+                app.tiviate.data.EventLog.note("Stalker VOD", "playlist=${p.id} $type partial after saving $count titles: $reason")
                 _problems.update { it + (p.id to reason) }
                 Result.failure(e)
             }
@@ -173,6 +194,7 @@ class LibrarySyncer(
 
     private companion object {
         const val BATCH = 500
+        const val STALKER_BATCH = 200
         /** Items keep the provider's order inside their category; categories keep theirs. */
         const val BAND = 1_000_000
 

@@ -46,4 +46,10 @@ class StalkerVodTest {
         assertNull(StalkerVodJson.categories(src("""{"js":"error"}""")))
         assertEquals(mapOf("7" to "Movies"), StalkerVodJson.categories(src("""{"js":[{"id":"*","title":"All"},{"id":7,"title":"Movies"}]}""")))
     }
+
+    @Test fun malformedRowsAreCountedInsteadOfSilentlyIgnored() {
+        val page = requireNotNull(StalkerVodJson.page(src("""{"js":{"data":[{"id":"a"},{"name":"missing ID"},null,17]}}""")))
+        assertEquals(listOf("a"), page.items.map { it.id })
+        assertEquals(3, page.invalidItems)
+    }
 }

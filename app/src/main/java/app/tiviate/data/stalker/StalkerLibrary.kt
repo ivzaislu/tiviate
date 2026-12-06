@@ -47,6 +47,7 @@ internal class StalkerLibrary(private val client: StalkerPortal, private val wai
         var seriesCount = 0
         val missing = HashSet<String>()
         var position = 0
+        var lastLog: Long? = null
         fun publish(rows: List<StalkerVodItem>, categoryId: String?) {
             val movies = ArrayList<MovieEntity>()
             val series = ArrayList<SeriesEntity>()
@@ -83,11 +84,15 @@ internal class StalkerLibrary(private val client: StalkerPortal, private val wai
             if (movies.isNotEmpty() || series.isNotEmpty()) onPage(Catalog(movies, series))
             moviesCount += movies.size
             seriesCount += series.size
-            EventLog.note("Stalker VOD", "playlist=${p.id} $type: imported $moviesCount films, $seriesCount series, ${missing.size} missing commands")
+            val now = System.nanoTime()
+            if (lastLog?.let { now - it >= 1_000_000_000L } != false) {
+                lastLog = now
+                EventLog.note("Stalker VOD", "playlist=${p.id} $type: imported $moviesCount films, $seriesCount series, ${missing.size} missing commands")
+            }
         }
 
-        suspend fun load(cursor: PageCursor, categoryId: String?, label: String) {
-            walkPages(cursor, catalogue = true, fetch = { page ->
+        suspend fun load(cursor: PageCursor, categoryId: String?, label: String, salvage: Boolean = false) {
+            walkPages(cursor, catalogue = true, salvage = salvage, fetch = { page ->
                 val response = client.vodPage(portal, mac, p.userAgent, type, page, categoryId = categoryId)
                 if (page == 1 || page % 25 == 0) EventLog.note("Stalker VOD",
                     "playlist=${p.id} $type $label page=$page received=${response.items.size} total=${response.totalItems ?: "unknown"}")
@@ -132,7 +137,7 @@ internal class StalkerLibrary(private val client: StalkerPortal, private val wai
                 currentCoroutineContext().ensureActive()
                 wait(1000L)
                 try {
-                    load(item.cursor, item.id, item.label)
+                    load(item.cursor, item.id, item.label, salvage = true)
                 } catch (e: PageFailure) {
                     if (fatal(e.cause)) throw e
                     failed++
@@ -202,6 +207,12 @@ internal class StalkerLibrary(private val client: StalkerPortal, private val wai
         val seen = HashSet<String>()
         var total: Int? = null
         var next = 1
+        var pageSize: Int? = null
+        var inconsistentSize = false
+        var skippedPages = 0
+        fun lastKnownPage(): Long? = if (inconsistentSize) null else pageSize?.let { size ->
+            total?.takeIf { it > 0 }?.let { (it.toLong() + size - 1) / size }
+        }
     }
     private class PageFailure(page: Int, cause: Exception) :
         IOException("Stalker catalogue page $page incomplete", cause)
@@ -237,7 +248,7 @@ internal class StalkerLibrary(private val client: StalkerPortal, private val wai
     /** Cursor advances only after a validated page has been delivered. Database write failures
      * propagate rather than being mistaken for a network failure. */
     private suspend fun walkPages(cursor: PageCursor, catalogue: Boolean, fetch: (Int) -> StalkerVodPage,
-                                  onPage: (List<StalkerVodItem>) -> Unit) {
+                                  salvage: Boolean = false, onPage: (List<StalkerVodItem>) -> Unit) {
         while (cursor.next <= MAX_PAGES) {
             currentCoroutineContext().ensureActive()
             val page = cursor.next
@@ -252,19 +263,41 @@ internal class StalkerLibrary(private val client: StalkerPortal, private val wai
                     value
                 }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { throw PageFailure(page, e) }
+            catch (e: Exception) {
+                val last = cursor.lastKnownPage()
+                // If a known, bounded page cannot be recovered, still collect the remaining pages.
+                // Never declare this category complete or prune older rows after skipping a page.
+                if (salvage && retryable(e) && !fatal(e) && last != null && page.toLong() < last) {
+                    cursor.skippedPages++
+                    cursor.next++
+                    EventLog.note("Stalker VOD", "page=$page unavailable after recovery; reading later pages")
+                    continue
+                }
+                throw PageFailure(page, e)
+            }
             currentCoroutineContext().ensureActive()
             response.totalItems?.takeIf { it >= 0 }?.let { cursor.total = maxOf(cursor.total ?: 0, it) }
+            response.maxPageItems?.takeIf { it > 0 }?.let { size ->
+                if (cursor.pageSize != null && cursor.pageSize != size) cursor.inconsistentSize = true
+                cursor.pageSize = size
+            }
             val rows = response.items.distinctBy { it.id }.filter { it.id !in cursor.seen }
             if (rows.isNotEmpty()) onPage(rows)
             cursor.seen.addAll(rows.map { it.id })
             cursor.next++
             val expected = cursor.total
-            if (expected != null && expected <= cursor.seen.size && (expected > 0 || response.items.isEmpty())) return
+            if (cursor.skippedPages > 0 &&
+                (cursor.lastKnownPage()?.let { cursor.next.toLong() > it } == true || response.items.isEmpty()))
+                throw PageFailure(page, SyncException("One or more Stalker catalogue pages remain unavailable"))
+            if (expected != null && expected <= cursor.seen.size && (expected > 0 || response.items.isEmpty())) {
+                if (cursor.skippedPages > 0) throw PageFailure(page, SyncException("One or more Stalker catalogue pages remain unavailable"))
+                return
+            }
             if (response.items.isEmpty()) return
             // Without a total, a catalogue is not proven complete by a short/first page.
             // Legacy season/episode APIs often return unpaged arrays without pagination metadata.
-            if (!catalogue && expected == null && (response.maxPageItems == null || response.items.size < response.maxPageItems)) return
+            val size = response.maxPageItems?.takeIf { it > 0 }
+            if (!catalogue && expected == null && (size == null || response.items.size < size)) return
         }
         throw PageFailure(cursor.next, SyncException("Too many Stalker VOD pages"))
     }

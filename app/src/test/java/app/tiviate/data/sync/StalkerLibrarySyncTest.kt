@@ -19,7 +19,7 @@ import org.junit.runner.RunWith
 class StalkerLibrarySyncTest {
     private val h = SyncHarness()
     private val portal = StalkerPortal(h.http)
-    private val syncer = LibrarySyncer(h.db, h.http, clock = { h.now }, stalker = portal)
+    private val syncer = LibrarySyncer(h.db, h.http, clock = { h.now }, stalker = portal, catalogueWait = { })
     private val library = LibraryRepository(h.db, h.http, portal)
     private val api = "/portal.php?type="
     private val mac = "00:1A:79:00:00:01"
@@ -138,5 +138,64 @@ class StalkerLibrarySyncTest {
         val live = StalkerLinks.of(7, cmd)
         assertNull(StalkerLinks.parseVod(live))
         assertEquals(7L to cmd, StalkerLinks.parse(live))
+    }
+
+    @Test fun threeDeferredCategoriesDoNotPreventLaterCategoriesAndResumeFromFailedPage() = runBlocking {
+        serve()
+        val p = playlist()
+        route("vod&action=get_categories", """[{"id":"1","title":"A"},{"id":"2","title":"B"},{"id":"3","title":"C"},{"id":"4","title":"D"}]""")
+        val attempts = (1..3).associateWith { java.util.concurrent.atomic.AtomicInteger() }
+        val firstPages = (1..3).associateWith { java.util.concurrent.atomic.AtomicInteger() }
+        val fourth = java.util.concurrent.atomic.AtomicBoolean(false)
+        for (i in 1..3) {
+            h.routes[api + "vod&action=get_ordered_list&p=1&category=$i"] = {
+                firstPages.getValue(i).incrementAndGet()
+                answer("""{"total_items":2,"max_page_items":1,"data":[{"id":"a$i","cmd":"ffmpeg /media/a$i.mp4"}]}""")
+            }
+            h.routes[api + "vod&action=get_ordered_list&p=2&category=$i"] = {
+                if (attempts.getValue(i).incrementAndGet() <= 3) text("busy", 503)
+                else {
+                    check(fourth.get())
+                    answer("""{"total_items":2,"max_page_items":1,"data":[{"id":"b$i","cmd":"ffmpeg /media/b$i.mp4"}]}""")
+                }
+            }
+        }
+        h.routes[api + "vod&action=get_ordered_list&p=1&category=4"] = {
+            fourth.set(true)
+            answer("""{"total_items":1,"data":[{"id":"d","cmd":"ffmpeg /media/d.mp4"}]}""")
+        }
+        assertEquals(8, syncer.sync(p.id))
+        assertEquals(8, h.db.vod().libraryCount(p.id).first())
+        assertTrue(firstPages.values.all { it.get() == 1 })
+        assertTrue(attempts.values.all { it.get() == 4 })
+        assertNull(syncer.problems.value[p.id])
+    }
+
+    @Test fun unknownTotalReadsEveryPageUntilEmpty() = runBlocking {
+        serve()
+        val p = playlist()
+        route("vod&action=get_ordered_list&p=1&category=", """{"data":[{"id":"f1","cmd":"ffmpeg /media/1.mp4"}]}""")
+        route("vod&action=get_ordered_list&p=2&category=", """{"data":[{"id":"f2","cmd":"ffmpeg /media/2.mp4"}]}""")
+        route("vod&action=get_ordered_list&p=3&category=", """{"data":[]}""")
+        assertEquals(3, syncer.sync(p.id))
+        assertNotNull(h.db.vod().movie(p.id, StalkerLibrary.stableId("movie", "f2")))
+    }
+
+    @Test fun permanentMiddlePageDoesNotDiscardLaterPagesOrOldTitles() = runBlocking {
+        serve()
+        val p = playlist()
+        syncer.sync(p.id)
+        h.now += 1000
+        route("vod&action=get_categories", """[{"id":"1","title":"A"},{"id":"2","title":"B"}]""")
+        route("vod&action=get_ordered_list&p=1&category=1", """{"total_items":3,"max_page_items":1,"data":[{"id":"f1","cmd":"ffmpeg /media/1.mp4"}]}""")
+        h.routes[api + "vod&action=get_ordered_list&p=2&category=1"] = { text("busy", 503) }
+        route("vod&action=get_ordered_list&p=3&category=1", """{"total_items":3,"max_page_items":1,"data":[{"id":"f3","cmd":"ffmpeg /media/3.mp4"}]}""")
+        route("vod&action=get_ordered_list&p=1&category=2", """{"total_items":1,"data":[{"id":"f4","cmd":"ffmpeg /media/4.mp4"}]}""")
+        assertTrue(runCatching { syncer.sync(p.id) }.isFailure)
+        for (id in listOf("film-a", "f1", "f3", "f4")) {
+            assertNotNull(h.db.vod().movie(p.id, StalkerLibrary.stableId("movie", id)))
+        }
+        assertNotNull(h.db.vod().seriesItem(p.id, StalkerLibrary.stableId("legacy", "old-s")))
+        assertNotNull(syncer.problems.value[p.id])
     }
 }
