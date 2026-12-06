@@ -5,6 +5,9 @@ import androidx.paging.PagingState
 import app.tiviate.data.sync.SyncException
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** Stable within one row generation, including when Android Paging evicts and reloads a page. */
@@ -35,6 +38,7 @@ internal class RemoteVodPagingSource(
     private val cursors = mutableMapOf<Int, VodCatalogCursor?>(0 to initial)
     private val fingerprints = mutableMapOf<Int, String>()
     private var cursorChars = initial?.let(::weight) ?: 0L
+    private val loadLock = kotlinx.coroutines.sync.Mutex()
 
     init {
         require(initial != null || !query.isNullOrBlank())
@@ -57,7 +61,10 @@ internal class RemoteVodPagingSource(
 
     override fun getRefreshKey(state: PagingState<Int, RemoteVodRowItem>): Int? = null
 
-    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, RemoteVodRowItem> {
+    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, RemoteVodRowItem> =
+        withContext(Dispatchers.IO) { loadLock.withLock { loadPage(params) } }
+
+    private suspend fun loadPage(params: LoadParams<Int>): LoadResult<Int, RemoteVodRowItem> {
         val index = params.key ?: 0
         return try {
             if (!cursors.containsKey(index)) throw SyncException("Remote page cursor unavailable; refresh row")
