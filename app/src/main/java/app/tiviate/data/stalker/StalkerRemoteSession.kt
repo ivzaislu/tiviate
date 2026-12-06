@@ -6,7 +6,6 @@ import app.tiviate.data.catalog.RemoteVodSelection
 import app.tiviate.data.catalog.RemoteVodSession
 import app.tiviate.data.catalog.VodCatalogEntry
 import app.tiviate.data.catalog.VodCatalogKind
-import app.tiviate.data.catalog.VodCatalogSource
 import app.tiviate.data.db.MovieEntity
 import app.tiviate.data.db.PlaylistEntity
 import app.tiviate.data.db.PlaylistType
@@ -22,7 +21,10 @@ internal class StalkerRemoteSession(
     private val playlist: PlaylistEntity,
     private val source: StalkerRemoteCatalogue,
     private val cache: CachedVodCatalogSource = CachedVodCatalogSource(source),
-) : RemoteVodSession, VodCatalogSource by cache {
+) : RemoteVodSession {
+    override suspend fun root() = cache.root()
+    override suspend fun page(cursor: app.tiviate.data.catalog.VodCatalogCursor) = cache.page(cursor)
+    override suspend fun search(query: String) = cache.search(query)
     override suspend fun clearCache() = cache.clear()
 
     override suspend fun select(entry: VodCatalogEntry.Title): RemoteVodSelection = withContext(Dispatchers.IO) {
