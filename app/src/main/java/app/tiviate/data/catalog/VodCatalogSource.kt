@@ -18,6 +18,7 @@ internal class VodCatalogCursor(
     internal val categoryKey: String?,
     internal val categoryPath: String?,
     internal val search: Boolean = false,
+    internal val inheritedMetadata: Map<String, String> = emptyMap(),
 ) {
     override fun toString() = "VodCatalogCursor(redacted)"
 }
