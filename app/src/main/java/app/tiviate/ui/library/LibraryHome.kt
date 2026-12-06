@@ -147,7 +147,9 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
     val onDemand by remember(pid) { graph.playlists.portalOnDemand(pid) }.collectAsStateWithLifecycle(null)
     var remoteOverride by remember(pid, seriesTab, selectedSource?.url, selectedSource?.xtreamPass, onDemand) { mutableStateOf<Boolean?>(null) }
     val remote = remoteAvailable && (remoteOverride ?: (onDemand == true))
-    LaunchedEffect(pid, onDemand) { if (onDemand != null) graph.playlists.loadStalkerLibraryIfEmpty(pid) }
+    LaunchedEffect(pid, onDemand, remote) {
+        if (onDemand == true || (onDemand == false && !remote)) graph.playlists.loadStalkerLibraryIfEmpty(pid)
+    }
     var query by rememberSaveable { mutableStateOf("") }
     val search = query.trim()
     var heroImage by remember { mutableStateOf<String?>(null) }
