@@ -64,6 +64,7 @@ class LibrarySyncer(
                 val stamp = clock()
                 val count = syncVPortal(p, stamp, full)
                 if (full) db.playlists().markSynced(p.id, stamp, null)
+                else db.playlists().setError(p.id, null)
                 _problems.update { it - p.id }
                 app.tiviate.data.EventLog.note("VPortal", "playlist=$playlistId ${if (full) "catalogue complete" else "quick check complete"}: $count titles examined")
                 return@withContext count

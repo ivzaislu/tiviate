@@ -15,6 +15,7 @@ import app.tiviate.data.db.TiviateDatabase
 import app.tiviate.data.sync.EpgSyncer
 import app.tiviate.data.sync.PlaylistSyncer
 import app.tiviate.data.sync.SyncScheduler
+import app.tiviate.data.sync.PortalRefreshSchedule
 import app.tiviate.data.sync.getOrThrow
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
@@ -47,6 +48,7 @@ class PlaylistRepository(
     private val appUpdatedAt: () -> Long = { 0L },
     /** "Tidier channel names" (Settings, off by default). */
     private val plainNames: suspend () -> Boolean = { false },
+    private val portalSchedule: app.tiviate.data.sync.PortalRefreshSchedule = app.tiviate.data.sync.PortalRefreshSchedule(),
 ) {
     val playlists: Flow<List<PlaylistEntity>> = db.playlists().observeAll()
 
@@ -92,6 +94,7 @@ class PlaylistRepository(
         }
         db.withTransaction {
             if (p.url != connection.endpoint || p.xtreamPass != connection.key) {
+                portalSchedule.clear(id)
                 db.vod().deleteMovies(id)
                 db.vod().deleteSeries(id)
             }
@@ -175,7 +178,10 @@ class PlaylistRepository(
 
     private suspend fun edit(id: Long, change: (PlaylistEntity) -> PlaylistEntity) {
         val p = db.playlists().get(id) ?: return
-        db.playlists().update(change(p).copy(lastError = null))
+        val next = change(p).copy(lastError = null)
+        if (isPortal(p) && (p.url != next.url || p.xtreamUser != next.xtreamUser || p.xtreamPass != next.xtreamPass ||
+            p.userAgent != next.userAgent || p.loadMovies != next.loadMovies || p.loadSeries != next.loadSeries)) portalSchedule.clear(id)
+        db.playlists().update(next)
     }
 
     /** Playlist first, then its guide. Guide failures are recorded per source and never fail the playlist. */
@@ -205,7 +211,7 @@ class PlaylistRepository(
         librarySyncer?.problems ?: kotlinx.coroutines.flow.MutableStateFlow(emptyMap())
 
     /** Loads Movies & Series again in the background (the empty tab's Try again). */
-    fun reloadLibrary(playlistId: Long) = syncLibraryLater(playlistId)
+    fun reloadLibrary(playlistId: Long) = syncLibraryLater(playlistId, forceFull = true)
 
     private val _libraryLoading = kotlinx.coroutines.flow.MutableStateFlow<Set<Long>>(emptySet())
     val libraryLoading: kotlinx.coroutines.flow.StateFlow<Set<Long>> = _libraryLoading
@@ -217,25 +223,57 @@ class PlaylistRepository(
     suspend fun loadStalkerLibraryIfEmpty(playlistId: Long) {
         val p = db.playlists().get(playlistId) ?: return
         if (!p.enabled || (!p.loadMovies && !p.loadSeries) || playlistId in libraryImporting.value) return
-        if (p.type == PlaylistType.VPORTAL && (p.lastSyncAt == null || p.lastError != null)) {
-            syncLibraryLater(playlistId)
-        } else if ((p.type == PlaylistType.STALKER || p.type == PlaylistType.VPORTAL) &&
-            db.vod().libraryCount(playlistId).first() == 0) syncLibraryLater(playlistId)
+        if (isPortal(p) && db.vod().libraryCount(playlistId).first() == 0 &&
+            portalSchedule.mode(p.id, clock()) != PortalRefreshSchedule.Mode.SKIP) {
+            syncLibraryLater(playlistId, automatic = true)
+        }
     }
 
-    private fun syncLibraryLater(playlistId: Long) {
-        val syncer = librarySyncer ?: return
+    private fun syncLibraryLater(playlistId: Long, forceFull: Boolean = false, automatic: Boolean = false) {
+        if (librarySyncer == null) return
         val owner = scope ?: return
         synchronized(_libraryLoading) {
             if (playlistId in _libraryLoading.value) return
             _libraryLoading.value = _libraryLoading.value + playlistId
         }
         owner.launch {
-            try { syncLock.withLock { runCatching { syncer.sync(playlistId) } } }
+            try { syncLock.withLock { refreshLibrary(playlistId, manual = !automatic, forceFull = forceFull) } }
             finally {
                 synchronized(_libraryLoading) { _libraryLoading.value = _libraryLoading.value - playlistId }
             }
         }
+    }
+
+    private fun isPortal(p: PlaylistEntity) = p.type == PlaylistType.STALKER || p.type == PlaylistType.VPORTAL
+    private fun hasPortalLibrary(p: PlaylistEntity) = isPortal(p) && p.enabled && (p.loadMovies || p.loadSeries)
+
+    /** Caller holds syncLock. Automatic work respects a per-source cooldown and records successful
+     * full traversals separately from sampled checks. No parallel catalogue imports across sources. */
+    private suspend fun refreshLibrary(id: Long, manual: Boolean, forceFull: Boolean = false) {
+        val syncer = librarySyncer ?: return
+        val p = db.playlists().get(id) ?: return
+        if (!p.enabled) return
+        if (!isPortal(p)) {
+            try { syncer.sync(id) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            return
+        }
+        // Explicit load-flag changes still clear disabled tables.
+        if (!p.loadMovies && !p.loadSeries) {
+            if (manual) {
+                try { syncer.sync(id) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+                portalSchedule.clear(id)
+            }
+            return
+        }
+        val mode = portalSchedule.mode(id, clock(), manual, forceFull)
+        if (mode == PortalRefreshSchedule.Mode.SKIP) return
+        val full = mode == PortalRefreshSchedule.Mode.FULL
+        portalSchedule.started(id, clock())
+        try {
+            syncer.sync(id, full = full)
+            portalSchedule.succeeded(id, clock(), full)
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* LibrarySyncer reports the failure; retry after cooldown. */ }
     }
 
     suspend fun refreshGuide(playlistId: Long) = syncLock.withLock { epgSyncer.syncForPlaylist(playlistId) }
@@ -340,7 +378,7 @@ class PlaylistRepository(
         val enabled = db.playlists().all().filter { it.enabled }.map { it.id }
         for (id in enabled) runCatching { playlistSyncer.sync(id) }
         runCatching { epgSyncer.syncPlaylists(enabled) } // shared guide links download once
-        for (id in enabled) runCatching { librarySyncer?.sync(id) }
+        for (id in enabled) refreshLibrary(id, manual = true)
     }
 
     /**
@@ -351,19 +389,26 @@ class PlaylistRepository(
     suspend fun scheduledUpdate(mode: PlaylistUpdate, atStart: Boolean, guideOnStart: Boolean) = syncLock.withLock {
         val enabled = db.playlists().all().filter { it.enabled }
         val now = clock()
-        val due = enabled.filter { SyncScheduler.playlistDue(mode, it.lastSyncAt, now, atStart, appUpdatedAt()) }
+        val due = enabled.filter { it.type != PlaylistType.VPORTAL && SyncScheduler.playlistDue(mode, it.lastSyncAt, now, atStart, appUpdatedAt()) }
         for (p in due) runCatching { playlistSyncer.sync(p.id) }
         if (!atStart || due.isNotEmpty() || SyncScheduler.shouldSyncOnStart(guideOnStart, oldestGuideUpdate(enabled), now)) {
             runCatching { epgSyncer.syncPlaylists(enabled.map { it.id }) } // shared guide links download once
         }
-        for (p in due) runCatching { librarySyncer?.sync(p.id) }
+        for (p in due.filterNot(::isPortal)) refreshLibrary(p.id, manual = false)
+        // At most one full portal reconciliation per automatic worker pass, oldest attempted first.
+        // Quick checks for other sources run before the long full scan.
+        val portals = enabled.filter(::hasPortalLibrary).sortedBy { portalSchedule.state(it.id).attempt }
+        val plans = portals.map { it to portalSchedule.mode(it.id, clock()) }
+        for ((p, plan) in plans) if (plan == PortalRefreshSchedule.Mode.QUICK) refreshLibrary(p.id, manual = false)
+        plans.firstOrNull { it.second == PortalRefreshSchedule.Mode.FULL }?.let { refreshLibrary(it.first.id, manual = false) }
     }
 
     /** Is there anything for the start-up update to do? */
     suspend fun needsStartSync(mode: PlaylistUpdate, guideOnStart: Boolean): Boolean {
         val enabled = db.playlists().all().filter { it.enabled }
         val now = clock()
-        return enabled.any { SyncScheduler.playlistDue(mode, it.lastSyncAt, now, atStart = true, appUpdatedAt()) } ||
+        return enabled.any { it.type != PlaylistType.VPORTAL && SyncScheduler.playlistDue(mode, it.lastSyncAt, now, atStart = true, appUpdatedAt()) } ||
+            (librarySyncer != null && enabled.filter(::hasPortalLibrary).any { portalSchedule.mode(it.id, now) != PortalRefreshSchedule.Mode.SKIP }) ||
             (enabled.isNotEmpty() && SyncScheduler.shouldSyncOnStart(guideOnStart, oldestGuideUpdate(enabled), now))
     }
 
@@ -375,6 +420,7 @@ class PlaylistRepository(
     }
 
     suspend fun delete(playlistId: Long) = syncLock.withLock {
+        portalSchedule.clear(playlistId)
         db.withTransaction {
             db.epg().autoSource(playlistId)?.let { src ->
                 db.epg().deleteProgrammes(src.id)

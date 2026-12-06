@@ -944,6 +944,13 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
                     }
                 }
             }, tag = "playlist_refresh_$index")
+            if (p.enabled && (p.type == PlaylistType.STALKER || p.type == PlaylistType.VPORTAL) && (p.loadMovies || p.loadSeries)) {
+                val importing by graph.playlists.libraryImporting.collectAsStateWithLifecycle()
+                val queued by graph.playlists.libraryLoading.collectAsStateWithLifecycle()
+                ActionButton(t(if (p.id in importing || p.id in queued) "Updating…" else "Full VOD refresh"), {
+                    if (p.id !in importing && p.id !in queued) graph.playlists.reloadLibrary(p.id)
+                }, tag = "playlist_full_vod_$index")
+            }
             ActionButton(t("Edit"), { nav.push(Screen.AddPlaylist(p.type, editId = p.id)) }, tag = "playlist_edit_$index", icon = Icons.Rounded.Edit)
             ActionButton(t("Names editor"), { namesEditor = !namesEditor }, tag = "playlist_names_$index", icon = Icons.Rounded.TextFields)
             if (hasLibrary) ActionButton(t("What to load"), { loadChoices = !loadChoices }, tag = "playlist_load_$index", icon = Icons.Rounded.Tune)
