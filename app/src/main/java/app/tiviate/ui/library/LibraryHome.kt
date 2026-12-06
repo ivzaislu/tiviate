@@ -145,6 +145,8 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
     var query by rememberSaveable { mutableStateOf("") }
     val search = query.trim()
     var heroImage by remember { mutableStateOf<String?>(null) }
+    val importing by graph.playlists.libraryImporting.collectAsStateWithLifecycle()
+    val busyImport = importing.isNotEmpty()
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusSoon(first) }
     // TV: Left from the rows or the Movies tab opens the groups beside the menu (like Live TV); closing it goes back there.
@@ -162,7 +164,7 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
 
     Box(Modifier.fillMaxSize().testTag("library_screen")) {
         // The highlighted title's picture, behind the top of the screen, fading into the background.
-        if (!phone && search.isEmpty()) {
+        if (!phone && search.isEmpty() && !busyImport) {
             Crossfade(heroImage, animationSpec = if (ThemeState.animations) tween(450) else snap(), label = "hero") { image ->
                 if (image != null) {
                     Box(Modifier.fillMaxWidth().fillMaxHeight(0.62f)) {
@@ -209,6 +211,7 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
                         onLeft = if (tv) ({ openDrawer(fromTabs = false) }) else null,
                         onResumeHold = { holding = it; held = true },
                         removing = removing, onRemoved = { removing = null }, showCategories = true,
+                        busyImport = busyImport,
                     )
                 }
             }
@@ -379,6 +382,7 @@ private fun HomeRows(
     removing: String? = null,
     onRemoved: () -> Unit = {},
     showCategories: Boolean = true,
+    busyImport: Boolean = false,
 ) {
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
@@ -414,14 +418,15 @@ private fun HomeRows(
     var highlighted by remember(series) { mutableStateOf<Any?>(null) }
     val pool: List<Any> = if (series) heroSeries else recent.take(6)
     var turn by remember(series) { mutableIntStateOf(0) }
-    LaunchedEffect(pool.size, highlighted == null, ThemeState.animations) {
-        if (highlighted != null || pool.size < 2 || !ThemeState.animations) return@LaunchedEffect
+    LaunchedEffect(pool.size, highlighted == null, ThemeState.animations, busyImport) {
+        if (busyImport || highlighted != null || pool.size < 2 || !ThemeState.animations) return@LaunchedEffect
         while (true) { delay(8_000); turn++ }
     }
     val shown = highlighted ?: pool.getOrNull(turn % pool.size.coerceAtLeast(1))
     val filmDetails = remember(pid) { mutableStateMapOf<Long, XtreamDetails>() }
     val shownFilm = (shown as? MovieEntity)?.streamId
-    LaunchedEffect(shownFilm) {
+    LaunchedEffect(shownFilm, busyImport) {
+        if (busyImport) return@LaunchedEffect
         val id = shownFilm ?: return@LaunchedEffect
         if (id in filmDetails) return@LaunchedEffect
         delay(300) // only the title the viewer stops on

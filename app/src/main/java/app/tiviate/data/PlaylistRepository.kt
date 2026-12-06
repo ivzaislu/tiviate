@@ -209,11 +209,14 @@ class PlaylistRepository(
 
     private val _libraryLoading = kotlinx.coroutines.flow.MutableStateFlow<Set<Long>>(emptySet())
     val libraryLoading: kotlinx.coroutines.flow.StateFlow<Set<Long>> = _libraryLoading
+    /** Actual imports, including scheduled updates that bypass the manual reload queue. */
+    val libraryImporting: kotlinx.coroutines.flow.StateFlow<Set<Long>> =
+        librarySyncer?.active ?: kotlinx.coroutines.flow.MutableStateFlow(emptySet())
 
     /** Existing Stalker accounts may never have had a VOD sync before this app upgrade. */
     suspend fun loadStalkerLibraryIfEmpty(playlistId: Long) {
         val p = db.playlists().get(playlistId) ?: return
-        if (!p.enabled || (!p.loadMovies && !p.loadSeries)) return
+        if (!p.enabled || (!p.loadMovies && !p.loadSeries) || playlistId in libraryImporting.value) return
         if (p.type == PlaylistType.VPORTAL && (p.lastSyncAt == null || p.lastError != null)) {
             syncLibraryLater(playlistId)
         } else if ((p.type == PlaylistType.STALKER || p.type == PlaylistType.VPORTAL) &&

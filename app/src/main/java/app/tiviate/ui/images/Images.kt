@@ -21,7 +21,10 @@ val IMAGE_USER_AGENT = "Mozilla/5.0 (Linux; Android ${Build.VERSION.RELEASE}; TV
  * dispatcher keeps slow logo hosts from taking the per-host request slots the stream needs.
  */
 fun imageHttpClient(http: OkHttpClient): OkHttpClient = http.newBuilder()
-    .dispatcher(Dispatcher())
+    .dispatcher(Dispatcher().apply {
+        maxRequests = 4
+        maxRequestsPerHost = 2
+    })
     .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
     .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
     .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("User-Agent", IMAGE_USER_AGENT).build()) }

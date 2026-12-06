@@ -41,6 +41,8 @@ class LibrarySyncer(
     private val _problems = MutableStateFlow<Map<Long, String>>(emptyMap())
     /** Why the last load of a playlist's films or series failed (shown on an empty Movies & Series tab). */
     val problems: StateFlow<Map<Long, String>> = _problems
+    private val _active = MutableStateFlow<Set<Long>>(emptySet())
+    val active: StateFlow<Set<Long>> = _active
 
     /** Big panels take a while to start sending these lists: more patience than for the live channels. */
     private val slow = http.newBuilder().readTimeout(90, TimeUnit.SECONDS).build()
@@ -49,7 +51,13 @@ class LibrarySyncer(
      * Returns how many films and series were loaded (0 for playlists without an Xtream login). Films and series load on their own:
      * one failing keeps that list as it was and still loads the other; it then throws the first failure.
      */
-    suspend fun sync(playlistId: Long): Int = withContext(Dispatchers.IO) {
+    suspend fun sync(playlistId: Long): Int {
+        _active.update { it + playlistId }
+        try { return syncInternal(playlistId) }
+        finally { _active.update { it - playlistId } }
+    }
+
+    private suspend fun syncInternal(playlistId: Long): Int = withContext(Dispatchers.IO) {
         val p = db.playlists().get(playlistId) ?: return@withContext 0
         if (p.type == PlaylistType.VPORTAL) {
             try {
@@ -135,8 +143,7 @@ class LibrarySyncer(
                     if (p.loadMovies && type == "vod") movies.addAll(batch.movies)
                     if (p.loadSeries) series.addAll(batch.series)
                     // First page is visible immediately. Coalesce later tiny pages.
-                    if (count == 0 || movies.size + series.size >= STALKER_BATCH ||
-                        System.nanoTime() - lastWrite >= 1_000_000_000L) flush()
+                    if (CatalogueBatchPolicy.shouldFlush(count, movies.size + series.size, System.nanoTime() - lastWrite)) flush()
                 }
                 flush()
                 // Only prune this catalogue after all its pages were fetched and written successfully.
@@ -205,7 +212,7 @@ class LibrarySyncer(
             VPortalLibrary(http).importCatalog(p, stamp, oldMovies, oldSeries) { batch ->
                 movies.addAll(batch.movies)
                 series.addAll(batch.series)
-                if (count == 0 || movies.size + series.size >= STALKER_BATCH || System.nanoTime() - lastWrite >= 1_000_000_000L) flush()
+                if (CatalogueBatchPolicy.shouldFlush(count, movies.size + series.size, System.nanoTime() - lastWrite)) flush()
             }
             flush()
             if (count == 0) throw SyncException("VPortal returned no titles; existing catalogue kept")
@@ -265,7 +272,7 @@ class LibrarySyncer(
 
     private companion object {
         const val BATCH = 500
-        const val STALKER_BATCH = 200
+        const val STALKER_BATCH = CatalogueBatchPolicy.ROWS
         /** Items keep the provider's order inside their category; categories keep theirs. */
         const val BAND = 1_000_000
 
