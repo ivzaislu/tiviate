@@ -2,6 +2,10 @@ package app.tiviate.ui.library
 
 import androidx.compose.runtime.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.collectAsLazyPagingItems
 import app.tiviate.data.LibraryRepository
 import app.tiviate.data.catalog.*
 import app.tiviate.data.db.PlaylistEntity
@@ -71,16 +75,16 @@ internal fun rememberOnlineLibrary(pid: Long, series: Boolean): OnlineLibraryDat
     }
     val kind = if (series) VodCatalogKind.SERIES else VodCatalogKind.MOVIE
     // Wait for hidden group marks before publishing anything from the server.
-    val groups = if (marks == null) emptyList() else roots.flatMap { (session, root) ->
+    val groups = remember(roots, marks, hidden, counts) { if (marks == null) emptyList() else roots.flatMap { (session, root) ->
         root.entries.filterIsInstance<VodCatalogEntry.Category>()
             .filter { it.title !in hidden }
             .map { OnlineGroup(it.title, it, session, counts[it.key] ?: it.advertisedCount) }
-    }
-    val direct = if (marks == null) emptyList() else roots.flatMap { (session, root) ->
+    } }
+    val direct = remember(roots, marks, hidden, kind) { if (marks == null) emptyList() else roots.flatMap { (session, root) ->
         root.entries.filterIsInstance<VodCatalogEntry.Title>()
             .filter { it.kind == kind && it.categoryPath.orEmpty() !in hidden }
             .map { OnlineTitle(session, it) }
-    }
+    } }
     return OnlineLibraryData(groups, if (marks == null) emptyList() else sessions, direct, hidden,
         loading || marks == null, failed, { attempt++ })
 }
@@ -124,4 +128,68 @@ internal fun rememberOpenOnlineTitle(): (OnlineTitle, Boolean) -> Unit {
             }
         }
     }
+}
+
+
+/** Keep the source choice outside the visual components. One group can contain several endpoints. */
+@Composable
+internal fun rememberOnlineFeed(data: OnlineLibraryData?, all: Boolean, category: String?, query: String = ""): LibraryFeed? {
+    val groups = data?.groups
+    val direct = data?.direct
+    val sessions = data?.sessions
+    val hidden = data?.hidden
+    return remember(groups, direct, sessions, hidden, all, category, query) {
+        if (data == null) null
+        else {
+            val routes = if (query.isNotBlank()) {
+                if (hidden.isNullOrEmpty()) sessions.orEmpty().map { LibraryFeedRoute(it, query = query) }
+                else emptyList()
+            } else buildList {
+                direct.orEmpty().filter { all || it.title.categoryPath == category }.groupBy { it.session }
+                    .forEach { (session, titles) -> add(LibraryFeedRoute(session, fixed = VodCatalogPage(titles.map { it.title }, null, null, true))) }
+                groups.orEmpty().filter { all || it.name == category }.forEach {
+                    add(LibraryFeedRoute(it.session, initial = it.category.cursor))
+                }
+            }
+            LibraryFeed(routes).takeIf { it.start() != null }
+        }
+    }
+}
+
+internal class OnlinePageView(
+    val feed: LibraryFeed,
+    val pages: LazyPagingItems<RemoteVodRowItem>,
+    val canBack: Boolean,
+    val back: () -> Unit,
+    val folder: (VodCatalogEntry.Category) -> Unit,
+    val resume: (VodCatalogCursor) -> Unit,
+)
+
+@Composable
+internal fun rememberOnlinePages(feed: LibraryFeed?, series: Boolean, hidden: Set<String>): OnlinePageView? {
+    if (feed == null) return null
+    var active by remember(feed) { mutableStateOf(feed) }
+    var cursor by remember(feed) { mutableStateOf(feed.start()) }
+    var stack by remember(feed) { mutableStateOf<List<Pair<LibraryFeed, VodCatalogCursor?>>>(emptyList()) }
+    val start = cursor ?: return null
+    val current = active
+    val kind = if (series) VodCatalogKind.SERIES else VodCatalogKind.MOVIE
+    val pages = remember(current, start, kind, hidden) {
+        Pager(PagingConfig(pageSize = 50, initialLoadSize = 50, prefetchDistance = 8,
+            enablePlaceholders = false, maxSize = 300)) {
+            RemoteVodPagingSource(current, start, null, kind, hidden)
+        }.flow
+    }.collectAsLazyPagingItems()
+    return OnlinePageView(current, pages, stack.isNotEmpty(), {
+        stack.lastOrNull()?.let { (previous, previousCursor) ->
+            active = previous; cursor = previousCursor; stack = stack.dropLast(1)
+        }
+    }, { category ->
+        if (stack.size < 16) current.sessionFor(category.cursor)?.let { session ->
+            stack = stack + (current to start)
+            val nested = LibraryFeed(listOf(LibraryFeedRoute(session, initial = category.cursor)))
+            active = nested
+            cursor = nested.start()
+        }
+    }, { next -> cursor = next })
 }
