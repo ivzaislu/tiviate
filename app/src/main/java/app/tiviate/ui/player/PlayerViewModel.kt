@@ -243,6 +243,8 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
 
     fun switchPlaylist(id: Long) {
         viewModelScope.launch {
+            val source = graph.playlists.get(id) ?: return@launch
+            if (!source.enabled || !source.loadLive || source.type == app.tiviate.data.db.PlaylistType.VPORTAL) return@launch
             savedGroup = null
             graph.settings.update { it.copy(activePlaylistId = id, lastChannelKey = null, lastGroup = null) }
             if (graph.settings.settings.first().updateOnSwitch) graph.appScope.launch { graph.playlists.sync(id).collect { } }

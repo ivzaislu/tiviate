@@ -713,7 +713,7 @@ private fun PlaylistsSection() {
                             graph.settings.update { it.copy(activePlaylistId = null, lastChannelKey = null, lastGroup = null) }
                             nav.replaceAll(Screen.Welcome)
                         } else if (settings.activePlaylistId == pending.id) {
-                            graph.settings.update { it.copy(activePlaylistId = (remaining.firstOrNull { p -> p.enabled } ?: remaining.first()).id, lastChannelKey = null, lastGroup = null) }
+                            graph.settings.update { it.copy(activePlaylistId = app.tiviate.data.LibrarySources.live(remaining, null)?.id, lastChannelKey = null, lastGroup = null) }
                         }
                     }
                 }, Modifier.focusRequester(first), primary = true, tag = "confirm_delete")
@@ -772,10 +772,10 @@ private fun PlaylistsSection() {
             // Keyed: after Move up / down the focused button travels with its playlist.
             androidx.compose.runtime.key(p.id) {
                 PlaylistCard(i, p, active = p.id == settings.activePlaylistId, movable = playlists.size > 1, onDelete = { confirm = p }, onUse = {
-                    if (p.type == PlaylistType.VPORTAL) {
+                    if (p.type == PlaylistType.VPORTAL || !p.loadLive) {
                         scope.launch {
-                            graph.settings.update { it.copy(activePlaylistId = p.id, lastChannelKey = null, lastGroup = null) }
-                            graph.player.stop()
+                            graph.settings.update { it.copy(moviesPlaylistId = if (p.loadMovies) p.id else it.moviesPlaylistId,
+                                seriesPlaylistId = if (p.loadSeries) p.id else it.seriesPlaylistId) }
                             nav.replaceAll(Screen.Player)
                             nav.openLibrary(series = !p.loadMovies && p.loadSeries)
                         }

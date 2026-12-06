@@ -106,8 +106,6 @@ import kotlinx.coroutines.launch
 @Composable
 fun LibraryScreen(seriesTab: Boolean = false) {
     val graph = LocalGraph.current
-    val tv = LocalFormFactor.current == FormFactor.TV
-    val phone = !tv && LocalFormFactor.current == FormFactor.PHONE
     val settings by graph.settings.screenSettings.collectAsStateWithLifecycle(AppSettings())
     val playlists by graph.playlists.playlists.collectAsStateWithLifecycle(emptyList())
     val sources = app.tiviate.data.LibrarySources.eligible(playlists, seriesTab)
@@ -216,7 +214,7 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
     }
 }
 
-/** A VPortal catalogue is imported automatically. This grid pages only local Room data. */
+/** Shared full-catalogue grid; pages only local Room data. */
 @Composable
 private fun LocalCatalogue(pid: Long, series: Boolean, modifier: Modifier, focus: FocusRequester) {
     val graph = LocalGraph.current
@@ -285,7 +283,6 @@ private fun LibraryDrawer(pid: Long, series: Boolean, onClose: () -> Unit) {
     val hasGuide by remember(settings.activePlaylistId) { settings.activePlaylistId?.let { graph.db.channels().hasGuide(it) } ?: flowOf(false) }.collectAsStateWithLifecycle(false)
     val profiles by graph.profiles.observe().collectAsStateWithLifecycle(emptyList())
     val sources by graph.playlists.playlists.collectAsStateWithLifecycle(emptyList())
-    val source = sources.firstOrNull { it.id == pid }
     fun go(screen: Screen) { onClose(); nav.push(screen) }
     fun switchSection(toSeries: Boolean) {
         onClose()

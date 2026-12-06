@@ -70,15 +70,17 @@ fun AppRoot() {
             return@LaunchedEffect
         }
         val settings = graph.settings.settings.first()
-        val active = playlists.firstOrNull { it.id == settings.activePlaylistId } ?: playlists.first()
-        if (settings.activePlaylistId != active.id) graph.settings.update { it.copy(activePlaylistId = active.id) }
+        val active = app.tiviate.data.LibrarySources.live(playlists, settings.activePlaylistId)
+        if (settings.activePlaylistId != active?.id) graph.settings.update {
+            it.copy(activePlaylistId = active?.id, lastChannelKey = null, lastGroup = null)
+        }
         nav.replaceAll(Screen.Player)
         // TV: start on the guide (Back goes fullscreen). Phones open on their Live screen (video and list).
-        if (!opening && active.type == app.tiviate.data.db.PlaylistType.VPORTAL) nav.openLibrary(series = !active.loadMovies && active.loadSeries)
+        if (!opening && active == null && (app.tiviate.data.LibrarySources.eligible(playlists, false).isNotEmpty() || app.tiviate.data.LibrarySources.eligible(playlists, true).isNotEmpty())) nav.openLibrary(series = app.tiviate.data.LibrarySources.eligible(playlists, false).isEmpty())
         else if (!opening && !settings.startFullscreen && settings.guideScreen && !phoneLayout) nav.push(Screen.Guide)
         // Phones and tablets: "Show the TV guide" off starts the Live screen on the channels (not the guide
         // it remembered), and "Open last channel fullscreen on start" really turns to fullscreen.
-        if (!opening && phoneLayout && active.type != app.tiviate.data.db.PlaylistType.VPORTAL) {
+        if (!opening && phoneLayout && active != null) {
             if (!settings.guideScreen) app.tiviate.ui.phone.PhoneHomeView.current = app.tiviate.ui.phone.PhoneView.CHANNELS
             if (settings.startFullscreen) (context as? android.app.Activity)?.let { app.tiviate.ui.phone.Rotation.fullscreen(it, on = true) }
         }
@@ -110,7 +112,7 @@ fun AppRoot() {
                 key.startsWith("movie:") -> key.removePrefix("movie:").toLongOrNull()?.let { Screen.MovieDetails(playlistId, it) }
                 else -> graph.library.progress(playlistId, key)?.seriesId?.let { Screen.SeriesDetails(playlistId, it) }
             } ?: return@collect
-            if (graph.settings.settings.first().activePlaylistId != playlistId) graph.settings.update { it.copy(activePlaylistId = playlistId) }
+            graph.settings.update { if (screen is Screen.MovieDetails) it.copy(moviesPlaylistId = playlistId) else it.copy(seriesPlaylistId = playlistId) }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) { nav.push(screen) }
         }
     }

@@ -56,12 +56,20 @@ fun SyncingScreen(playlistId: Long, isEdit: Boolean = false) {
             }
         }
         if (opened.await()) {
-            graph.settings.update { it.copy(activePlaylistId = playlistId, lastChannelKey = null, lastGroup = null) }
-            graph.player.stop()
-            nav.replaceAll(Screen.Player)
             val source = graph.playlists.get(playlistId)
-            if (source?.type == app.tiviate.data.db.PlaylistType.VPORTAL) nav.openLibrary(series = !source.loadMovies && source.loadSeries)
-            else if (graph.settings.settings.first().let { !it.startFullscreen && it.guideScreen }) nav.push(Screen.Guide)
+            if (source != null && (!source.loadLive || source.type == app.tiviate.data.db.PlaylistType.VPORTAL)) {
+                graph.settings.update { it.copy(
+                    moviesPlaylistId = if (source.loadMovies) playlistId else it.moviesPlaylistId,
+                    seriesPlaylistId = if (source.loadSeries) playlistId else it.seriesPlaylistId
+                ) }
+                nav.replaceAll(Screen.Player)
+                nav.openLibrary(series = !source.loadMovies && source.loadSeries)
+            } else {
+                graph.settings.update { it.copy(activePlaylistId = playlistId, lastChannelKey = null, lastGroup = null) }
+                graph.player.stop()
+                nav.replaceAll(Screen.Player)
+                if (graph.settings.settings.first().let { !it.startFullscreen && it.guideScreen }) nav.push(Screen.Guide)
+            }
         }
     }
 
