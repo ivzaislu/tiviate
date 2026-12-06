@@ -5,6 +5,9 @@ import app.tiviate.data.db.SeriesEntity
 
 /** Common bridge from transient provider cards to the existing details and player. */
 internal interface RemoteVodSession : VodCatalogSource {
+    /** An optional provider-wide route; null means that order/scope is not supported. */
+    fun allCursor(sort: String): VodCatalogCursor? = null
+    fun sortedCursor(cursor: VodCatalogCursor, sort: String): VodCatalogCursor? = null
     suspend fun clearCache()
     suspend fun select(entry: VodCatalogEntry.Title): RemoteVodSelection
 }
