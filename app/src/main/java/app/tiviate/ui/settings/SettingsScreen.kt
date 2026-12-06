@@ -777,7 +777,7 @@ private fun PlaylistsSection() {
                             graph.settings.update { it.copy(activePlaylistId = p.id, lastChannelKey = null, lastGroup = null) }
                             graph.player.stop()
                             nav.replaceAll(Screen.Player)
-                            nav.push(Screen.Library)
+                            nav.openLibrary(series = !p.loadMovies && p.loadSeries)
                         }
                     } else { player.switchPlaylist(p.id); nav.replaceAll(Screen.Player) }
                 })

@@ -62,7 +62,7 @@ class LibraryTest {
         fixtures.shutdown()
     }
 
-    private fun openLibrary() {
+    private fun openLibrary(series: Boolean = false) {
         Remote.right()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("guide_screen") }
         rule.waitForIdle()
@@ -72,7 +72,7 @@ class LibraryTest {
         Remote.left()
         rule.waitUntil(3_000) { rule.onAllNodesWithTagExists("rail_library") }
         rule.waitForIdle()
-        rule.downToRail("rail_library") // past Sports when the playlist has a guide
+        rule.downToRail(if (series) "rail_series" else "rail_library") // past Sports when the playlist has a guide
         Remote.ok()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("library_screen") && rule.onAllNodesWithTagExists("library_rows") }
     }
@@ -127,10 +127,11 @@ class LibraryTest {
         rule.onNodeWithTag("library_search_input").performTextClearance()
         rule.onNodeWithTag("library_search_input").performTextInput("FILM")
         rule.waitUntil(5_000) { shows("library_item_0", "Test Film") }
-        // One search for both tabs.
-        rule.onNodeWithTag("library_search_input").performTextClearance()
+        // Each section has its own search. Switch through the shared side menu.
+        rule.onNodeWithTag("library_section_menu").activate()
+        rule.waitUntil(3_000) { rule.onAllNodesWithTagExists("rail_series") }
+        rule.onNodeWithTag("rail_series").activate()
         rule.onNodeWithTag("library_search_input").performTextInput("show")
-        rule.onNodeWithTag("library_tab_series").activate()
         rule.waitUntil(5_000) { shows("library_item_0", "Test Show") }
     }
 
@@ -170,8 +171,8 @@ class LibraryTest {
         Remote.left()
         rule.waitUntil(3_000) { rule.onAllNodesWithTagExists("library_drawer") }
         rule.waitForIdle()
-        // It starts on Recently added; then the groups in the provider's order: Films, Open Films, Shorts.
-        Remote.down(2)
+        // All, Manage groups, Recently added, then the provider's categories.
+        Remote.down(4)
         Remote.ok()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("library_all_screen") }
         rule.waitUntil(5_000) { shows("library_item_0", "Big Buck Bunny") }
@@ -181,7 +182,7 @@ class LibraryTest {
     @Test
     fun leftOnTheMoviesTabOpensTheMenuBesideTheGroups() {
         openLibrary()
-        rule.onNodeWithTag("library_tab_movies").assertIsFocused()
+        rule.onNodeWithTag("library_section_menu").assertIsFocused()
         Remote.left()
         rule.waitUntil(3_000) { rule.onAllNodesWithTagExists("library_drawer") && rule.onAllNodesWithTagExists("rail_tv") }
         rule.waitForIdle()
@@ -274,8 +275,7 @@ class LibraryTest {
     fun theNextEpisodePlaysWhenOneEnds() {
         try {
             runBlocking { graph.settings.update { it.copy(autoNextEpisode = false) } }
-            openLibrary()
-            rule.onNodeWithTag("library_tab_series").activate()
+            openLibrary(series = true)
             scrollToRow("c:Shows")
             rule.waitUntil(5_000) { shows("library_row_Shows_item_0", "Test Show") }
             rule.onNodeWithTag("library_row_Shows_item_0").activate()
@@ -302,8 +302,7 @@ class LibraryTest {
 
     @Test
     fun aSeriesListsItsEpisodesAndPlaysThem() {
-        openLibrary()
-        rule.onNodeWithTag("library_tab_series").activate()
+        openLibrary(series = true)
         scrollToRow("c:Shows")
         rule.waitUntil(5_000) { shows("library_row_Shows_item_0", "Test Show") }
         rule.onNodeWithTag("library_row_Shows_item_0").activate()

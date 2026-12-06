@@ -249,12 +249,19 @@ private fun LibraryDrawer(pid: Long, series: Boolean, onClose: () -> Unit) {
     val vod = graph.db.vod()
     val categories by remember(pid, series) { if (series) vod.seriesCategories(pid) else vod.movieCategories(pid) }.collectAsStateWithLifecycle(emptyList())
     val first = remember { FocusRequester() }
-    LaunchedEffect(categories.isNotEmpty()) { focusSoon(first) }
+    LaunchedEffect(Unit) { focusSoon(first) }
     androidx.activity.compose.BackHandler(onBack = onClose)
     val settings by graph.settings.screenSettings.collectAsStateWithLifecycle(AppSettings())
     val hasGuide by remember(pid) { graph.db.channels().hasGuide(pid) }.collectAsStateWithLifecycle(false)
     val profiles by graph.profiles.observe().collectAsStateWithLifecycle(emptyList())
+    val sources by graph.playlists.playlists.collectAsStateWithLifecycle(emptyList())
+    val source = sources.firstOrNull { it.id == pid }
     fun go(screen: Screen) { onClose(); nav.push(screen) }
+    fun switchSection(toSeries: Boolean) {
+        onClose()
+        app.tiviate.ui.guide.GuideLaunch.libraryRail = if (toSeries) app.tiviate.ui.guide.RailItem.SERIES else app.tiviate.ui.guide.RailItem.LIBRARY
+        nav.openLibrary(toSeries)
+    }
     @Composable
     fun Entry(label: String, count: Int?, tag: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
         FocusSurface(onClick = onClick, modifier = modifier.fillMaxWidth().testTag(tag), container = Color.Transparent, shape = Tokens.SmallShape, scale = 1.02f) {
@@ -276,8 +283,8 @@ private fun LibraryDrawer(pid: Long, series: Boolean, onClose: () -> Unit) {
                 if (nav.current != Screen.Guide) nav.push(Screen.Guide)
             },
             onSettings = { go(Screen.Settings) },
-            onLibrary = { onClose(); nav.openLibrary(false) },
-            onSeries = { onClose(); nav.openLibrary(true) },
+            onLibrary = if (source?.loadMovies != false || !series) ({ switchSection(false) }) else null,
+            onSeries = if (source?.loadSeries != false || series) ({ switchSection(true) }) else null,
             onRecordings = { go(Screen.Recordings) },
             onSports = if (hasGuide || settings.sportsScores) ({ go(Screen.Sports) }) else null,
             profileName = if (settings.profiles) profiles.firstOrNull { it.id == settings.activeProfileId }?.name ?: t("Profiles") else null,
