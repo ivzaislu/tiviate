@@ -170,10 +170,16 @@ interface VodDao {
     @Query("SELECT seriesId FROM series WHERE playlistId = :playlistId AND (:legacy IS NULL OR portalLegacy = :legacy)")
     fun seriesIdsBlocking(playlistId: Long, legacy: Boolean?): List<Long>
 
-    @Query("DELETE FROM movie WHERE playlistId = :playlistId AND streamId IN (:ids)")
+    @Query("""DELETE FROM movie WHERE playlistId = :playlistId AND streamId IN (:ids)
+        AND NOT EXISTS(SELECT 1 FROM vod_mark WHERE playlistId = movie.playlistId AND itemKey = 'movie:' || movie.streamId)
+        AND NOT EXISTS(SELECT 1 FROM title_pref WHERE playlistId = movie.playlistId AND titleKey = 'movie:' || movie.streamId)
+        AND NOT EXISTS(SELECT 1 FROM watch_progress WHERE playlistId = movie.playlistId AND itemKey = 'movie:' || movie.streamId)""")
     fun deleteMovieIdsBlocking(playlistId: Long, ids: List<Long>): Int
 
-    @Query("DELETE FROM series WHERE playlistId = :playlistId AND seriesId IN (:ids)")
+    @Query("""DELETE FROM series WHERE playlistId = :playlistId AND seriesId IN (:ids)
+        AND NOT EXISTS(SELECT 1 FROM vod_mark WHERE playlistId = series.playlistId AND itemKey = 'series:' || series.seriesId)
+        AND NOT EXISTS(SELECT 1 FROM title_pref WHERE playlistId = series.playlistId AND titleKey = 'series:' || series.seriesId)
+        AND NOT EXISTS(SELECT 1 FROM watch_progress WHERE playlistId = series.playlistId AND (itemKey = 'series:' || series.seriesId OR seriesId = series.seriesId))""")
     fun deleteSeriesIdsBlocking(playlistId: Long, ids: List<Long>): Int
 
     @Query("DELETE FROM movie WHERE playlistId = :playlistId AND syncStamp != :keep") fun deleteStaleMoviesBlocking(playlistId: Long, keep: Long): Int
@@ -305,6 +311,7 @@ interface VodDao {
     @Query("DELETE FROM vod_mark WHERE playlistId = :playlistId") suspend fun clearMarks(playlistId: Long)
     @Query("DELETE FROM title_pref WHERE playlistId = :playlistId") suspend fun clearPrefs(playlistId: Long)
     @Query("SELECT * FROM meta_cache WHERE kind = :kind AND query = :query") suspend fun cached(kind: String, query: String): MetaCacheEntity?
+    @Query("SELECT * FROM meta_cache WHERE kind = :kind AND query = :query") fun observeCached(kind: String, query: String): Flow<MetaCacheEntity?>
     @Upsert suspend fun cache(e: MetaCacheEntity)
     @Query("DELETE FROM meta_cache WHERE kind = :kind AND query = :query") suspend fun deleteCached(kind: String, query: String)
 }
