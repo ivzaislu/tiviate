@@ -1,0 +1,98 @@
+package app.tiviate.data.catalog
+
+import androidx.paging.PagingSource
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class RemoteVodPagingSourceTest {
+    private val owner = Any()
+    private fun cursor(index: Int) = VodCatalogCursor(owner, "route-$index", "cat", "Films")
+    private fun movie(id: Int) = VodCatalogEntry.Title("Film $id", VodCatalogKind.MOVIE,
+        "id-$id", emptySet(), "Films", null, null, emptyMap(), "locator", owner)
+    private fun series(id: Int) = VodCatalogEntry.Title("Show $id", VodCatalogKind.SERIES,
+        "series-$id", emptySet(), "Films", null, null, emptyMap(), "locator", owner)
+
+    private class Fake(private val response: (VodCatalogCursor) -> VodCatalogPage) : VodCatalogSource {
+        val calls = mutableListOf<String>()
+        override suspend fun root(): VodCatalogPage = error("No root traversal")
+        override suspend fun search(query: String): VodCatalogPage = error("Unexpected search")
+        override suspend fun page(cursor: VodCatalogCursor): VodCatalogPage {
+            calls += cursor.route
+            return response(cursor)
+        }
+    }
+
+    private suspend fun RemoteVodPagingSource.fetch(index: Int): PagingSource.LoadResult<Int, RemoteVodRowItem> =
+        load(PagingSource.LoadParams.Refresh(index, 50, false))
+
+    @Test fun appendsAndCanReloadEvictedPageWithSameKeys() = runBlocking {
+        val fake = Fake { c ->
+            val i = c.route.substringAfterLast('-').toInt()
+            VodCatalogPage(listOf(movie(i * 2), movie(i * 2 + 1)), 6,
+                if (i < 2) cursor(i + 1) else null, i == 2)
+        }
+        val pager = RemoteVodPagingSource(fake, cursor(0), null, VodCatalogKind.MOVIE, emptySet())
+        val first = pager.fetch(0) as PagingSource.LoadResult.Page
+        assertEquals(1, first.nextKey)
+        assertNull(first.prevKey)
+        val second = pager.fetch(1) as PagingSource.LoadResult.Page
+        assertEquals(0, second.prevKey)
+        assertEquals(2, second.nextKey)
+        val third = pager.fetch(2) as PagingSource.LoadResult.Page
+        assertNull(third.nextKey)
+        val again = pager.fetch(0) as PagingSource.LoadResult.Page
+        assertEquals(first.data.map { it.key }, again.data.map { it.key })
+        assertEquals(listOf("route-0", "route-1", "route-2", "route-0"), fake.calls)
+    }
+
+    @Test fun appendFailureIsRetryableAndDoesNotAdvanceCursor() = runBlocking {
+        var fail = true
+        val fake = Fake { c ->
+            if (c.route == "route-0") VodCatalogPage(listOf(movie(1)), 2, cursor(1), false)
+            else if (fail) throw IllegalStateException("Network unavailable")
+            else VodCatalogPage(listOf(movie(2)), 2, null, true)
+        }
+        val pager = RemoteVodPagingSource(fake, cursor(0), null, VodCatalogKind.MOVIE, emptySet())
+        val first = pager.fetch(0) as PagingSource.LoadResult.Page
+        assertTrue(pager.fetch(1) is PagingSource.LoadResult.Error)
+        fail = false
+        val next = pager.fetch(1) as PagingSource.LoadResult.Page
+        assertEquals("Film 2", next.data.single().entry?.title)
+        assertEquals("Film 1", first.data.single().entry?.title)
+    }
+
+    @Test fun wrongKindStopsAutomaticTraversalButKeepsContinuation() = runBlocking {
+        val fake = Fake { VodCatalogPage(listOf(series(1)), 9_000, cursor(1), false) }
+        val pager = RemoteVodPagingSource(fake, cursor(0), null, VodCatalogKind.MOVIE, emptySet())
+        val result = pager.fetch(0) as PagingSource.LoadResult.Page
+        assertNull(result.nextKey)
+        assertEquals("route-1", result.data.single().resume?.route)
+        assertEquals(1, fake.calls.size)
+    }
+
+    @Test fun detectsRepeatedRowsAndBoundsCursorHistory() = runBlocking {
+        val repeated = Fake { c -> VodCatalogPage(listOf(movie(1)), 99,
+            cursor(c.route.substringAfterLast('-').toInt() + 1), false) }
+        val pager = RemoteVodPagingSource(repeated, cursor(0), null, VodCatalogKind.MOVIE, emptySet())
+        assertTrue(pager.fetch(0) is PagingSource.LoadResult.Page)
+        assertTrue(pager.fetch(1) is PagingSource.LoadResult.Error)
+        val distinct = Fake { c ->
+            val i = c.route.substringAfterLast('-').toInt()
+            VodCatalogPage(listOf(movie(i)), 99, cursor(i + 1), false)
+        }
+        val limited = RemoteVodPagingSource(distinct, cursor(0), null, VodCatalogKind.MOVIE,
+            emptySet(), maxCursors = 2)
+        assertTrue(limited.fetch(0) is PagingSource.LoadResult.Page)
+        val end = limited.fetch(1) as PagingSource.LoadResult.Page
+        assertNull(end.nextKey)
+        assertEquals("route-2", end.data.last().resume?.route)
+    }
+
+    @Test fun oversizedPageIsNotSilentlyTruncated() = runBlocking {
+        val fake = Fake { VodCatalogPage((1..4).map(::movie), 4, null, true) }
+        val pager = RemoteVodPagingSource(fake, cursor(0), null, VodCatalogKind.MOVIE,
+            emptySet(), maxPageEntries = 3)
+        assertTrue(pager.fetch(0) is PagingSource.LoadResult.Error)
+    }
+}
