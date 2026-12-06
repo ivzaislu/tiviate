@@ -553,6 +553,36 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
         } catch (_: org.json.JSONException) { invalid() }
     }
 
+    /**
+     * Read only root and one sample response per advertised root category. No continuation,
+     * episode or playback requests. A missing count remains unknown, not the sample size.
+     */
+    suspend fun categorySnapshot(now: () -> Long): app.tiviate.data.catalog.VodCategorySnapshot {
+        return kotlinx.coroutines.withTimeout(60_000L) {
+            val root = root()
+            val categories = root.entries.filterIsInstance<VodCatalogEntry.Category>()
+            if (root.next != null || !root.endKnown || categories.size != root.entries.size ||
+                categories.size > app.tiviate.data.catalog.VodCategorySnapshotStore.MAX_CATEGORIES ||
+                categories.map { it.key }.distinct().size != categories.size) {
+                throw SyncException("VPortal root is not a complete bounded category list")
+            }
+            val counts = categories.map { category ->
+                currentCoroutineContext().ensureActive()
+                val cursor = category.cursor
+                val route = JSONObject(cursor.route).put("limit", 1)
+                val page = page(VodCatalogCursor(cursor.owner, route.toString(), cursor.categoryKey,
+                    cursor.categoryPath, cursor.search, cursor.inheritedMetadata))
+                val titles = page.entries.filterIsInstance<VodCatalogEntry.Title>()
+                app.tiviate.data.catalog.VodCategoryCount(category.key, category.title,
+                    page.reportedCount ?: category.advertisedCount,
+                    titles.count { it.kind == VodCatalogKind.MOVIE },
+                    titles.count { it.kind == VodCatalogKind.SERIES },
+                    page.entries.count { it is VodCatalogEntry.Category })
+            }
+            app.tiviate.data.catalog.VodCategorySnapshot(counts, now())
+        }
+    }
+
     private fun reportedCount(data: JSONObject): Long? {
         val values = listOf("count", "total", "total_items", "total_count").mapNotNull { name ->
             text(data, name)?.toLongOrNull()?.takeIf { it >= 0 }
