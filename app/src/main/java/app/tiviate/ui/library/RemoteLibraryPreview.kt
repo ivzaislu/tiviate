@@ -180,12 +180,13 @@ private fun RemotePosterRow(
         kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
     }
     val serverCount by reportedCount.collectAsStateWithLifecycle()
-    val pages = remember(session, start, query, kind, hidden, generation) {
+    val initialCursor = start
+    val pages = remember(session, initialCursor, query, kind, hidden, generation) {
         androidx.paging.Pager(
             androidx.paging.PagingConfig(pageSize = 50, initialLoadSize = 50, prefetchDistance = 8,
                 enablePlaceholders = false, maxSize = 300)
         ) {
-            app.tiviate.data.catalog.RemoteVodPagingSource(session, start, query, kind, hidden, reportedCount)
+            app.tiviate.data.catalog.RemoteVodPagingSource(session, initialCursor, query, kind, hidden, reportedCount)
         }.flow
     }.collectAsLazyPagingItems()
     val rowState = androidx.compose.runtime.key(start, generation, query) { rememberLazyListState() }
