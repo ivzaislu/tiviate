@@ -2,6 +2,8 @@ package app.tiviate.data.sync
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.tiviate.data.LibraryRepository
+import app.tiviate.data.catalog.VodCatalogEntry
+import app.tiviate.data.catalog.VodCatalogKind
 import app.tiviate.data.db.PlaylistEntity
 import app.tiviate.data.db.PlaylistType
 import app.tiviate.data.vportal.VPortalClient
@@ -225,6 +227,75 @@ class VPortalSyncTest {
         assertEquals(1, h.server.requestCount)
         assertTrue(report.contains("http=429"))
         assertTrue(report.contains("stopped=true"))
+    }
+
+    @Test fun remoteCatalogueReadsOnlyRequestedPagesAndKeepsMembershipIdentity() = runBlocking {
+        h.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val body = JSONObject(request.body.readUtf8())
+                assertEquals(key, body.getString("key"))
+                return when (body.optString("cmd")) {
+                    "" -> text("""{"type":"videoportal","items":[{"type":"category","title":"Movies","request":{"cmd":"films"}},
+                        {"type":"category","title":"Series","request":{"cmd":"shows"}}]}""")
+                    "films" -> if (body.optInt("offset") == 0) text("""{"type":"category","count":2,"items":[
+                        {"type":"stream","fid":"a","title":"First","request":{"cmd":"play","fid":"a"}},
+                        {"type":"next","request":{"offset":1}}]}""")
+                        else text("""{"type":"category","count":2,"items":[{"type":"stream","fid":"b","title":"Second","url":"https://example.test/temporary.mp4"}]}""")
+                    "shows" -> text("""{"type":"category","count":1,"items":[{"type":"multistream","fid":"s","title":"Show","request":{"cmd":"show","fid":"s"}}]}""")
+                    "search" -> text("""{"type":"category","items":[
+                        {"type":"stream","fid":"a","title":"First","request":{"cmd":"play","fid":"a"}},
+                        {"type":"multistream","fid":"s","title":"Show","request":{"cmd":"show","fid":"s"}}]}""")
+                    else -> text("unexpected", 400)
+                }
+            }
+        }
+        val p = playlist()
+        val remote = requireNotNull(library.openRemoteCatalogue(p))
+        assertEquals(0, h.server.requestCount)
+        val root = remote.root()
+        assertEquals(1, h.server.requestCount)
+        val categories = root.entries.filterIsInstance<VodCatalogEntry.Category>()
+        assertEquals(2, categories.size)
+        val first = remote.page(categories[0].cursor)
+        assertEquals(2, h.server.requestCount)
+        assertEquals(2L, first.reportedCount)
+        assertFalse(first.endKnown)
+        val film = first.entries.filterIsInstance<VodCatalogEntry.Title>().single()
+        assertEquals(VodCatalogKind.MOVIE, film.kind)
+        val second = remote.page(requireNotNull(first.next))
+        assertEquals(3, h.server.requestCount)
+        assertTrue(second.endKnown)
+        val direct = second.entries.filterIsInstance<VodCatalogEntry.Title>().single()
+        assertFalse(direct.locator.contains("temporary.mp4"))
+        val show = remote.page(categories[1].cursor).entries.filterIsInstance<VodCatalogEntry.Title>().single()
+        assertEquals(VodCatalogKind.SERIES, show.kind)
+        val results = remote.search("First").entries.filterIsInstance<VodCatalogEntry.Title>()
+        assertEquals(5, h.server.requestCount)
+        assertEquals(2, results.size)
+        assertTrue(results.all { it.membershipId == null })
+        assertEquals(film.aliases, results[0].aliases)
+        assertEquals(0, h.db.vod().libraryCount(p.id).first())
+        val old = mutableListOf<VPortalClient.Item>()
+        VPortalClient(connection, h.http).catalogue { old.addAll(it) }
+        assertEquals(old.first { it.title == "First" }.id, film.membershipId)
+        assertEquals(old.first { it.title == "Show" }.id, show.membershipId)
+        val other = requireNotNull(library.openRemoteCatalogue(p))
+        val before = h.server.requestCount
+        try {
+            other.page(categories[0].cursor)
+            fail("A cursor must not cross source sessions")
+        } catch (_: IllegalArgumentException) {}
+        assertEquals(before, h.server.requestCount)
+    }
+
+    @Test fun remoteCatalogueDoesNotPretendMissingContinuationIsComplete() = runBlocking {
+        h.routes["/portal/"] = { text("""{"type":"category","count":500,"items":[
+            {"type":"stream","fid":"a","title":"First","request":{"cmd":"play","fid":"a"}}]}""") }
+        val result = VPortalClient(connection, h.http).search("First")
+        assertEquals(500L, result.reportedCount)
+        assertNull(result.next)
+        assertFalse(result.endKnown)
+        assertEquals(1, h.server.requestCount)
     }
 
     @Test fun cabinetLinkValidationAndRedaction() {
