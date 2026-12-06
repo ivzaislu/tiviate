@@ -18,6 +18,20 @@ class PortalRefreshScheduleTest {
         assertEquals(Mode.FULL, s.mode(1, now + PortalRefreshSchedule.FULL_INTERVAL))
     }
 
+    @Test fun summaryModeNeverRequiresFullBaselineOrWeeklyReconciliation() {
+        val s = PortalRefreshSchedule()
+        val now = 10 * PortalRefreshSchedule.DAY
+        assertEquals(Mode.QUICK, s.mode(1, now, summaryOnly = true))
+        s.started(1, now)
+        assertEquals(Mode.SKIP, s.mode(1, now + 1000, summaryOnly = true))
+        s.succeeded(1, now, full = false)
+        assertEquals(0L, s.state(1).full)
+        assertEquals(Mode.QUICK, s.mode(1, now + PortalRefreshSchedule.FULL_INTERVAL, summaryOnly = true))
+        assertEquals(Mode.QUICK, s.mode(1, now + 1, manual = true, summaryOnly = true))
+        assertEquals(Mode.FULL, s.mode(1, now + 1, forceFull = true, summaryOnly = true))
+        assertEquals(Mode.FULL, s.mode(2, now))
+    }
+
     @Test fun cooldownAndManualOverridesArePerSource() {
         val s = PortalRefreshSchedule()
         val now = 10 * PortalRefreshSchedule.DAY
