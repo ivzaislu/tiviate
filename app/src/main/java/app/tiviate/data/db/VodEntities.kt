@@ -135,6 +135,21 @@ interface VodDao {
     @Query("SELECT * FROM movie WHERE playlistId = :playlistId AND streamId IN (:ids)")
     fun storedMoviesBlocking(playlistId: Long, ids: List<Long>): List<MovieEntity>
 
+    @Query("SELECT * FROM series WHERE playlistId = :playlistId AND seriesId IN (:ids)")
+    fun storedSeriesBlocking(playlistId: Long, ids: List<Long>): List<SeriesEntity>
+
+    @Query("SELECT streamId FROM movie WHERE playlistId = :playlistId")
+    fun movieIdsBlocking(playlistId: Long): List<Long>
+
+    @Query("SELECT seriesId FROM series WHERE playlistId = :playlistId AND (:legacy IS NULL OR portalLegacy = :legacy)")
+    fun seriesIdsBlocking(playlistId: Long, legacy: Boolean?): List<Long>
+
+    @Query("DELETE FROM movie WHERE playlistId = :playlistId AND streamId IN (:ids)")
+    fun deleteMovieIdsBlocking(playlistId: Long, ids: List<Long>): Int
+
+    @Query("DELETE FROM series WHERE playlistId = :playlistId AND seriesId IN (:ids)")
+    fun deleteSeriesIdsBlocking(playlistId: Long, ids: List<Long>): Int
+
     @Query("DELETE FROM movie WHERE playlistId = :playlistId AND syncStamp != :keep") fun deleteStaleMoviesBlocking(playlistId: Long, keep: Long): Int
     @Query("DELETE FROM series WHERE playlistId = :playlistId AND syncStamp != :keep") fun deleteStaleSeriesBlocking(playlistId: Long, keep: Long): Int
     @Query("DELETE FROM series WHERE playlistId = :playlistId AND portalLegacy = :legacy AND syncStamp != :keep") fun deleteStaleStalkerSeriesBlocking(playlistId: Long, legacy: Boolean, keep: Long): Int

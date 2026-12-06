@@ -191,15 +191,15 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
     }
 
     /** Publish one server response at a time; series are kept as routes and opened on demand. */
-    suspend fun catalogue(onPage: (List<Item>) -> Unit) {
-        try { walk(JSONObject(), false, onPage) } catch (_: org.json.JSONException) { invalid() }
+    suspend fun catalogue(full: Boolean = true, onPage: (List<Item>) -> Unit) {
+        try { walk(JSONObject(), false, full, onPage) } catch (_: org.json.JSONException) { invalid() }
     }
     suspend fun episodes(locator: String): List<Item> {
         val out = ArrayList<Item>()
-        try { walk(JSONObject(locator), true) { out.addAll(it) } } catch (_: org.json.JSONException) { invalid() }
+        try { walk(JSONObject(locator), true, true) { out.addAll(it) } } catch (_: org.json.JSONException) { invalid() }
         return out
     }
-    private suspend fun walk(initial: JSONObject, episodes: Boolean, onPage: (List<Item>) -> Unit) {
+    private suspend fun walk(initial: JSONObject, episodes: Boolean, full: Boolean, onPage: (List<Item>) -> Unit) {
         val queue = ArrayDeque<Task>()
         queue.add(Task(initial, "", "", 0))
         val visited = HashSet<String>()
@@ -219,6 +219,7 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
                 deferred.clear()
                 delay(1000L)
             }
+            if (!full && pages >= 256) break
             val task = queue.removeFirst()
             if (++pages > 12_000 || task.depth > 32 || queue.size > 100_000) throw SyncException("VPortal catalogue limit reached; existing titles kept")
             val request = normalize(task.route)
@@ -249,7 +250,7 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
                     if (nextSeen) invalid()
                     nextSeen = true
                     val count = (0 until items.length()).count { n -> items.optJSONObject(n)?.optString("type") !in setOf("next","search","filter") }
-                    queue.addFirst(Task(next(request, route(row), count), task.category, task.path, task.depth, pageSeason, pageMeta))
+                    if (full) queue.addFirst(Task(next(request, route(row), count), task.category, task.path, task.depth, pageSeason, pageMeta))
                     continue
                 }
                 val title = text(row, "title") ?: invalid()

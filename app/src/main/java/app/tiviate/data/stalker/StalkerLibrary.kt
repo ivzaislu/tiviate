@@ -29,7 +29,7 @@ internal class StalkerLibrary(private val client: StalkerPortal, private val wai
     data class Catalog(val movies: List<MovieEntity>, val series: List<SeriesEntity>)
 
     /** Publish each received page instead of waiting for the complete portal catalogue. */
-    suspend fun importCatalog(p: PlaylistEntity, type: String, stamp: Long, onPage: (Catalog) -> Unit) {
+    suspend fun importCatalog(p: PlaylistEntity, type: String, stamp: Long, full: Boolean = true, onPage: (Catalog) -> Unit) {
         val portal = requireNotNull(p.url)
         val mac = requireNotNull(p.xtreamUser)
         val categories = try { retryRead { client.vodCategories(portal, mac, p.userAgent, type) } }
@@ -92,7 +92,7 @@ internal class StalkerLibrary(private val client: StalkerPortal, private val wai
         }
 
         suspend fun load(cursor: PageCursor, categoryId: String?, label: String, salvage: Boolean = false) {
-            walkPages(cursor, catalogue = true, salvage = salvage, fetch = { page ->
+            walkPages(cursor, catalogue = true, salvage = salvage, pageLimit = if (full) MAX_PAGES else 1, fetch = { page ->
                 val response = client.vodPage(portal, mac, p.userAgent, type, page, categoryId = categoryId)
                 if (page == 1 || page % 25 == 0) EventLog.note("Stalker VOD",
                     "playlist=${p.id} $type $label page=$page received=${response.items.size} total=${response.totalItems ?: "unknown"}")
@@ -119,7 +119,7 @@ internal class StalkerLibrary(private val client: StalkerPortal, private val wai
         if (useCategories) {
             data class Pending(val id: String, val label: String, val cursor: PageCursor)
             val pending = ArrayList<Pending>()
-            for ((index, categoryId) in categories.keys.withIndex()) {
+            for ((index, categoryId) in (if (full) categories.keys.toList() else categories.keys.take(256)).withIndex()) {
                 currentCoroutineContext().ensureActive()
                 val label = "category ${index + 1}/${categories.size}"
                 val cursor = PageCursor()
@@ -248,7 +248,7 @@ internal class StalkerLibrary(private val client: StalkerPortal, private val wai
     /** Cursor advances only after a validated page has been delivered. Database write failures
      * propagate rather than being mistaken for a network failure. */
     private suspend fun walkPages(cursor: PageCursor, catalogue: Boolean, fetch: (Int) -> StalkerVodPage,
-                                  salvage: Boolean = false, onPage: (List<StalkerVodItem>) -> Unit) {
+                                  salvage: Boolean = false, pageLimit: Int = MAX_PAGES, onPage: (List<StalkerVodItem>) -> Unit) {
         while (cursor.next <= MAX_PAGES) {
             currentCoroutineContext().ensureActive()
             val page = cursor.next
@@ -285,6 +285,7 @@ internal class StalkerLibrary(private val client: StalkerPortal, private val wai
             if (rows.isNotEmpty()) onPage(rows)
             cursor.seen.addAll(rows.map { it.id })
             cursor.next++
+            if (pageLimit < MAX_PAGES && page >= pageLimit) return
             val expected = cursor.total
             if (cursor.skippedPages > 0 &&
                 (cursor.lastKnownPage()?.let { cursor.next.toLong() > it } == true || response.items.isEmpty()))

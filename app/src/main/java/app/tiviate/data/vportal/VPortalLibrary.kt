@@ -22,7 +22,7 @@ internal class VPortalLibrary(private val http: OkHttpClient) {
     suspend fun validate(p: PlaylistEntity) = client(p).validateAccess()
 
     suspend fun importCatalog(p: PlaylistEntity, stamp: Long, oldMovies: List<VPortalIdentity.Stored> = emptyList(),
-                              oldSeries: List<VPortalIdentity.Stored> = emptyList(), onPage: (Batch) -> Unit) {
+                              oldSeries: List<VPortalIdentity.Stored> = emptyList(), full: Boolean = true, onPage: (Batch) -> Unit) {
         var sort = 0
         val movieIndex = VPortalIdentity.Index(oldMovies, false)
         val seriesIndex = VPortalIdentity.Index(oldSeries, true)
@@ -48,7 +48,7 @@ internal class VPortalLibrary(private val http: OkHttpClient) {
             }
             if (movies.isNotEmpty() || series.isNotEmpty()) onPage(Batch(movies, series))
         }
-        client(p).catalogue { items ->
+        client(p).catalogue(full) { items ->
             val ready = ArrayList<Pair<Pending, Long>>()
             for (item in items) {
                 val index = when (item.kind) {
@@ -64,6 +64,7 @@ internal class VPortalLibrary(private val http: OkHttpClient) {
         }
         // Only a successful full traversal can prove a move is unambiguous. On a partial scan
         // deferred rows remain untouched, and the old catalogue and watch keys are retained.
+        if (!full) return // no proof of unique category moves from a sample
         pending.chunked(200).forEach { batch ->
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             emit(batch.map { entry ->

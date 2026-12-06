@@ -51,21 +51,21 @@ class LibrarySyncer(
      * Returns how many films and series were loaded (0 for playlists without an Xtream login). Films and series load on their own:
      * one failing keeps that list as it was and still loads the other; it then throws the first failure.
      */
-    suspend fun sync(playlistId: Long): Int {
+    suspend fun sync(playlistId: Long, full: Boolean = true): Int {
         _active.update { it + playlistId }
-        try { return syncInternal(playlistId) }
+        try { return syncInternal(playlistId, full) }
         finally { _active.update { it - playlistId } }
     }
 
-    private suspend fun syncInternal(playlistId: Long): Int = withContext(Dispatchers.IO) {
+    private suspend fun syncInternal(playlistId: Long, full: Boolean): Int = withContext(Dispatchers.IO) {
         val p = db.playlists().get(playlistId) ?: return@withContext 0
         if (p.type == PlaylistType.VPORTAL) {
             try {
                 val stamp = clock()
-                val count = syncVPortal(p, stamp)
-                db.playlists().markSynced(p.id, stamp, null)
+                val count = syncVPortal(p, stamp, full)
+                if (full) db.playlists().markSynced(p.id, stamp, null)
                 _problems.update { it - p.id }
-                app.tiviate.data.EventLog.note("VPortal", "playlist=$playlistId catalogue complete: $count titles")
+                app.tiviate.data.EventLog.note("VPortal", "playlist=$playlistId ${if (full) "catalogue complete" else "quick check complete"}: $count titles examined")
                 return@withContext count
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -79,9 +79,9 @@ class LibrarySyncer(
         if (p.type == PlaylistType.STALKER) {
             app.tiviate.data.EventLog.note("Stalker VOD", "playlist=$playlistId sync started (movies=${p.loadMovies}, series=${p.loadSeries})")
             try {
-                val count = syncStalker(p, clock())
+                val count = syncStalker(p, clock(), full)
                 _problems.update { it - p.id }
-                app.tiviate.data.EventLog.note("Stalker VOD", "playlist=$playlistId sync complete: $count titles")
+                app.tiviate.data.EventLog.note("Stalker VOD", "playlist=$playlistId ${if (full) "sync complete" else "quick check complete"}: $count titles examined")
                 return@withContext count
             } catch (e: CancellationException) {
                 throw e
@@ -110,12 +110,13 @@ class LibrarySyncer(
     }
 
     /** Import movies and series independently so a large movie library cannot delay the series tab. */
-    private suspend fun syncStalker(p: PlaylistEntity, stamp: Long): Int = coroutineScope {
+    private suspend fun syncStalker(p: PlaylistEntity, stamp: Long, full: Boolean): Int = coroutineScope {
         val adapter = StalkerLibrary(stalker, catalogueWait)
         if (!p.loadMovies) db.vod().deleteMovies(p.id)
         if (!p.loadSeries) db.vod().deleteSeries(p.id)
 
         suspend fun importType(type: String): Result<Int> {
+            val diff = PortalCatalogueDiff(db, p, full, legacy = type == "vod")
             var count = 0
             val movies = ArrayList<MovieEntity>(STALKER_BATCH)
             val series = ArrayList<SeriesEntity>(STALKER_BATCH)
@@ -124,10 +125,7 @@ class LibrarySyncer(
             fun flush() {
                 if (movies.isEmpty() && series.isEmpty()) return
                 try {
-                    db.runInTransaction {
-                        movies.chunked(BATCH).forEach(db.vod()::upsertMoviesBlocking)
-                        series.chunked(BATCH).forEach(db.vod()::upsertSeriesBlocking)
-                    }
+                    diff.save(movies, series)
                 } catch (e: Exception) {
                     storageFailed = true
                     throw e
@@ -139,7 +137,7 @@ class LibrarySyncer(
                 app.tiviate.data.EventLog.note("Stalker VOD", "playlist=${p.id} $type saved=$count")
             }
             return try {
-                adapter.importCatalog(p, type, stamp) { batch ->
+                adapter.importCatalog(p, type, stamp, full = full) { batch ->
                     if (p.loadMovies && type == "vod") movies.addAll(batch.movies)
                     if (p.loadSeries) series.addAll(batch.series)
                     // First page is visible immediately. Coalesce later tiny pages.
@@ -147,11 +145,8 @@ class LibrarySyncer(
                 }
                 flush()
                 // Only prune this catalogue after all its pages were fetched and written successfully.
-                db.runInTransaction {
-                    if (p.loadMovies && type == "vod") db.vod().deleteStaleMoviesBlocking(p.id, stamp)
-                    if (p.loadSeries) db.vod().deleteStaleStalkerSeriesBlocking(p.id, type == "vod", stamp)
-                }
-                app.tiviate.data.EventLog.note("Stalker VOD", "playlist=${p.id} $type complete: $count titles")
+                diff.complete()
+                app.tiviate.data.EventLog.note("Stalker VOD", "playlist=${p.id} $type full=$full examined=$count changed=${diff.changed} unchanged=${diff.unchanged} removed=${diff.removed}")
                 Result.success(count)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -175,10 +170,11 @@ class LibrarySyncer(
         results.sumOf { it.getOrThrow() }
     }
 
-    private suspend fun syncVPortal(p: PlaylistEntity, stamp: Long): Int {
+    private suspend fun syncVPortal(p: PlaylistEntity, stamp: Long, full: Boolean): Int {
         if (!p.loadMovies) db.vod().deleteMovies(p.id)
         if (!p.loadSeries) db.vod().deleteSeries(p.id)
         if (!p.loadMovies && !p.loadSeries) return 0
+        val diff = PortalCatalogueDiff(db, p, full, legacy = null)
         var count = 0
         val movies = ArrayList<MovieEntity>(STALKER_BATCH)
         val series = ArrayList<SeriesEntity>(STALKER_BATCH)
@@ -187,18 +183,7 @@ class LibrarySyncer(
         fun flush() {
             if (movies.isEmpty() && series.isEmpty()) return
             try {
-                db.runInTransaction {
-                    val dao = db.vod()
-                    movies.chunked(BATCH).forEach { batch ->
-                        val known = dao.storedMoviesBlocking(p.id, batch.map { it.streamId }).associateBy { it.streamId }
-                        dao.upsertMoviesBlocking(batch.map { row ->
-                            val old = known[row.streamId]
-                            // First seen locally, not a provider release date. Keep the date across refreshes.
-                            row.copy(addedAt = old?.addedAt ?: old?.syncStamp ?: stamp)
-                        })
-                    }
-                    series.chunked(BATCH).forEach(dao::upsertSeriesBlocking)
-                }
+                diff.save(movies, series)
             } catch (e: Exception) { storageFailed = true; throw e }
             count += movies.size + series.size
             movies.clear()
@@ -209,17 +194,15 @@ class LibrarySyncer(
         try {
             val oldMovies = if (p.loadMovies) db.vod().vportalMoviesBlocking(p.id) else emptyList()
             val oldSeries = if (p.loadSeries) db.vod().vportalSeriesBlocking(p.id) else emptyList()
-            VPortalLibrary(http).importCatalog(p, stamp, oldMovies, oldSeries) { batch ->
+            VPortalLibrary(http).importCatalog(p, stamp, oldMovies, oldSeries, full = full) { batch ->
                 movies.addAll(batch.movies)
                 series.addAll(batch.series)
                 if (CatalogueBatchPolicy.shouldFlush(count, movies.size + series.size, System.nanoTime() - lastWrite)) flush()
             }
             flush()
-            if (count == 0) throw SyncException("VPortal returned no titles; existing catalogue kept")
-            db.runInTransaction {
-                if (p.loadMovies) db.vod().deleteStaleMoviesBlocking(p.id, stamp)
-                if (p.loadSeries) db.vod().deleteStaleSeriesBlocking(p.id, stamp)
-            }
+            if (full && count == 0) throw SyncException("VPortal returned no titles; existing catalogue kept")
+            diff.complete()
+            app.tiviate.data.EventLog.note("VPortal", "playlist=${p.id} full=$full examined=$count changed=${diff.changed} unchanged=${diff.unchanged} removed=${diff.removed}")
             return count
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
