@@ -184,7 +184,9 @@ fun SearchScreen(sports: Boolean = false) {
             if (series) Screen.SeriesDetails(hit.playlistId, hit.localId) as Screen
             else Screen.MovieDetails(hit.playlistId, hit.localId) as Screen)
     }
-    var selectingRemote by remember(query, libraryEnabled) { mutableStateOf(false) }
+    var selectingRemote by remember { mutableStateOf(false) }
+    val latestQuery by androidx.compose.runtime.rememberUpdatedState(query)
+    val latestLibraryEnabled by androidx.compose.runtime.rememberUpdatedState(libraryEnabled)
     LaunchedEffect(text, searchSettings.activePlaylistId, searchSettings.searchFavoritesFirst, searchSettings.searchLibrary, kids, vodSources) {
         delay(300) // debounce typing
         val pid = searchSettings.activePlaylistId
@@ -461,13 +463,20 @@ fun SearchScreen(sports: Boolean = false) {
             }
         }
         if (libraryEnabled && remoteTargets.isNotEmpty()) {
-            GlobalRemoteSearchRows(query, remoteTargets, localHits) { session, entry ->
+            GlobalRemoteSearchRows(query, remoteTargets, localHits) { playlistId, session, entry ->
                 if (!selectingRemote) {
                     selectingRemote = true
                     scope.launch {
                         try {
-                            if (graph.profiles.kidsOn.first() || !graph.settings.settings.first().searchLibrary) return@launch
-                            when (val selected = graph.playlists.selectRemoteVod(session, entry)) {
+                            suspend fun allowed(): Boolean {
+                                if (!latestLibraryEnabled || latestQuery != query || graph.profiles.kidsOn.first() || !graph.settings.settings.first().searchLibrary) return false
+                                val prefix = if (entry.kind == app.tiviate.data.catalog.VodCatalogKind.SERIES) "scat:" else "mcat:"
+                                return graph.db.vod().marks(playlistId, app.tiviate.data.LibraryRepository.HIDDEN_GROUP).first().none { it.itemKey.startsWith(prefix) }
+                            }
+                            if (!allowed()) return@launch
+                            val selected = graph.playlists.selectRemoteVod(session, entry)
+                            if (!allowed()) return@launch
+                            when (selected) {
                                 is app.tiviate.data.catalog.RemoteVodSelection.Movie -> {
                                     if (searchSettings.searchHistoryOn) graph.settings.update { it.copy(recentSearches = app.tiviate.data.rememberSearch(it.recentSearches, query)) }
                                     nav.push(Screen.MovieDetails(selected.row.playlistId, selected.row.streamId))
