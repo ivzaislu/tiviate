@@ -47,6 +47,60 @@ class StalkerLibrarySyncTest {
         route("vod&action=create_link", """{"cmd":"ffmpeg https://edge.example/film.mp4?token=short"}""")
     }
 
+    @Test fun optedInStalkerReadsCategoriesAndEndpointCountsWithoutImporting() = runBlocking {
+        serve()
+        val p = playlist()
+        h.db.playlists().update(p.copy(loadLive = false))
+        val schedule = PortalRefreshSchedule()
+        val repo = app.tiviate.data.PlaylistRepository(h.db, h.http, h.playlistSyncer(), h.epgSyncer(),
+            clock = { h.now }, librarySyncer = syncer, portalSchedule = schedule, summaryStalker = portal)
+        assertTrue(repo.setPortalOnDemand(p.id, true))
+        val mode = app.tiviate.data.PlaylistUpdate.DAILY
+        repo.scheduledUpdate(mode, atStart = true, guideOnStart = false)
+        // Cold MAG login + two category lists and two first-page requests.
+        assertEquals(6, h.server.requestCount)
+        val snapshot = requireNotNull(repo.portalCategorySummary(p.id).first())
+        assertEquals(2L, snapshot.vodEndpointCount)
+        assertEquals(1L, snapshot.seriesEndpointCount)
+        assertEquals(listOf("Films", "Series"), snapshot.categories.map { it.name })
+        assertNull(snapshot.membershipSum)
+        assertEquals(0, h.db.vod().libraryCount(p.id).first())
+        assertEquals(0L, schedule.state(p.id).full)
+        h.now += PortalRefreshSchedule.FULL_INTERVAL
+        val before = h.server.requestCount
+        repo.scheduledUpdate(mode, atStart = false, guideOnStart = false)
+        assertEquals(before + 4, h.server.requestCount)
+        assertEquals(0, h.db.vod().libraryCount(p.id).first())
+        assertEquals(0L, schedule.state(p.id).full)
+        // Wildcard count may be unavailable, but the client must not crawl all pages.
+        h.routes[api + "vod&action=get_ordered_list&p=1&category="] = { text("unavailable", 503) }
+        val after = h.server.requestCount
+        assertTrue(repo.refreshVPortalCategorySnapshot(p.id))
+        assertEquals(after + 4, h.server.requestCount)
+        assertNull(repo.portalCategorySummary(p.id).first()?.vodEndpointCount)
+        assertEquals(0, h.db.vod().libraryCount(p.id).first())
+    }
+
+    @Test fun authoritativePortalPruningPreservesTitlesReferencedByUserState() = runBlocking {
+        serve()
+        val p = playlist()
+        assertEquals(3, syncer.sync(p.id))
+        val film = StalkerLibrary.stableId("movie", "film-a")
+        val legacy = StalkerLibrary.stableId("legacy", "old-s")
+        val native = StalkerLibrary.stableId("series", "show-b")
+        h.db.vod().savePref(app.tiviate.data.db.TitlePrefEntity(p.id, "movie:$film", audioLang = "de"))
+        h.db.vod().saveProgress(app.tiviate.data.db.WatchProgressEntity(p.id, "episode:9", "Old show", null, 100, 500, h.now, seriesId = legacy))
+        // Complete scans now omit the old film and legacy series; native series is unreferenced.
+        route("vod&action=get_ordered_list&p=1&category=", """{"total_items":0,"max_page_items":1,"data":[]}""")
+        route("series&action=get_ordered_list&p=1&category=", """{"total_items":0,"max_page_items":1,"data":[]}""")
+        syncer.sync(p.id)
+        assertNotNull(h.db.vod().movie(p.id, film))
+        assertNotNull(h.db.vod().seriesItem(p.id, legacy))
+        assertNull(h.db.vod().seriesItem(p.id, native))
+        assertEquals("de", h.db.vod().pref(p.id, "movie:$film")?.audioLang)
+        assertEquals(100L, h.db.vod().progress(p.id, "episode:9")?.positionMs)
+    }
+
     @Test fun remoteStalkerUsesIndividualPagesAndExistingKeysForBothSeriesTypes() = runBlocking {
         serve()
         val p = playlist()
