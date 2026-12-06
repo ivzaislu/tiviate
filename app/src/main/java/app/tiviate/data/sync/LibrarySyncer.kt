@@ -51,18 +51,18 @@ class LibrarySyncer(
      * Returns how many films and series were loaded (0 for playlists without an Xtream login). Films and series load on their own:
      * one failing keeps that list as it was and still loads the other; it then throws the first failure.
      */
-    suspend fun sync(playlistId: Long, full: Boolean = true): Int {
+    suspend fun sync(playlistId: Long, full: Boolean = true, preserveDisabled: Boolean = false): Int {
         _active.update { it + playlistId }
-        try { return syncInternal(playlistId, full) }
+        try { return syncInternal(playlistId, full, preserveDisabled) }
         finally { _active.update { it - playlistId } }
     }
 
-    private suspend fun syncInternal(playlistId: Long, full: Boolean): Int = withContext(Dispatchers.IO) {
+    private suspend fun syncInternal(playlistId: Long, full: Boolean, preserveDisabled: Boolean): Int = withContext(Dispatchers.IO) {
         val p = db.playlists().get(playlistId) ?: return@withContext 0
         if (p.type == PlaylistType.VPORTAL) {
             try {
                 val stamp = clock()
-                val count = syncVPortal(p, stamp, full)
+                val count = syncVPortal(p, stamp, full, preserveDisabled)
                 if (full) db.playlists().markSynced(p.id, stamp, null)
                 else db.playlists().setError(p.id, null)
                 _problems.update { it - p.id }
@@ -80,7 +80,7 @@ class LibrarySyncer(
         if (p.type == PlaylistType.STALKER) {
             app.tiviate.data.EventLog.note("Stalker VOD", "playlist=$playlistId sync started (full=$full, movies=${p.loadMovies}, series=${p.loadSeries})")
             try {
-                val count = syncStalker(p, clock(), full)
+                val count = syncStalker(p, clock(), full, preserveDisabled)
                 _problems.update { it - p.id }
                 app.tiviate.data.EventLog.note("Stalker VOD", "playlist=$playlistId ${if (full) "sync complete" else "quick check complete"}: $count titles examined")
                 return@withContext count
@@ -111,10 +111,10 @@ class LibrarySyncer(
     }
 
     /** Import movies and series independently so a large movie library cannot delay the series tab. */
-    private suspend fun syncStalker(p: PlaylistEntity, stamp: Long, full: Boolean): Int = coroutineScope {
+    private suspend fun syncStalker(p: PlaylistEntity, stamp: Long, full: Boolean, preserveDisabled: Boolean): Int = coroutineScope {
         val adapter = StalkerLibrary(stalker, catalogueWait)
-        if (!p.loadMovies) db.vod().deleteMovies(p.id)
-        if (!p.loadSeries) db.vod().deleteSeries(p.id)
+        if (!preserveDisabled && !p.loadMovies) db.vod().deleteMovies(p.id)
+        if (!preserveDisabled && !p.loadSeries) db.vod().deleteSeries(p.id)
 
         suspend fun importType(type: String): Result<Int> {
             val diff = PortalCatalogueDiff(db, p, full, legacy = type == "vod")
@@ -171,9 +171,9 @@ class LibrarySyncer(
         results.sumOf { it.getOrThrow() }
     }
 
-    private suspend fun syncVPortal(p: PlaylistEntity, stamp: Long, full: Boolean): Int {
-        if (!p.loadMovies) db.vod().deleteMovies(p.id)
-        if (!p.loadSeries) db.vod().deleteSeries(p.id)
+    private suspend fun syncVPortal(p: PlaylistEntity, stamp: Long, full: Boolean, preserveDisabled: Boolean): Int {
+        if (!preserveDisabled && !p.loadMovies) db.vod().deleteMovies(p.id)
+        if (!preserveDisabled && !p.loadSeries) db.vod().deleteSeries(p.id)
         if (!p.loadMovies && !p.loadSeries) return 0
         val diff = PortalCatalogueDiff(db, p, full, legacy = null)
         var count = 0
