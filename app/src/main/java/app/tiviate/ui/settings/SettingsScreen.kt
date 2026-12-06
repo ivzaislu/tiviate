@@ -790,6 +790,7 @@ private fun PlaylistsSection() {
             ActionButton(t("M3U link"), { nav.push(Screen.AddPlaylist(PlaylistType.M3U_URL)) })
             ActionButton(t("Xtream Codes"), { nav.push(Screen.AddPlaylist(PlaylistType.XTREAM)) })
             ActionButton(t("Stalker portal"), { nav.push(Screen.AddPlaylist(PlaylistType.STALKER)) }, tag = "add_stalker")
+            ActionButton(t("VPortal"), { nav.push(Screen.AddPlaylist(PlaylistType.VPORTAL)) }, tag = "add_vportal")
             ActionButton(t("Local file"), { nav.push(Screen.AddPlaylist(PlaylistType.M3U_FILE)) })
         }
         // Organise from your phone (0.7.4): the page is served only while this panel is open.
@@ -853,7 +854,7 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
         PlaylistType.M3U_URL -> Icons.Rounded.Link
         PlaylistType.M3U_FILE -> Icons.Rounded.FolderOpen
         PlaylistType.XTREAM -> Icons.Rounded.Dns
-        PlaylistType.STALKER -> Icons.Rounded.Router
+        PlaylistType.STALKER, PlaylistType.VPORTAL -> Icons.Rounded.Router
     }
     Column(
         Modifier.fillMaxWidth()
@@ -878,6 +879,7 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
                         PlaylistType.M3U_FILE -> t("Local file")
                         PlaylistType.XTREAM -> t("Xtream Codes")
                         PlaylistType.STALKER -> t("Stalker portal")
+                        PlaylistType.VPORTAL -> t("VPortal")
                     },
                     style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize),
                 )
@@ -907,7 +909,7 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
         }
         if (loadChoices && hasLibrary) {
             Caption(t("Turn off what you don't watch from this account: it loads faster and uses less storage. The playlist updates now."))
-            ToggleRow(t("Live TV"), p.loadLive, { setLoad(live = !p.loadLive) }, tag = "playlist_load_live_$index")
+            if (p.type != PlaylistType.VPORTAL) ToggleRow(t("Live TV"), p.loadLive, { setLoad(live = !p.loadLive) }, tag = "playlist_load_live_$index")
             ToggleRow(t("Movies"), p.loadMovies, { setLoad(movies = !p.loadMovies) }, tag = "playlist_load_movies_$index")
             ToggleRow(t("Series"), p.loadSeries, { setLoad(series = !p.loadSeries) }, tag = "playlist_load_series_$index")
         }

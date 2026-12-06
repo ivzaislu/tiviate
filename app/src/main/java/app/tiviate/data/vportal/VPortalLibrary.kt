@@ -20,7 +20,7 @@ internal class VPortalLibrary(private val http: OkHttpClient) {
 
     suspend fun validate(p: PlaylistEntity) = client(p).validateAccess()
 
-    suspend fun import(p: PlaylistEntity, stamp: Long, onPage: (Batch) -> Unit) {
+    suspend fun importCatalog(p: PlaylistEntity, stamp: Long, onPage: (Batch) -> Unit) {
         var sort = 0
         val keys = HashSet<Long>()
         client(p).catalogue { items ->

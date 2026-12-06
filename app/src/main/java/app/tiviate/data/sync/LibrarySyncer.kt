@@ -189,7 +189,7 @@ class LibrarySyncer(
             app.tiviate.data.EventLog.note("VPortal", "playlist=" + p.id + " saved=$count")
         }
         try {
-            VPortalLibrary(http).import(p, stamp) { batch ->
+            VPortalLibrary(http).importCatalog(p, stamp) { batch ->
                 movies.addAll(batch.movies)
                 series.addAll(batch.series)
                 if (count == 0 || movies.size + series.size >= STALKER_BATCH || System.nanoTime() - lastWrite >= 1_000_000_000L) flush()

@@ -61,12 +61,14 @@ fun WelcomeScreen() {
             SourceCard(t("M3U link"), t("Paste a playlist web address"), m.focusRequester(first)) { nav.push(Screen.AddPlaylist(PlaylistType.M3U_URL)) }
             SourceCard(t("Xtream Codes"), t("Server, username and password"), m) { nav.push(Screen.AddPlaylist(PlaylistType.XTREAM)) }
             SourceCard(t("Stalker portal"), t("Portal address and MAC"), m.testTag("welcome_stalker")) { nav.push(Screen.AddPlaylist(PlaylistType.STALKER)) }
+            SourceCard(t("VPortal"), t("Movies & Series"), m.testTag("welcome_vportal")) { nav.push(Screen.AddPlaylist(PlaylistType.VPORTAL)) }
             SourceCard(t("Local file"), t("An .m3u file on this device"), m) { nav.push(Screen.AddPlaylist(PlaylistType.M3U_FILE)) }
         }
         if (narrow) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) { cards(Modifier.fillMaxWidth().height(96.dp)) }
         } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) { cards(Modifier.width(196.dp).height(118.dp)) }
+            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { cards(Modifier.width(164.dp).height(110.dp)) }
         }
         // Back from a reinstall or a new TV: a backup brings the playlists and settings back (GitHub discussion #15).
         Spacer(Modifier.height(24.dp))

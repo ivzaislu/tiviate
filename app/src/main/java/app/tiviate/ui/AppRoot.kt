@@ -74,10 +74,11 @@ fun AppRoot() {
         if (settings.activePlaylistId != active.id) graph.settings.update { it.copy(activePlaylistId = active.id) }
         nav.replaceAll(Screen.Player)
         // TV: start on the guide (Back goes fullscreen). Phones open on their Live screen (video and list).
-        if (!opening && !settings.startFullscreen && settings.guideScreen && !phoneLayout) nav.push(Screen.Guide)
+        if (!opening && active.type == app.tiviate.data.db.PlaylistType.VPORTAL) nav.push(Screen.Library)
+        else if (!opening && !settings.startFullscreen && settings.guideScreen && !phoneLayout) nav.push(Screen.Guide)
         // Phones and tablets: "Show the TV guide" off starts the Live screen on the channels (not the guide
         // it remembered), and "Open last channel fullscreen on start" really turns to fullscreen.
-        if (!opening && phoneLayout) {
+        if (!opening && phoneLayout && active.type != app.tiviate.data.db.PlaylistType.VPORTAL) {
             if (!settings.guideScreen) app.tiviate.ui.phone.PhoneHomeView.current = app.tiviate.ui.phone.PhoneView.CHANNELS
             if (settings.startFullscreen) (context as? android.app.Activity)?.let { app.tiviate.ui.phone.Rotation.fullscreen(it, on = true) }
         }

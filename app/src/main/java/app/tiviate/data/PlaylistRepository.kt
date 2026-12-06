@@ -183,8 +183,10 @@ class PlaylistRepository(
         syncLock.withLock {
             try {
                 playlistSyncer.sync(playlistId) { trySend(SyncProgress.Channels(it)) }
-                send(SyncProgress.Guide(0))
-                epgSyncer.syncForPlaylist(playlistId) { trySend(SyncProgress.Guide(it)) }
+                if (db.playlists().get(playlistId)?.type != PlaylistType.VPORTAL) {
+                    send(SyncProgress.Guide(0))
+                    epgSyncer.syncForPlaylist(playlistId) { trySend(SyncProgress.Guide(it)) }
+                }
                 send(SyncProgress.Done)
                 EventLog.note("Playlist", "$playlistId loaded")
                 syncLibraryLater(playlistId)

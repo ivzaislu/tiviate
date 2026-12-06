@@ -37,6 +37,8 @@ import androidx.tv.material3.Text
 import app.tiviate.core.stalker.StalkerUrls
 import app.tiviate.core.xtream.XtreamCredentials
 import app.tiviate.data.db.PlaylistType
+import app.tiviate.data.vportal.VPortalLink
+import kotlinx.coroutines.CancellationException
 import app.tiviate.ui.LocalGraph
 import app.tiviate.ui.LocalNavigator
 import app.tiviate.ui.Screen
@@ -70,6 +72,7 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
     var preferHls by remember { mutableStateOf(false) }
     var showBrowser by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
     val firstField = remember { FocusRequester() }
     val saveButton = remember { FocusRequester() }
     // Down from the last field always lands on "Add playlist" (never on Cancel).
@@ -102,8 +105,10 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
 
     fun save() {
         error = validate(type, url, server, username, password, fileUri)
-        if (error != null) return
+        if (error != null || saving) return
+        saving = true
         scope.launch {
+            try {
             val repo = graph.playlists
             if (editId != null) {
                 when (type) {
@@ -111,6 +116,7 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                     PlaylistType.M3U_FILE -> repo.updateM3uFile(editId, name, fileUri!!, epgUrl)
                     PlaylistType.XTREAM -> repo.updateXtream(editId, name, XtreamCredentials(server, username, password), preferHls, userAgent)
                     PlaylistType.STALKER -> repo.updateStalker(editId, name, url, StalkerUrls.mac(username)!!, userAgent)
+                    PlaylistType.VPORTAL -> repo.updateVPortal(editId, name, requireNotNull(vportalConnection(url, password)))
                 }
                 nav.push(Screen.Syncing(editId, isEdit = true)) // reload with the new details
                 return@launch
@@ -120,8 +126,15 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                 PlaylistType.M3U_FILE -> repo.addM3uFile(name.ifBlank { t("Local playlist") }, fileUri!!, epgUrl)
                 PlaylistType.XTREAM -> repo.addXtream(name.ifBlank { defaultName(server) }, XtreamCredentials(server, username, password), preferHls, userAgent)
                 PlaylistType.STALKER -> repo.addStalker(name.ifBlank { defaultName(url) }, url, StalkerUrls.mac(username)!!, userAgent)
+                PlaylistType.VPORTAL -> {
+                    val connection = requireNotNull(vportalConnection(url, password))
+                    repo.addVPortal(name.ifBlank { defaultName(connection.endpoint) }, connection)
+                }
             }
             nav.push(Screen.Syncing(id))
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { error = t("Couldn't save the playlist") }
+            finally { saving = false }
         }
     }
 
@@ -159,7 +172,7 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
         }
         nav.push(Screen.Syncing(id))
     }
-    val phoneHelp = editId == null && LocalFormFactor.current == FormFactor.TV
+    val phoneHelp = editId == null && type != PlaylistType.VPORTAL && LocalFormFactor.current == FormFactor.TV
 
     val header = @Composable {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -188,6 +201,12 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                     TvTextField(t("MAC address"), username, { username = it }, tag = "field_mac", hint = "00:1A:79:12:34:56", keyboardType = KeyboardType.Text)
                     TvTextField(t("Name (optional)"), name, { name = it }, tag = "field_name", keyboardType = KeyboardType.Text)
                     TvTextField(t("User-Agent (optional)"), userAgent, { userAgent = it }, toSave, tag = "field_ua", keyboardType = KeyboardType.Text)
+                }
+                PlaylistType.VPORTAL -> {
+                    TvTextField(t("VPortal cabinet link or address"), url, { url = it }, Modifier.focusRequester(firstField),
+                        tag = "field_vportal", hint = "portal::[key:…]https://…/", password = true)
+                    TvTextField(t("VPortal key (if using address only)"), password, { password = it }, tag = "field_vportal_key", password = true)
+                    TvTextField(t("Name (optional)"), name, { name = it }, toSave, tag = "field_name", keyboardType = KeyboardType.Text)
                 }
                 PlaylistType.M3U_FILE -> {
                     ActionButton(
@@ -235,12 +254,14 @@ private fun title(type: PlaylistType) = when (type) {
     PlaylistType.XTREAM -> t("Xtream Codes")
     PlaylistType.M3U_FILE -> t("Local file")
     PlaylistType.STALKER -> t("Stalker portal")
+    PlaylistType.VPORTAL -> t("VPortal")
 }
 
 private fun help(type: PlaylistType) = when (type) {
     PlaylistType.M3U_URL -> t("Enter the playlist address your provider gave you. The TV guide is picked up automatically when the playlist includes one.")
     PlaylistType.XTREAM -> t("Enter the login details from your provider. Channels, groups and the TV guide are loaded automatically.")
     PlaylistType.M3U_FILE -> t("Pick an .m3u or .m3u8 file stored on this device or on a USB drive.")
+    PlaylistType.VPORTAL -> t("Paste your VPortal cabinet link or enter the portal address and key separately. Movies and series only.")
     PlaylistType.STALKER -> t("Enter the portal address and the MAC address your provider registered for you. Channels and groups load automatically; for the TV guide, add your provider's XMLTV link in Settings → TV guide.")
 }
 
@@ -248,6 +269,7 @@ private fun validate(type: PlaylistType, url: String, server: String, user: Stri
     PlaylistType.M3U_URL -> if (!url.trim().startsWith("http://") && !url.trim().startsWith("https://")) "Enter an address starting with http:// or https://" else null
     PlaylistType.XTREAM -> if (server.isBlank() || user.isBlank() || pass.isBlank()) t("Server, username and password are all required") else null
     PlaylistType.M3U_FILE -> if (file == null) t("Choose a playlist file first") else null
+    PlaylistType.VPORTAL -> if (vportalConnection(url, pass) == null) t("Invalid VPortal link or key") else null
     PlaylistType.STALKER -> when {
         url.isBlank() -> t("Enter the portal address your provider gave you")
         StalkerUrls.mac(user) == null -> t("Enter the MAC address, for example 00:1A:79:12:34:56")
@@ -257,3 +279,6 @@ private fun validate(type: PlaylistType, url: String, server: String, user: Stri
 
 private fun defaultName(address: String): String =
     address.substringAfter("://").substringBefore('/').substringBefore(':').ifBlank { t("My playlist") }
+
+private fun vportalConnection(url: String, key: String): VPortalLink? =
+    if (url.trim().startsWith("portal::")) VPortalLink.parse(url) else VPortalLink.of(url.trim(), key)
