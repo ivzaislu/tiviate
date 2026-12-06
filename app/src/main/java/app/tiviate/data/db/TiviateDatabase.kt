@@ -30,10 +30,9 @@ abstract class TiviateDatabase : RoomDatabase() {
     companion object {
         fun create(context: Context): TiviateDatabase =
             Room.databaseBuilder(context, TiviateDatabase::class.java, "tiviate.db")
+                .openHelperFactory(EncryptedDatabase.factory(context.applicationContext))
                 .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                 .addMigrations(*Migrations.ALL)
-                // Only a downgrade (older app over newer data) may start fresh; upgrades always migrate.
-                .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                 .build()
     }
 }

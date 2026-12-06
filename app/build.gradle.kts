@@ -105,6 +105,8 @@ dependencies {
     implementation(libs.coroutines.android)
     implementation(libs.profileinstaller)
     implementation(libs.room.runtime)
+    // SQLCipher supports the existing Room/SupportSQLite API and API 23+ (including Android TV 11).
+    implementation("net.zetetic:sqlcipher-android:4.12.0")
     implementation(libs.room.ktx)
     implementation(libs.room.paging)
     // AC3/E-AC3/DTS/MP2 audio the TV chip cannot decode (GPL-3.0; see NOTICE).
