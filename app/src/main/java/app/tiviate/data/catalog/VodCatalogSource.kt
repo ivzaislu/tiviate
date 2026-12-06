@@ -55,6 +55,11 @@ internal sealed interface VodCatalogEntry {
     }
 }
 
+/** An exact read-only genre route advertised by the provider, not a guessed parameter. */
+internal class VodGenreFilter(val title: String, val cursor: VodCatalogCursor) {
+    override fun toString() = "VodGenreFilter(redacted)"
+}
+
 internal class VodCatalogPage(
     val entries: List<VodCatalogEntry>,
     /** Server-reported count for this route, not a unique global movie/series total. */
@@ -62,6 +67,7 @@ internal class VodCatalogPage(
     val next: VodCatalogCursor?,
     /** False when continuation or completeness is uncertain, even if next is null. */
     val endKnown: Boolean,
+    val genreFilters: List<VodGenreFilter> = emptyList(),
 ) {
     override fun toString() = "VodCatalogPage(entries=${entries.size}, hasNext=${next != null})"
 }
