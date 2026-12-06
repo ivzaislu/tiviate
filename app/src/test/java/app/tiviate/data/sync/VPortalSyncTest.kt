@@ -413,6 +413,79 @@ class VPortalSyncTest {
         assertEquals(7, requests)
     }
 
+    @Test fun categoryCountsPersistWithoutImportAndRetainLastSnapshotOnFailure() = runBlocking {
+        var failCategory = false
+        var rootContinuation = false
+        h.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val body = JSONObject(request.body.readUtf8())
+                return when (body.optString("cmd")) {
+                    "" -> {
+                        assertEquals(100, body.getInt("limit"))
+                        val items = org.json.JSONArray()
+                            .put(JSONObject("""{"type":"category","title":"Films","request":{"cmd":"films"}}"""))
+                            .put(JSONObject("""{"type":"category","title":"Shows","request":{"cmd":"shows"}}"""))
+                        if (rootContinuation) items.put(JSONObject("""{"type":"next","request":{"offset":2}}"""))
+                        text(JSONObject().put("type", "videoportal").put("items", items).toString())
+                    }
+                    "films" -> {
+                        assertEquals(1, body.getInt("limit"))
+                        assertEquals(0, body.optInt("offset"))
+                        text("""{"type":"category","count":13196,"items":[
+                            {"type":"stream","fid":"a","title":"Private film","url":"https://example.test/temporary.mp4"},
+                            {"type":"next","request":{"offset":1}}]}""")
+                    }
+                    "shows" -> {
+                        assertEquals(1, body.getInt("limit"))
+                        if (failCategory) text("unavailable", 404)
+                        else text("""{"type":"category","count":4928,"items":[
+                            {"type":"multistream","fid":"s","title":"Private show","request":{"cmd":"show","fid":"s"}},
+                            {"type":"next","request":{"offset":1}}]}""")
+                    }
+                    else -> text("unexpected", 400)
+                }
+            }
+        }
+        val p = playlist()
+        val repo = h.repo()
+        assertTrue(repo.refreshVPortalCategorySnapshot(p.id))
+        assertEquals(3, h.server.requestCount)
+        val snapshot = requireNotNull(h.repo().vportalCategorySnapshot(p.id))
+        assertEquals(18124L, snapshot.membershipSum)
+        assertEquals(listOf("Films", "Shows"), snapshot.categories.map { it.name })
+        assertEquals(1, snapshot.categories[0].sampleMovies)
+        assertEquals(1, snapshot.categories[1].sampleSeries)
+        val stored = requireNotNull(h.db.vod().cached(app.tiviate.data.catalog.VodCategorySnapshotStore.KIND, p.id.toString()))
+        assertFalse(stored.json.contains("Private film"))
+        assertFalse(stored.json.contains("temporary.mp4"))
+        assertFalse(stored.json.contains(key))
+        assertFalse(stored.json.contains("cmd"))
+        assertEquals(0, h.db.vod().libraryCount(p.id).first())
+        failCategory = true
+        assertFalse(repo.refreshVPortalCategorySnapshot(p.id))
+        assertEquals(18124L, repo.vportalCategorySnapshot(p.id)?.membershipSum)
+        failCategory = false
+        rootContinuation = true
+        val before = h.server.requestCount
+        assertFalse(repo.refreshVPortalCategorySnapshot(p.id))
+        assertEquals(before + 1, h.server.requestCount)
+        assertEquals(18124L, repo.vportalCategorySnapshot(p.id)?.membershipSum)
+        repo.delete(p.id)
+        assertNull(h.db.vod().cached(app.tiviate.data.catalog.VodCategorySnapshotStore.KIND, p.id.toString()))
+    }
+
+    @Test fun categorySnapshotUnknownCountDoesNotBecomeSampleSize() = runBlocking {
+        val store = app.tiviate.data.catalog.VodCategorySnapshotStore(h.db)
+        val rows = listOf(
+            app.tiviate.data.catalog.VodCategoryCount("one", "Films", 10L, 1, 0, 0),
+            app.tiviate.data.catalog.VodCategoryCount("two", "Shows", null, 0, 1, 0))
+        val snapshot = app.tiviate.data.catalog.VodCategorySnapshot(rows, 123L)
+        store.write(7L, snapshot)
+        assertNull(store.read(7L)?.membershipSum)
+        assertEquals(123L, store.read(7L)?.fetchedAt)
+        assertNull(store.read(8L))
+    }
+
     @Test fun cabinetLinkValidationAndRedaction() {
         val c = requireNotNull(VPortalLink.parse("portal::[key:secret]https\\://example.test/api"))
         assertEquals("https://example.test/api/", c.endpoint)
