@@ -70,11 +70,11 @@ class LibraryRepository(private val db: TiviateDatabase, private val http: OkHtt
      * cursors; changing playlist or credentials opens a new session. No catalogue import is started.
      * Other protocols keep their current storage path until their adapters are implemented.
      */
-    internal fun openRemoteCatalogue(p: PlaylistEntity): app.tiviate.data.catalog.VodCatalogSource? =
+    internal fun openRemoteCatalogue(p: PlaylistEntity): app.tiviate.data.vportal.VPortalRemoteSession? =
         if (p.type == PlaylistType.VPORTAL && p.enabled) {
             val connection = app.tiviate.data.vportal.VPortalLink.of(p.url, p.xtreamPass)
                 ?: throw app.tiviate.data.sync.SyncException("Invalid VPortal connection")
-            app.tiviate.data.vportal.VPortalClient(connection, http)
+            app.tiviate.data.vportal.VPortalRemoteSession(db, p, app.tiviate.data.vportal.VPortalClient(connection, http))
         } else null
 
 
