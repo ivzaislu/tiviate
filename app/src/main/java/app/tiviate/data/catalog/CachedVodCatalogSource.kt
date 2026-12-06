@@ -22,6 +22,23 @@ internal class CachedVodCatalogSource(
         override fun hashCode() = query.hashCode()
         override fun toString() = "Search(redacted)"
     }
+    // LibraryFeed reconstructs the provider cursor on backward scrolling. Compare its
+    // complete scoped contents instead of relying on the cursor object's reference identity.
+    private class PageKey(val cursor: VodCatalogCursor) {
+        override fun equals(other: Any?) = other is PageKey && cursor.owner === other.cursor.owner &&
+            cursor.route == other.cursor.route && cursor.categoryKey == other.cursor.categoryKey &&
+            cursor.categoryPath == other.cursor.categoryPath && cursor.search == other.cursor.search &&
+            cursor.inheritedMetadata == other.cursor.inheritedMetadata
+        override fun hashCode(): Int {
+            var h = System.identityHashCode(cursor.owner)
+            h = 31 * h + cursor.route.hashCode()
+            h = 31 * h + cursor.categoryKey.hashCode()
+            h = 31 * h + cursor.categoryPath.hashCode()
+            h = 31 * h + cursor.search.hashCode()
+            return 31 * h + cursor.inheritedMetadata.hashCode()
+        }
+        override fun toString() = "PageKey(redacted)"
+    }
     private class Cached(val page: VodCatalogPage, val at: Long, val chars: Long)
     private val pages = LinkedHashMap<Any, Cached>(16, 0.75f, true)
     private var entries = 0
@@ -30,7 +47,7 @@ internal class CachedVodCatalogSource(
     init { require(maxPages > 0 && maxEntries > 0 && maxChars > 0 && ttlMs > 0) }
 
     override suspend fun root() = get(Root) { source.root() }
-    override suspend fun page(cursor: VodCatalogCursor) = get(cursor) { source.page(cursor) }
+    override suspend fun page(cursor: VodCatalogCursor) = get(PageKey(cursor)) { source.page(cursor) }
     override suspend fun search(query: String): VodCatalogPage {
         val q = query.trim()
         require(q.isNotEmpty() && q.length <= 256) { "Invalid catalogue search" }
@@ -72,7 +89,7 @@ internal class CachedVodCatalogSource(
         pages[key]?.let { return@withLock it.page }
         val page = load() // cancellation and failure do not populate cache
         val size = weight(page) + when (key) {
-            is VodCatalogCursor -> cursorChars(key)
+            is PageKey -> cursorChars(key.cursor)
             is Search -> key.query.length.toLong()
             else -> 0L
         }
