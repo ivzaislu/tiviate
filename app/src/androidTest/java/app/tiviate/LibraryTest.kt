@@ -183,6 +183,7 @@ class LibraryTest {
     fun leftOnTheMoviesTabOpensTheMenuBesideTheGroups() {
         openLibrary()
         rule.onNodeWithTag("library_section_menu").assertIsFocused()
+        rule.onNodeWithTag("library_view_all").assertDoesNotExist()
         Remote.left()
         rule.waitUntil(3_000) { rule.onAllNodesWithTagExists("library_drawer") && rule.onAllNodesWithTagExists("rail_tv") }
         rule.waitForIdle()
