@@ -77,7 +77,8 @@ internal class RemoteVodPagingSource(
                     is VodCatalogEntry.Title -> entry.kind == kind && entry.categoryPath.orEmpty() !in hidden
                 }
             }
-            val signature = digest(page.entries.map(::identity).sorted().joinToString("\u0000"))
+            // Different advertised category lanes can legitimately contain the same titles.
+            val signature = digest(cursor?.categoryKey.orEmpty() + "\u0000" + page.entries.map(::identity).sorted().joinToString("\u0000"))
             if (page.entries.isNotEmpty() && fingerprints.any { (key, value) -> key != index && value == signature })
                 throw SyncException("Provider repeated a catalogue page")
             if (fingerprints[index]?.let { it != signature } == true)
