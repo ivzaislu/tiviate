@@ -599,7 +599,8 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
             val counts = categories.map { category ->
                 currentCoroutineContext().ensureActive()
                 val cursor = category.cursor
-                val route = JSONObject(cursor.route).put("limit", 1)
+                // Sample enough entries to distinguish mixed movie/series groups without scanning pages.
+                val route = JSONObject(cursor.route).put("limit", 10)
                 val page = page(VodCatalogCursor(cursor.owner, route.toString(), cursor.categoryKey,
                     cursor.categoryPath, cursor.search, cursor.inheritedMetadata))
                 val titles = page.entries.filterIsInstance<VodCatalogEntry.Title>()
