@@ -315,6 +315,71 @@ class VPortalSyncTest {
         assertEquals(1, h.server.requestCount)
     }
 
+    @Test fun remoteSelectionKeepsLocalKeysAndNeverImportsUnselectedTitles() = runBlocking {
+        h.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val body = JSONObject(request.body.readUtf8())
+                return when (body.optString("cmd")) {
+                    "" -> text("""{"type":"videoportal","items":[
+                        {"type":"category","title":"Movies","request":{"cmd":"films"}},
+                        {"type":"category","title":"Other","request":{"cmd":"other"}}]}""")
+                    "films" -> text("""{"type":"category","count":3,"items":[
+                        {"type":"stream","fid":"a","title":"First","request":{"cmd":"play","fid":"a"}},
+                        {"type":"stream","fid":"b","title":"Second","request":{"cmd":"play","fid":"b"}},
+                        {"type":"multistream","fid":"s","title":"Show","request":{"cmd":"show","fid":"s"}}]}""")
+                    "other" -> text("""{"type":"category","count":1,"items":[
+                        {"type":"stream","fid":"a","title":"First","request":{"cmd":"play","fid":"a"}}]}""")
+                    "search" -> text("""{"type":"category","items":[
+                        {"type":"stream","fid":"a","title":"First","request":{"cmd":"play","fid":"a"}},
+                        {"type":"stream","fid":"b","title":"Second","request":{"cmd":"play","fid":"b"}},
+                        {"type":"multistream","fid":"s","title":"Show","request":{"cmd":"show","fid":"s"}}]}""")
+                    else -> text("unexpected", 400)
+                }
+            }
+        }
+        val p = playlist()
+        val remote = requireNotNull(library.openRemoteCatalogue(p))
+        val root = remote.root()
+        assertSame(root, remote.root())
+        assertEquals(1, h.server.requestCount)
+        val cats = root.entries.filterIsInstance<VodCatalogEntry.Category>()
+        val page = remote.page(cats[0].cursor)
+        assertSame(page, remote.page(cats[0].cursor))
+        assertEquals(2, h.server.requestCount)
+        val titles = page.entries.filterIsInstance<VodCatalogEntry.Title>()
+        assertEquals(0, h.db.vod().libraryCount(p.id).first())
+        val movie = (remote.select(titles[0]) as app.tiviate.data.vportal.VPortalSelection.Movie).row
+        val series = (remote.select(titles[2]) as app.tiviate.data.vportal.VPortalSelection.Series).row
+        assertEquals(2, h.db.vod().libraryCount(p.id).first())
+        val key = "movie:${movie.streamId}"
+        h.db.vod().addMark(app.tiviate.data.db.VodMarkEntity(p.id, key, 1, 10))
+        h.db.vod().saveProgress(app.tiviate.data.db.WatchProgressEntity(p.id, key, movie.name, null, 123, 500, 10))
+        h.db.vod().savePref(app.tiviate.data.db.TitlePrefEntity(p.id, key, audioLang = "de"))
+        val results = remote.search("First").entries.filterIsInstance<VodCatalogEntry.Title>()
+        assertEquals(movie.streamId, (remote.select(results[0]) as app.tiviate.data.vportal.VPortalSelection.Movie).row.streamId)
+        assertEquals(series.seriesId, (remote.select(results[2]) as app.tiviate.data.vportal.VPortalSelection.Series).row.seriesId)
+        assertEquals(app.tiviate.data.vportal.VPortalSelection.Unresolved.CATEGORY_REQUIRED, remote.select(results[1]))
+        val other = remote.page(cats[1].cursor).entries.filterIsInstance<VodCatalogEntry.Title>().single()
+        assertEquals(app.tiviate.data.vportal.VPortalSelection.Unresolved.AMBIGUOUS, remote.select(other))
+        assertEquals(2, h.db.vod().libraryCount(p.id).first())
+        assertTrue(h.db.vod().isMarked(p.id, key, 1).first())
+        assertEquals(123L, h.db.vod().progress(p.id, key)?.positionMs)
+        assertEquals("de", h.db.vod().pref(p.id, key)?.audioLang)
+        val reserved = app.tiviate.data.stalker.StalkerLibrary.stableId("vportal-movie", requireNotNull(titles[1].membershipId))
+        h.db.vod().addMark(app.tiviate.data.db.VodMarkEntity(p.id, "movie:$reserved", 1, 10))
+        assertEquals(app.tiviate.data.vportal.VPortalSelection.Unresolved.RESERVED_KEY, remote.select(titles[1]))
+        assertEquals(2, h.db.vod().libraryCount(p.id).first())
+        val fresh = requireNotNull(library.openRemoteCatalogue(p))
+        try {
+            fresh.select(titles[0])
+            fail("Selection from a different source session must be rejected")
+        } catch (_: IllegalArgumentException) {}
+        val before = h.server.requestCount
+        remote.clearCache()
+        remote.root()
+        assertEquals(before + 1, h.server.requestCount)
+    }
+
     @Test fun cabinetLinkValidationAndRedaction() {
         val c = requireNotNull(VPortalLink.parse("portal::[key:secret]https\\://example.test/api"))
         assertEquals("https://example.test/api/", c.endpoint)
