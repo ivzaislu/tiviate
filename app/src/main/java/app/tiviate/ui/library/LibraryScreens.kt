@@ -82,8 +82,10 @@ fun LibraryAllScreen(series: Boolean, category: String?, all: Boolean, newestFir
     var everything by rememberSaveable { mutableStateOf(all) }
     var sort by rememberSaveable { mutableStateOf(if (newestFirst) VodSort.NEWEST else VodSort.PROVIDER) }
     var genre by rememberSaveable { mutableStateOf<String?>(null) }
-    val categories by remember(pid, series) { if (series) graph.db.vod().seriesCategories(pid) else graph.db.vod().movieCategories(pid) }
+    val remoteData = rememberOnlineLibrary(pid, series)
+    val localCategories by remember(pid, series) { if (series) graph.db.vod().seriesCategories(pid) else graph.db.vod().movieCategories(pid) }
         .collectAsStateWithLifecycle(emptyList())
+    val categories = libraryCategories(localCategories, remoteData)
     // Series genres, most common first ("Drama, Crime" counts for both).
     val genreValues by remember(pid, series) { if (series) graph.db.vod().seriesGenreValues(pid) else kotlinx.coroutines.flow.flowOf(emptyList()) }
         .collectAsStateWithLifecycle(emptyList())
@@ -110,7 +112,7 @@ fun LibraryAllScreen(series: Boolean, category: String?, all: Boolean, newestFir
                 item(key = "manage") { Chip(t("Manage groups"), false, "library_manage_groups") { nav.push(Screen.ManageLibraryGroups(pid, series)) } }
                 if (!series) item(key = "recent") { Chip(t("Recently added"), everything && sort == VodSort.NEWEST, "library_cat_recent") { everything = true; chosen = null; sort = VodSort.NEWEST } }
                 items(categories, key = { "c:" + it.name }) { c ->
-                    Chip("${c.name ?: t("Other")}  ${c.count}", !everything && chosen == c.name, "library_cat_${c.name}") { everything = false; chosen = c.name }
+                    Chip((c.name ?: t("Other")) + if (c.count >= 0) "  ${c.count}" else "", !everything && chosen == c.name, "library_cat_${c.name}") { everything = false; chosen = c.name }
                 }
             }
             if (series && genres.isNotEmpty()) {
@@ -119,7 +121,7 @@ fun LibraryAllScreen(series: Boolean, category: String?, all: Boolean, newestFir
                     items(genres, key = { "g:$it" }) { g -> Chip(g, genre == g, "library_genre_$g") { genre = if (genre == g) null else g } }
                 }
             }
-            LibraryGrid(pid, series, everything, chosen, search = "", sort = sort, genre = genre, modifier = Modifier.weight(1f))
+            LibraryGrid(pid, series, everything, chosen, search = "", sort = sort, genre = genre, modifier = Modifier.weight(1f), remoteData = remoteData)
         }
         if (phone) PhoneBottomBar(if (series) PhoneTab.SERIES else PhoneTab.LIBRARY)
     }
@@ -129,16 +131,29 @@ fun LibraryAllScreen(series: Boolean, category: String?, all: Boolean, newestFir
 @Composable
 internal fun LibraryGrid(
     pid: Long, series: Boolean, all: Boolean, category: String?, search: String, sort: Int, genre: String? = null, modifier: Modifier = Modifier,
+    remoteData: OnlineLibraryData? = null,
 ) {
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
     val tv = LocalFormFactor.current == FormFactor.TV
     val phone = LocalFormFactor.current == FormFactor.PHONE
-    val movies = remember(pid, all, category, search, sort) { Pager(PagingConfig(pageSize = 60)) { graph.db.vod().movies(pid, all, category, search, sort) }.flow }.collectAsLazyPagingItems()
-    val shows = remember(pid, all, category, search, sort, genre) { Pager(PagingConfig(pageSize = 60)) { graph.db.vod().series(pid, all, category, search, sort, genre) }.flow }.collectAsLazyPagingItems()
+    // A hidden group cannot safely be enforced against unscoped remote search results.
+    val useRemote = remoteData != null && (search.isBlank() || remoteData.hidden.isEmpty())
+    var debouncedSearch by remember(search) { mutableStateOf(if (search.isBlank()) search else "") }
+    LaunchedEffect(search) { if (search.isNotBlank()) { delay(350); debouncedSearch = search } }
+    val feed = rememberOnlineFeed(remoteData.takeIf { useRemote && debouncedSearch == search }, all, category, debouncedSearch)
+    val online = rememberOnlinePages(feed, series, remoteData?.hidden.orEmpty())
+    val remotePages = online?.pages
+    val openOnline = rememberOpenOnlineTitle()
+    val movies = if (!useRemote && !series) remember(pid, all, category, search, sort) {
+        Pager(PagingConfig(pageSize = 60)) { graph.db.vod().movies(pid, all, category, search, sort) }.flow
+    }.collectAsLazyPagingItems() else null
+    val shows = if (!useRemote && series) remember(pid, all, category, search, sort, genre) {
+        Pager(PagingConfig(pageSize = 60)) { graph.db.vod().series(pid, all, category, search, sort, genre) }.flow
+    }.collectAsLazyPagingItems() else null
     val newEpisodes by remember(pid) { graph.db.vod().seriesWithNewEpisodes(pid) }.collectAsStateWithLifecycle(emptyList())
     // The highlighted poster (a film or a series) and the films' details, fetched once each.
-    var highlighted by remember { mutableStateOf<Any?>(null) }
+    var highlighted by remember(pid, series, all, category, search, useRemote) { mutableStateOf<Any?>(null) }
     val filmDetails = remember(pid) { mutableStateMapOf<Long, XtreamDetails>() }
     val highlightedFilm = (highlighted as? MovieEntity)?.streamId
     LaunchedEffect(highlightedFilm) {
@@ -150,8 +165,21 @@ internal fun LibraryGrid(
     }
     fun focusOn(item: Any?) = { focused: Boolean -> if (focused) highlighted = item else if (highlighted == item) highlighted = null }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if ((if (series) shows.itemCount else movies.itemCount) == 0) {
-            val empty = if (search.isNotEmpty()) t("No titles match this search.") else t("Nothing here yet. Movies and series load after the channels; check again in a minute.")
+        val count = if (useRemote) remotePages?.itemCount ?: 0 else if (series) shows?.itemCount ?: 0 else movies?.itemCount ?: 0
+        if (useRemote && remoteData?.failed == true) app.tiviate.ui.components.ActionButton(t("Try again"), remoteData.retry)
+        if (online?.canBack == true) app.tiviate.ui.components.ActionButton(t("Back"), online.back)
+        if (useRemote && (sort != VodSort.PROVIDER || genre != null)) {
+            Text("Server order is shown; this sort or genre filter is not verified for online browsing.",
+                style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+        }
+        if (useRemote && remotePages != null && (remotePages.loadState.refresh is androidx.paging.LoadState.Error ||
+            remotePages.loadState.append is androidx.paging.LoadState.Error || remotePages.loadState.prepend is androidx.paging.LoadState.Error)) {
+            app.tiviate.ui.components.ActionButton(t("Try again"), { remotePages.retry() })
+        }
+        if (count == 0) {
+            val loading = useRemote && (remoteData?.loading == true || debouncedSearch != search ||
+                remotePages?.loadState?.refresh is androidx.paging.LoadState.Loading)
+            val empty = if (loading) t("Loading…") else if (search.isNotEmpty()) t("No titles match this search.") else t("Nothing here yet. Movies and series load after the channels; check again in a minute.")
             Text(empty, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
         }
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -162,14 +190,28 @@ internal fun LibraryGrid(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                if (series) {
+                if (useRemote) {
+                    if (remotePages != null) items(remotePages.itemCount, key = remotePages.itemKey { it.key }) { i ->
+                        val item = remotePages[i] ?: return@items
+                        when (val entry = item.entry) {
+                            is app.tiviate.data.catalog.VodCatalogEntry.Title -> online?.feed?.sessionFor(entry)?.let { session ->
+                                val card = OnlineTitle(session, entry)
+                                PosterCard(entry.title, entry.poster, "library_item_$i", focusOn(card)) { openOnline(card, false) }
+                            }
+                            is app.tiviate.data.catalog.VodCatalogEntry.Category ->
+                                app.tiviate.ui.components.ActionButton(entry.title, { online?.folder?.invoke(entry) })
+                            null -> if (item.resume != null) app.tiviate.ui.components.ActionButton(t("Continue browsing"), { online?.resume?.invoke(item.resume) })
+                                else Text("Further results are not confirmed.", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+                        }
+                    }
+                } else if (series && shows != null) {
                     items(shows.itemCount, key = shows.itemKey { "s${it.seriesId}" }) { i ->
                         val s = shows[i]
                         PosterCard(s?.name.orEmpty(), s?.cover, "library_item_$i", focusOn(s), newTag = s?.seriesId?.takeIf { it in newEpisodes }?.let { "library_new_$it" }) {
                             s?.let { nav.push(Screen.SeriesDetails(pid, it.seriesId)) }
                         }
                     }
-                } else {
+                } else if (movies != null) {
                     items(movies.itemCount, key = movies.itemKey { "m${it.streamId}" }) { i ->
                         val m = movies[i]
                         PosterCard(m?.name.orEmpty(), m?.poster, "library_item_$i", focusOn(m)) { m?.let { nav.push(Screen.MovieDetails(pid, it.streamId)) } }
@@ -192,6 +234,7 @@ private fun InfoPanel(item: Any?, film: XtreamDetails?) {
         when (item) {
             is MovieEntity -> TitleInfo(item.name, filmParts(film ?: XtreamDetails()), film?.rating ?: item.rating, film?.plot, 12)
             is SeriesEntity -> TitleInfo(item.name, seriesParts(item), item.rating, item.plot, 12)
+            is OnlineTitle -> TitleInfo(item.title.title, listOfNotNull(item.title.metadata["year"], item.title.metadata["genre"]), item.title.metadata["rating"], item.title.plot, 12)
         }
     }
 }
