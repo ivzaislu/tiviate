@@ -126,6 +126,32 @@ interface VodDao {
     @Upsert fun upsertMoviesBlocking(rows: List<MovieEntity>)
     @Upsert fun upsertSeriesBlocking(rows: List<SeriesEntity>)
 
+    // Remote browsing resolves selected titles only, never copies the entire catalogue into RAM.
+    @Query("SELECT * FROM movie WHERE playlistId = :playlistId AND (portalId = :membership OR portalId = 'v2:' || :membership OR portalId LIKE 'v2:' || :membership || ':%') LIMIT 2")
+    suspend fun remoteMovieMembership(playlistId: Long, membership: String): List<MovieEntity>
+    @Query("SELECT * FROM series WHERE playlistId = :playlistId AND (portalId = :membership OR portalId = 'v2:' || :membership OR portalId LIKE 'v2:' || :membership || ':%') LIMIT 2")
+    suspend fun remoteSeriesMembership(playlistId: Long, membership: String): List<SeriesEntity>
+
+    // Alias fields follow the fixed-length v2 membership hash, separated by colons.
+    @Query("SELECT * FROM movie WHERE playlistId = :playlistId AND portalId LIKE 'v2:%' AND instr(substr(portalId, 68) || ':', ':' || :alias || ':') > 0 LIMIT 2")
+    suspend fun remoteMovieAlias(playlistId: Long, alias: String): List<MovieEntity>
+    @Query("SELECT * FROM series WHERE playlistId = :playlistId AND portalId LIKE 'v2:%' AND instr(substr(portalId, 68) || ':', ':' || :alias || ':') > 0 LIMIT 2")
+    suspend fun remoteSeriesAlias(playlistId: Long, alias: String): List<SeriesEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM movie WHERE playlistId = :playlistId AND (portalId IS NULL OR portalId NOT LIKE 'v2:%'))")
+    suspend fun hasLegacyRemoteMovies(playlistId: Long): Boolean
+    @Query("SELECT EXISTS(SELECT 1 FROM series WHERE playlistId = :playlistId AND (portalId IS NULL OR portalId NOT LIKE 'v2:%'))")
+    suspend fun hasLegacyRemoteSeries(playlistId: Long): Boolean
+
+    @Query("""SELECT EXISTS(SELECT 1 FROM vod_mark WHERE playlistId = :playlistId AND itemKey = :key)
+        OR EXISTS(SELECT 1 FROM title_pref WHERE playlistId = :playlistId AND titleKey = :key)
+        OR EXISTS(SELECT 1 FROM watch_progress WHERE playlistId = :playlistId AND (itemKey = :key OR (:seriesId IS NOT NULL AND seriesId = :seriesId)))""")
+    suspend fun remoteKeyHasUserState(playlistId: Long, key: String, seriesId: Long?): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertRemoteMovie(row: MovieEntity): Long
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertRemoteSeries(row: SeriesEntity): Long
+
+
     @Query("SELECT streamId AS localId, portalId, portalCommand FROM movie WHERE playlistId = :playlistId")
     fun vportalMoviesBlocking(playlistId: Long): List<app.tiviate.data.vportal.VPortalIdentity.Stored>
 
