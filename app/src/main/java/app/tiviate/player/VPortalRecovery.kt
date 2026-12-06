@@ -17,6 +17,7 @@ internal object VPortalRecovery {
             // The common reconnect schedule cannot honor a server Retry-After; do not retry early.
             return issue to (error.retryable && !error.stopScan && error.retryAfter == 0L)
         }
+        if (error is app.tiviate.data.sync.SyncException) return PlaybackIssue.CHANNEL_UNAVAILABLE to false
         return if (error is IOException) PlaybackIssue.NO_CONNECTION to true
         else PlaybackIssue.CHANNEL_UNAVAILABLE to false
     }

@@ -30,7 +30,7 @@ class AppGraph(context: Context) {
     val appScope: CoroutineScope = CoroutineScope(
         SupervisorJob() + Dispatchers.Main.immediate +
             // e.g. storage full while saving watch history: log it, keep playing.
-            kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.w("Tiviate", "Background task failed", e) },
+            kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.w("Tiviate", app.tiviate.data.Logs.clean("Background task failed: " + e.stackTraceToString())) },
     )
     val channels: ChannelRepository by lazy { ChannelRepository(db, sortSetting = settings.settings.map { it.channelSort }, favoritesSort = settings.settings.map { it.favoritesSort }, repeatsAsSources = settings.settings.map { it.repeatsAsSources }, plainNames = settings.settings.map { it.plainChannelNames }) }
     /** Long press of Back: return to fullscreen from anywhere (TiviMate's "Long Back"). */

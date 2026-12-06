@@ -260,7 +260,11 @@ async function open() {
 }
 $('open').onclick = () => { code = $('code').value.trim(); open(); };
 $('backup').onclick = async () => {
-  const text = JSON.stringify(await api('backup'));
+  const backup = await api('backup');
+  if (backup.app !== 'Tiviate' || backup.format !== 2 || !backup.ciphertext) {
+    say(${js(t("Set a backup password on the TV first"))}); return;
+  }
+  const text = JSON.stringify(backup);
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = 'tiviate-backup.json'; a.click();
 };
 $('addGuide').onclick = async () => {

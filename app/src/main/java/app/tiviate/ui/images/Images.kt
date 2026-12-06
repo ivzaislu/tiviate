@@ -42,6 +42,6 @@ fun buildImageLoader(context: Context, http: OkHttpClient): ImageLoader {
                 .build()
         }
         .crossfade(false)
-        .apply { if (app.tiviate.BuildConfig.DEBUG) logger(coil3.util.DebugLogger()) }
+        // Do not log full poster/logo URLs, which may contain a provider token.
         .build()
 }
