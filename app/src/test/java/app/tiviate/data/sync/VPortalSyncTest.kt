@@ -118,6 +118,53 @@ class VPortalSyncTest {
         assertEquals(h.now, schedule.state(p.id).full)
     }
 
+    @Test fun capabilityProbeSamplesPagesAndSearchWithoutWritingOrLeaking() = runBlocking {
+        h.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val body = JSONObject(request.body.readUtf8())
+                assertEquals(key, body.getString("key"))
+                assertEquals(10, body.getInt("limit"))
+                return when (body.optString("cmd")) {
+                    "" -> text("""{"type":"videoportal","total_movies":600,"controls":{"search":true,"filters":[{"items":[{"request":{"sort":"added"}}]}]},"items":[
+                        {"type":"category","title":"Private category","request":{"cmd":"films"}},
+                        {"type":"category","title":"Shows","request":{"cmd":"shows"}}]}""")
+                    "films" -> if (body.optInt("offset") == 0) text("""{"type":"category","total":45,"items":[
+                        {"type":"stream","title":"Private film","url":"https://example.test/secret"},
+                        {"type":"next","request":{"offset":1}}]}""")
+                        else text("""{"type":"category","items":[{"type":"stream","title":"Other film"}]}""")
+                    "shows" -> text("""{"type":"category","total":7,"items":[{"type":"multistream","title":"Private show","request":{"cmd":"show"}}]}""")
+                    "search" -> if (body.optString("query") == "Private film")
+                        text("""{"type":"category","total":1,"items":[{"type":"stream","title":"Private film","url":"https://example.test/secret"}]}""")
+                        else text("""{"type":"category","total":0,"items":[]}""")
+                    else -> text("unexpected", 400)
+                }
+            }
+        }
+        val p = playlist()
+        val before = h.db.vod().libraryCount(p.id).first()
+        val report = VPortalClient(connection, h.http).diagnose().joinToString("\n")
+        assertEquals(6, h.server.requestCount)
+        assertTrue(report.contains("total_movies=600"))
+        assertTrue(report.contains("filterFields=sort"))
+        assertTrue(report.contains("categoryNext type=category"))
+        assertTrue(report.contains("searchPositive titleMatches=1"))
+        assertTrue(report.contains("searchNegative titleMatches=0"))
+        assertTrue(report.contains("attempts=6"))
+        assertFalse(report.contains(key))
+        assertFalse(report.contains("Private film"))
+        assertFalse(report.contains("Private category"))
+        assertFalse(report.contains("https://"))
+        assertEquals(before, h.db.vod().libraryCount(p.id).first())
+    }
+
+    @Test fun capabilityProbeStopsOnRateLimitWithoutRetry() = runBlocking {
+        h.server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "1"))
+        val report = VPortalClient(connection, h.http).diagnose().joinToString("\n")
+        assertEquals(1, h.server.requestCount)
+        assertTrue(report.contains("http=429"))
+        assertTrue(report.contains("stopped=true"))
+    }
+
     @Test fun cabinetLinkValidationAndRedaction() {
         val c = requireNotNull(VPortalLink.parse("portal::[key:secret]https\\://example.test/api"))
         assertEquals("https://example.test/api/", c.endpoint)
