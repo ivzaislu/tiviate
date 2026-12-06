@@ -53,7 +53,9 @@ data class VodPlay(
     val episode: Int? = null,
     /** Episodes in a row that came on by themselves before this one ("Still watching?"). */
     val autoPlays: Int = 0,
-)
+) {
+    override fun toString(): String = "VodPlay(playlistId=$playlistId, itemKey=$itemKey, url=redacted)"
+}
 
 /** A Continue watching card: where the viewer stopped, or ([next]) the episode after the one they finished. */
 data class Resume(val progress: WatchProgressEntity, val next: VodPlay? = null)

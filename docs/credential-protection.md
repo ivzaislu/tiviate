@@ -5,3 +5,7 @@ The production Room database uses SQLCipher 4.12.0 with a random 256-bit passphr
 Dependency reference: https://github.com/sqlcipher/sqlcipher-android/tree/v4.12.0 ; export protocol: https://www.zetetic.net/sqlcipher/sqlcipher-api/#sqlcipher_export .
 
 Before upgrading an existing installation, make a private backup. Verify migration on a disposable installation or emulator before trusting it with the only copy of a real catalogue. No APK assembled.
+
+## Portable backup protection
+
+New local and phone exports use an AES-256-GCM envelope, with a unique random salt and nonce, and PBKDF2-HMAC-SHA256 (600,000 iterations). The password is supplied on the TV, never stored in preferences or sent to the phone organiser. The existing JSON payload remains compatible and old format-1 files can be restored locally (not over the phone organiser). A wrong password or modified payload fails authentication before restore starts. Existing exported plaintext files must still be kept private or removed manually. Backup export keeps the original Tiviate scope (settings/playlists/channel preferences, not a full database image). Provider HTTP traffic, app memory, third-party API keys in DataStore, older backups and caches are outside the Room encryption scope. No guaranteed secure deletion from flash.

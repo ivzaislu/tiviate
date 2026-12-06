@@ -15,6 +15,7 @@ object Logs {
     private val LINK = Regex("""\b([a-z][a-z0-9+.-]*://[^/\s"'<>?#]+)[^\s"'<>]*""", RegexOption.IGNORE_CASE)
     private val SECRET = Regex("""(?i)\b(user(?:name)?|pass(?:word)?|mac|token|key)=([^&\s"'<>]+)""")
 
+    private val MAC_ADDRESS = Regex("""(?i)(?<![0-9a-f])(?:[0-9a-f]{2}:){5}[0-9a-f]{2}(?![0-9a-f])""")
     private val CABINET = Regex("""(?i)portal::\[key:[^\]]*\]""")
 
     /** Links keep only their scheme and server (paths and queries can hold a login); `password=…`-style values are masked. */
@@ -23,6 +24,7 @@ object Logs {
         .replace(USER_INFO, "$1")
         .replace(LINK, "$1/…")
         .replace(SECRET, "$1=•••")
+        .replace(MAC_ADDRESS, "••:••:••:••:••:••")
 
     private const val CRASH = "last-crash.txt"
 

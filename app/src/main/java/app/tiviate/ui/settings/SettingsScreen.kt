@@ -810,14 +810,24 @@ private fun PlaylistsSection() {
             Caption(t("Hide, rename and move groups and channels from a phone on the same Wi-Fi, or copy this TV's setup to another TV."))
             if (organising) {
                 val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+                var backupPassword by remember { mutableStateOf("") }
+                TvTextField(t("Backup password (12 or more characters)"), backupPassword, { backupPassword = it },
+                    tag = "phone_backup_password", password = true)
+                Caption(t("A password is required for phone backup and restore. Enter it on this TV, not on the phone."))
+                val currentPassword = androidx.compose.runtime.rememberUpdatedState(backupPassword)
                 val organiser = remember(active) {
                     app.tiviate.data.PhoneOrganiser(
                         graph.channels, active,
-                        backup = { app.tiviate.data.backup.Backup(graph.db, graph.settings, BuildConfig.VERSION_NAME).toJson() },
+                        backup = {
+                            val password = currentPassword.value
+                            require(app.tiviate.data.backup.BackupProtection.validPassword(password)) { "Set a backup password on the TV first" }
+                            app.tiviate.data.backup.BackupProtection.seal(
+                                app.tiviate.data.backup.Backup(graph.db, graph.settings, BuildConfig.VERSION_NAME).toJson(), password)
+                        },
                         restore = { json ->
-                            require(org.json.JSONObject(json).optString("app") == "Tiviate") { "Not a Tiviate backup" }
+                            val plain = app.tiviate.data.backup.BackupProtection.open(json, currentPassword.value, allowLegacy = false)
                             graph.appScope.launch {
-                                restoreJson(graph, json)
+                                restoreJson(graph, plain)
                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { activity?.recreate() }
                             }
                         },
@@ -1506,11 +1516,13 @@ private fun UpdateRows() {
  * worked. The guides and Movies & Series load afterwards in the background: waiting for a big guide kept the dialog up
  * for many minutes (GitHub #45).
  */
-internal fun restoreBackup(graph: app.tiviate.AppGraph, activity: android.app.Activity, uri: android.net.Uri, done: (Boolean) -> Unit) {
+internal fun restoreBackup(graph: app.tiviate.AppGraph, activity: android.app.Activity, uri: android.net.Uri,
+                           password: String = "", done: (Boolean) -> Unit) {
     graph.appScope.launch {
         val ok = runCatching {
             val json = app.tiviate.data.backup.BackupFiles.read(activity, uri)
-            restoreJson(graph, json)
+            val plain = app.tiviate.data.backup.BackupProtection.open(json, password)
+            restoreJson(graph, plain)
         }.isSuccess
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
             done(ok)
@@ -1533,6 +1545,7 @@ internal fun RestoreBackupDialog(uri: android.net.Uri, onClose: () -> Unit) {
     val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var password by remember(uri) { mutableStateOf("") }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusSoon(first) }
     // Back closes it, also while restoring (that goes on, and the screens restart when it's done): on a TV the dialog
@@ -1547,11 +1560,15 @@ internal fun RestoreBackupDialog(uri: android.net.Uri, onClose: () -> Unit) {
             },
         )
         if (!busy) {
+            TvTextField(t("Backup password (leave empty for an old unencrypted backup)"), password, { password = it },
+                tag = "restore_backup_password", password = true)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ActionButton(t("Restore"), {
                     val a = activity ?: return@ActionButton
                     busy = true
-                    restoreBackup(graph, a, uri) { ok -> busy = false; if (ok) onClose() else failed = true }
+                    val entered = password
+                    password = ""
+                    restoreBackup(graph, a, uri, entered) { ok -> busy = false; if (ok) onClose() else failed = true }
                 }, Modifier.focusRequester(first), primary = true, tag = "restore_backup_confirm")
                 ActionButton(t("Cancel"), onClose, tag = "restore_backup_cancel")
             }
@@ -1603,13 +1620,18 @@ private fun BackupRows() {
     var busy by remember { mutableStateOf(false) }
     var backups by remember { mutableStateOf(emptyList<app.tiviate.data.backup.BackupFile>()) }
     var confirm by remember { mutableStateOf<android.net.Uri?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    var repeated by remember { mutableStateOf("") }
+    var restorePassword by remember(confirm) { mutableStateOf("") }
     val backup = remember { app.tiviate.data.backup.Backup(graph.db, graph.settings, BuildConfig.VERSION_NAME) }
     LaunchedEffect(Unit) { backups = app.tiviate.data.backup.BackupFiles.list(context) }
 
-    fun restore(uri: android.net.Uri) {
+    fun restore(uri: android.net.Uri, password: String) {
+        val a = activity ?: return
         busy = true
         status = t("Restoring… loading your channels")
-        restoreBackup(graph, activity ?: return, uri) { ok -> busy = false; if (!ok) status = t("Couldn't read this backup") }
+        restoreBackup(graph, a, uri, password) { ok -> busy = false; if (!ok) status = t("Couldn't read this backup") }
     }
     val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) confirm = uri
@@ -1617,20 +1639,43 @@ private fun BackupRows() {
     val writePermission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
 
     Heading(t("Backup"))
-    Caption(t("Backups include your playlist logins — keep the file private."))
+    Caption(t("New backups are encrypted. Keep the backup password: it is required to restore on another TV. Old backups remain unencrypted."))
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ActionButton(t("Back up now"), {
             if (busy) return@ActionButton
             if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q &&
                 androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED
             ) { writePermission.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE); return@ActionButton }
-            scope.launch {
-                status = runCatching { tf("Saved to %s", app.tiviate.data.backup.BackupFiles.save(context, backup.toJson())) }
-                    .getOrElse { t("Couldn't read this backup") }
-                backups = app.tiviate.data.backup.BackupFiles.list(context)
-            }
+            saving = true
         }, tag = "backup_now", icon = androidx.compose.material.icons.Icons.Rounded.Backup)
         ActionButton(t("Choose a file…"), { pick.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, tag = "backup_pick", icon = androidx.compose.material.icons.Icons.Rounded.FolderOpen)
+    }
+    if (saving && !busy) {
+        Column(Modifier.fillMaxWidth().background(Tokens.Surface, Tokens.Shape).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TvTextField(t("Backup password (12 or more characters)"), password, { password = it }, password = true, tag = "backup_password")
+            TvTextField(t("Repeat backup password"), repeated, { repeated = it }, password = true, tag = "backup_password_repeat")
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ActionButton(t("Save"), {
+                    if (!app.tiviate.data.backup.BackupProtection.validPassword(password) || password != repeated) {
+                        status = t("Passwords must match and contain at least 12 characters")
+                    } else {
+                        val entered = password
+                        password = ""; repeated = ""; saving = false; busy = true
+                        scope.launch {
+                            try {
+                                val sealed = app.tiviate.data.backup.BackupProtection.seal(backup.toJson(), entered)
+                                status = tf("Saved to %s", app.tiviate.data.backup.BackupFiles.save(context, sealed))
+                                backups = app.tiviate.data.backup.BackupFiles.list(context)
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { status = t("Couldn't read this backup") }
+                            finally { busy = false }
+                        }
+                    }
+                }, primary = true, tag = "backup_save_encrypted")
+                ActionButton(t("Cancel"), { saving = false; password = ""; repeated = "" }, tag = "backup_save_cancel")
+            }
+        }
     }
     status?.let { Caption(it) }
     backups.take(5).forEach { f ->
@@ -1640,8 +1685,17 @@ private fun BackupRows() {
         Column(Modifier.fillMaxWidth().background(Tokens.Surface, Tokens.Shape).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(t("Restore this backup?"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
             Caption(t("It replaces the playlists, favourites and settings on this TV."))
+            TvTextField(t("Backup password (leave empty for an old unencrypted backup)"), restorePassword, { restorePassword = it },
+                tag = "backup_restore_password", password = true)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ActionButton(t("Restore"), { confirm = null; restore(uri) }, primary = true, tag = "backup_confirm")
+                ActionButton(t("Restore"), {
+                    if (!busy) {
+                        val entered = restorePassword
+                        confirm = null
+                        restorePassword = ""
+                        restore(uri, entered)
+                    }
+                }, primary = true, tag = "backup_confirm")
                 ActionButton(t("Cancel"), { confirm = null }, tag = "backup_cancel")
             }
         }

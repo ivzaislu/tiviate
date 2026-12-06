@@ -43,7 +43,9 @@ data class PlaylistEntity(
     val nameSuffixes: String? = null,
     /** Xtream: the server's time zone (its catch-up links use local time); null = UTC. */
     val serverTimezone: String? = null,
-)
+) {
+    override fun toString(): String = "PlaylistEntity(id=$id, type=$type, credentials=redacted)"
+}
 
 /** Playlists with the same Xtream login share one provider account (one connection limit). */
 val PlaylistEntity.accountKey: String

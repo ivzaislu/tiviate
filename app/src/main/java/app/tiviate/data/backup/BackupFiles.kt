@@ -28,6 +28,7 @@ object BackupFiles {
 
     /** Writes [json]; returns where it went ("Download/Tiviate/…"). */
     suspend fun save(context: Context, json: String): String = withContext(Dispatchers.IO) {
+        require(BackupProtection.isProtected(json)) { "Refusing to export an unencrypted backup" }
         val name = newName()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
@@ -72,6 +73,16 @@ object BackupFiles {
     }
 
     suspend fun read(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
-        context.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }
+        context.contentResolver.openInputStream(uri)!!.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                require(out.size().toLong() + n <= 90L * 1024 * 1024) { "Backup too large" }
+                out.write(buffer, 0, n)
+            }
+            out.toByteArray().decodeToString()
+        }
     }
 }
