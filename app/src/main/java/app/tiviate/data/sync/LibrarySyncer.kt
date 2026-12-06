@@ -53,7 +53,9 @@ class LibrarySyncer(
         val p = db.playlists().get(playlistId) ?: return@withContext 0
         if (p.type == PlaylistType.VPORTAL) {
             try {
-                val count = syncVPortal(p, clock())
+                val stamp = clock()
+                val count = syncVPortal(p, stamp)
+                db.playlists().markSynced(p.id, stamp, null)
                 _problems.update { it - p.id }
                 app.tiviate.data.EventLog.note("VPortal", "playlist=$playlistId catalogue complete: $count titles")
                 return@withContext count
@@ -61,6 +63,7 @@ class LibrarySyncer(
             catch (e: Exception) {
                 val reason = app.tiviate.data.Logs.clean(e.message ?: "VPortal sync failed")
                 _problems.update { it + (p.id to reason) }
+                db.playlists().setError(p.id, reason)
                 app.tiviate.data.EventLog.note("VPortal", "playlist=$playlistId catalogue incomplete")
                 throw e
             }
@@ -178,8 +181,16 @@ class LibrarySyncer(
             if (movies.isEmpty() && series.isEmpty()) return
             try {
                 db.runInTransaction {
-                    movies.chunked(BATCH).forEach(db.vod()::upsertMoviesBlocking)
-                    series.chunked(BATCH).forEach(db.vod()::upsertSeriesBlocking)
+                    val dao = db.vod()
+                    movies.chunked(BATCH).forEach { batch ->
+                        val known = dao.storedMoviesBlocking(p.id, batch.map { it.streamId }).associateBy { it.streamId }
+                        dao.upsertMoviesBlocking(batch.map { row ->
+                            val old = known[row.streamId]
+                            // First seen locally, not a provider release date. Keep the date across refreshes.
+                            row.copy(addedAt = old?.addedAt ?: old?.syncStamp ?: stamp)
+                        })
+                    }
+                    series.chunked(BATCH).forEach(dao::upsertSeriesBlocking)
                 }
             } catch (e: Exception) { storageFailed = true; throw e }
             count += movies.size + series.size

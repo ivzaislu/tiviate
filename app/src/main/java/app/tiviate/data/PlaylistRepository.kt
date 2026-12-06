@@ -96,7 +96,8 @@ class PlaylistRepository(
                 db.vod().deleteSeries(id)
             }
             db.playlists().update(p.copy(name = name.trim().ifEmpty { p.name }, url = connection.endpoint,
-                xtreamPass = connection.key, loadLive = false, lastError = null))
+                xtreamPass = connection.key, loadLive = false, lastError = null,
+                lastSyncAt = if (p.url != connection.endpoint || p.xtreamPass != connection.key) null else p.lastSyncAt))
         }
     }
 
@@ -212,7 +213,10 @@ class PlaylistRepository(
     /** Existing Stalker accounts may never have had a VOD sync before this app upgrade. */
     suspend fun loadStalkerLibraryIfEmpty(playlistId: Long) {
         val p = db.playlists().get(playlistId) ?: return
-        if ((p.type == PlaylistType.STALKER || p.type == PlaylistType.VPORTAL) && (p.loadMovies || p.loadSeries) &&
+        if (!p.enabled || (!p.loadMovies && !p.loadSeries)) return
+        if (p.type == PlaylistType.VPORTAL && (p.lastSyncAt == null || p.lastError != null)) {
+            syncLibraryLater(playlistId)
+        } else if ((p.type == PlaylistType.STALKER || p.type == PlaylistType.VPORTAL) &&
             db.vod().libraryCount(playlistId).first() == 0) syncLibraryLater(playlistId)
     }
 

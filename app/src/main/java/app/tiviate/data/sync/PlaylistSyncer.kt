@@ -49,7 +49,7 @@ class PlaylistSyncer(
             try {
                 app.tiviate.data.vportal.VPortalLibrary(http).validate(playlist)
                 db.channels().deleteAll(playlist.id)
-                db.playlists().markSynced(playlist.id, stamp, null)
+                // Root access is not a finished catalogue import. LibrarySyncer marks completion.
                 return@withContext PlaylistSyncResult(0, 0, null)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {

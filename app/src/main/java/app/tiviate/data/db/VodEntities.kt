@@ -126,6 +126,9 @@ interface VodDao {
     @Upsert fun upsertMoviesBlocking(rows: List<MovieEntity>)
     @Upsert fun upsertSeriesBlocking(rows: List<SeriesEntity>)
 
+    @Query("SELECT * FROM movie WHERE playlistId = :playlistId AND streamId IN (:ids)")
+    fun storedMoviesBlocking(playlistId: Long, ids: List<Long>): List<MovieEntity>
+
     @Query("DELETE FROM movie WHERE playlistId = :playlistId AND syncStamp != :keep") fun deleteStaleMoviesBlocking(playlistId: Long, keep: Long): Int
     @Query("DELETE FROM series WHERE playlistId = :playlistId AND syncStamp != :keep") fun deleteStaleSeriesBlocking(playlistId: Long, keep: Long): Int
     @Query("DELETE FROM series WHERE playlistId = :playlistId AND portalLegacy = :legacy AND syncStamp != :keep") fun deleteStaleStalkerSeriesBlocking(playlistId: Long, legacy: Boolean, keep: Long): Int

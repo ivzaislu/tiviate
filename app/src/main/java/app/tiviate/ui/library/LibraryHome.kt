@@ -110,6 +110,9 @@ fun LibraryScreen() {
     val phone = !tv && LocalFormFactor.current == FormFactor.PHONE
     val settings by graph.settings.screenSettings.collectAsStateWithLifecycle(AppSettings())
     val pid = settings.activePlaylistId ?: return
+    val playlists by graph.playlists.playlists.collectAsStateWithLifecycle(emptyList())
+    val vportal = playlists.firstOrNull { it.id == pid }?.type == app.tiviate.data.db.PlaylistType.VPORTAL
+    var home by rememberSaveable(pid) { mutableStateOf(false) }
     LaunchedEffect(pid) { graph.playlists.loadStalkerLibraryIfEmpty(pid) }
     var seriesTab by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -153,6 +156,7 @@ fun LibraryScreen() {
                     } else Modifier
                     Chip(t("Movies"), !seriesTab, "library_tab_movies", Modifier.focusRequester(first).then(leftOpens)) { seriesTab = false }
                     Chip(t("Series"), seriesTab, "library_tab_series") { seriesTab = true }
+                    if (vportal) Chip(t("Home"), home, "vportal_home") { home = !home }
                     if (!phone) {
                         Box(Modifier.weight(1f))
                         Box(Modifier.width(320.dp)) { SearchField(query) { query = it } }
@@ -161,12 +165,14 @@ fun LibraryScreen() {
                 if (phone) SearchField(query) { query = it }
                 if (search.isNotEmpty()) {
                     LibraryGrid(pid, seriesTab, all = true, category = null, search = search, sort = VodSort.PROVIDER, modifier = Modifier.weight(1f))
+                } else if (vportal && !home) {
+                    VPortalCatalogue(pid, seriesTab, Modifier.weight(1f), rowsFocus)
                 } else {
                     HomeRows(
                         pid, seriesTab, onHeroImage = { heroImage = it }, modifier = Modifier.weight(1f), rowsFocus = rowsFocus,
                         onLeft = if (tv) ({ openDrawer(fromTabs = false) }) else null,
                         onResumeHold = { holding = it; held = true },
-                        removing = removing, onRemoved = { removing = null },
+                        removing = removing, onRemoved = { removing = null }, showCategories = !vportal,
                     )
                 }
             }
@@ -174,6 +180,42 @@ fun LibraryScreen() {
         }
         if (drawer) LibraryDrawer(pid, seriesTab) { drawer = false }
         holding?.let { ResumeMenu(it, onRemove = { removing = it.progress.itemKey }) { holding = null } }
+    }
+}
+
+/** A VPortal catalogue is imported automatically. This grid pages only local Room data. */
+@Composable
+private fun VPortalCatalogue(pid: Long, series: Boolean, modifier: Modifier, focus: FocusRequester) {
+    val graph = LocalGraph.current
+    val nav = LocalNavigator.current
+    val vod = graph.db.vod()
+    val categories by remember(pid, series) { if (series) vod.seriesCategories(pid) else vod.movieCategories(pid) }.collectAsStateWithLifecycle(emptyList())
+    val count by remember(pid) { vod.libraryCount(pid) }.collectAsStateWithLifecycle(0)
+    val problems by graph.playlists.libraryProblems.collectAsStateWithLifecycle()
+    val loading by graph.playlists.libraryLoading.collectAsStateWithLifecycle()
+    val playlists by graph.playlists.playlists.collectAsStateWithLifecycle(emptyList())
+    val problem = problems[pid] ?: playlists.firstOrNull { it.id == pid }?.lastError
+    var all by rememberSaveable(pid, series) { mutableStateOf(true) }
+    var category by rememberSaveable(pid, series) { mutableStateOf<String?>(null) }
+    var sort by rememberSaveable(pid, series) { mutableIntStateOf(VodSort.PROVIDER) }
+    val sorts = listOf(t("As listed"), t("Newest"), t("A–Z"), t("Rating"))
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyRow(Modifier.roomForFocus().focusRequester(focus), contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "all") { Chip(t("All"), all, "vportal_cat_all") { all = true; category = null } }
+            item(key = "sort") { Chip(tf("Sort: %s", sorts[sort]), sort != VodSort.PROVIDER, "vportal_sort") { sort = (sort + 1) % sorts.size } }
+            item(key = "manage") { Chip(t("Manage groups"), false, "vportal_manage") { nav.push(Screen.ManageLibraryGroups(pid, series)) } }
+            items(categories, key = { "c:" + it.name }) { c ->
+                Chip((c.name ?: t("Other")) + "  " + c.count, !all && category == c.name, "vportal_cat_" + c.name) { all = false; category = c.name }
+            }
+        }
+        if (pid in loading || problem != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(if (pid in loading) t("Loading…") + " · " + count else t("The provider's list could not be loaded: %s").replace("%s", problem.orEmpty()),
+                    Modifier.weight(1f), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize), maxLines = 2)
+                if (pid !in loading) ActionButton(t("Try again"), { graph.playlists.reloadLibrary(pid) }, tag = "vportal_retry")
+            }
+        }
+        LibraryGrid(pid, series, all, category, search = "", sort = sort, modifier = Modifier.weight(1f))
     }
 }
 
@@ -288,6 +330,7 @@ private fun HomeRows(
     /** The Continue watching card being taken off; [onRemoved] once it has gone from the row. */
     removing: String? = null,
     onRemoved: () -> Unit = {},
+    showCategories: Boolean = true,
 ) {
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
@@ -426,13 +469,13 @@ private fun HomeRows(
                 }
                 if (recent.isNotEmpty()) item(key = "recent") {
                     Box(Modifier.homeRow("recent")) {
-                        TitleRow(pid, t("Recently added"), "recent", recent, card, newEpisodes, highlight) { nav.push(Screen.LibraryAll(series = false, category = null, all = true, newest = true)) }
+                        TitleRow(pid, t("Recently added"), "recent", recent, card, newEpisodes, highlight, showAll = if (showCategories) ({ nav.push(Screen.LibraryAll(series = false, category = null, all = true, newest = true)) }) else null)
                     }
                 }
                 if (myList.isNotEmpty()) item(key = "mylist") { Box(Modifier.homeRow("mylist")) { TitleRow(pid, t("My list"), "mylist", myList, card, newEpisodes, highlight, showAll = null) } }
                 if (favorites.isNotEmpty()) item(key = "favorites") { Box(Modifier.homeRow("favorites")) { TitleRow(pid, t("Favorites"), "favorites", favorites, card, newEpisodes, highlight, showAll = null) } }
                 if (categories?.isEmpty() == true) item(key = "empty") { EmptyLibrary(pid, series) }
-                items(categories.orEmpty(), key = { "c:" + it.name }) { c ->
+                items(if (showCategories) categories.orEmpty() else emptyList(), key = { "c:" + it.name }) { c ->
                     // Each group's row asks for its own first posters only when it comes into view.
                     val titles by remember(pid, series, c.name) { if (series) vod.seriesIn(pid, c.name, 20) else vod.moviesIn(pid, c.name, 20) }
                         .collectAsStateWithLifecycle(null)
