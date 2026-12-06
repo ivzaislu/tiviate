@@ -54,7 +54,8 @@ internal class CachedVodCatalogSource(
             it.inheritedMetadata.entries.sumOf { entry -> entry.key.length.toLong() + entry.value.length }
     } ?: 0L
 
-    private fun weight(page: VodCatalogPage): Long = cursorChars(page.next) + page.entries.sumOf { entry ->
+    private fun weight(page: VodCatalogPage): Long = cursorChars(page.next) +
+        page.genreFilters.sumOf { it.title.length.toLong() + cursorChars(it.cursor) } + page.entries.sumOf { entry ->
         when (entry) {
             is VodCatalogEntry.Category -> entry.title.length.toLong() + entry.key.length + cursorChars(entry.cursor)
             is VodCatalogEntry.Title -> entry.title.length.toLong() + entry.locator.length +
