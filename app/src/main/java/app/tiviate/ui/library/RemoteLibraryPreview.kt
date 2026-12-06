@@ -25,6 +25,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemKey
 import androidx.tv.material3.Text
 import app.tiviate.data.LibraryRepository
 import app.tiviate.data.catalog.VodCatalogCursor
@@ -43,7 +45,6 @@ import app.tiviate.ui.components.roomForFocus
 import app.tiviate.ui.t
 import app.tiviate.ui.theme.Tokens
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Explicit opt-in preview. The normal library (including personal rows) remains available. */
@@ -70,6 +71,11 @@ internal fun RemoteLibraryPreview(
     val prefix = if (series) "scat:" else "mcat:"
     val hidden = marks?.filter { it.itemKey.startsWith(prefix) }?.map { it.itemKey.removePrefix(prefix) }?.toSet()
     val kind = if (series) VodCatalogKind.SERIES else VodCatalogKind.MOVIE
+    var debouncedSearch by remember(session) { mutableStateOf("") }
+    LaunchedEffect(session, search) {
+        debouncedSearch = ""
+        if (search.isNotBlank()) { kotlinx.coroutines.delay(350); debouncedSearch = search }
+    }
     var selectedBusy by remember(session) { mutableStateOf(false) }
     var selectionError by remember(session, search) { mutableStateOf<String?>(null) }
     val select: (VodCatalogEntry.Title) -> Unit = { entry ->
@@ -115,11 +121,11 @@ internal fun RemoteLibraryPreview(
             if (hidden.isNotEmpty()) {
                 Text("Remote search is unavailable with hidden groups. Use the local library.",
                     style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
-            } else {
-                androidx.compose.runtime.key(session, search, kind) {
-                    RemotePosterRow(session, t("Search"), null, kind, hidden, select, query = search)
+            } else if (debouncedSearch == search) {
+                androidx.compose.runtime.key(session, debouncedSearch, kind) {
+                    RemotePosterRow(session, t("Search"), null, kind, hidden, select, query = debouncedSearch)
                 }
-            }
+            } else Text(t("Loading…"))
         } else {
             if (rootFailed) ActionButton(t("Try again"), { retry++ }, tag = "remote_root_retry")
             if (root == null && !rootFailed) Text(t("Loading…"))
@@ -154,7 +160,7 @@ internal fun RemoteLibraryPreview(
     }
 }
 
-/** Only one response is displayed at a time; users can advance or return without accumulating pages. */
+/** Append/prepend on poster access; stable item keys preserve the focused card across appends. */
 @Composable
 private fun RemotePosterRow(
     session: VPortalRemoteSession,
@@ -166,81 +172,72 @@ private fun RemotePosterRow(
     count: Long? = null,
     query: String? = null,
 ) {
-    var cursor by remember(session, initial, query) { mutableStateOf(initial) }
-    var previous by remember(session, initial, query) { mutableStateOf<List<VodCatalogCursor?>>(emptyList()) }
-    var page by remember(session, initial, query) { mutableStateOf<VodCatalogPage?>(null) }
-    var loading by remember(session, initial, query) { mutableStateOf(true) }
-    var failed by remember(session, initial, query) { mutableStateOf(false) }
-    var repeated by remember(session, initial, query) { mutableStateOf(false) }
-    var lastForwardPage by remember(session, initial, query) { mutableStateOf<Set<String>?>(null) }
+    var start by remember(session, initial, query) { mutableStateOf(initial) }
+    var folderStack by remember(session, initial, query) { mutableStateOf<List<VodCatalogCursor?>>(emptyList()) }
+    var generation by remember(session, initial, query) { mutableIntStateOf(0) }
     val rowKey = initial?.categoryKey ?: "search"
-    fun identities(page: VodCatalogPage): Set<String> = page.entries.mapNotNull { entry ->
-        when (entry) {
-            is VodCatalogEntry.Category -> "category:" + entry.key
-            is VodCatalogEntry.Title -> entry.membershipId?.let { "title:" + it }
-                ?: entry.aliases.takeIf { it.isNotEmpty() }?.sorted()?.joinToString(":")
-        }
-    }.toSet()
-    var retry by remember(session, initial, query) { mutableIntStateOf(0) }
-    val rowState = rememberLazyListState()
-    LaunchedEffect(session, cursor, query, retry) {
-        loading = true
-        failed = false
-        repeated = false
-        try {
-            if (query != null && cursor == null) delay(350)
-            val result = cursor?.let { session.page(it) } ?: session.search(requireNotNull(query))
-            val next = result.next
-            val identities = identities(result)
-            repeated = next != null && (next.route == cursor?.route || previous.any { it?.route == next.route } ||
-                (identities.isNotEmpty() && identities == lastForwardPage))
-            lastForwardPage = null
-            page = result
-            rowState.scrollToItem(0)
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { failed = true; page = null }
-        finally { loading = false }
+    val reportedCount = remember(session, start, query, generation) {
+        kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
     }
-    val current = page
-    val titles = current?.entries?.filterIsInstance<VodCatalogEntry.Title>().orEmpty()
-        .filter { it.kind == kind && it.categoryPath.orEmpty() !in hidden }
-    val folders = current?.entries?.filterIsInstance<VodCatalogEntry.Category>().orEmpty()
-        .filter { it.cursor.categoryPath.orEmpty() !in hidden }
-    val total = current?.reportedCount ?: count.takeIf { cursor?.categoryKey == initial?.categoryKey }
-    val heading = cursor?.categoryPath ?: name
+    val serverCount by reportedCount.collectAsStateWithLifecycle()
+    val pages = remember(session, start, query, kind, hidden, generation) {
+        androidx.paging.Pager(
+            androidx.paging.PagingConfig(pageSize = 50, initialLoadSize = 50, prefetchDistance = 8,
+                enablePlaceholders = false, maxSize = 300)
+        ) {
+            app.tiviate.data.catalog.RemoteVodPagingSource(session, start, query, kind, hidden, reportedCount)
+        }.flow
+    }.collectAsLazyPagingItems()
+    val rowState = androidx.compose.runtime.key(start, generation, query) { rememberLazyListState() }
+    val total = serverCount ?: count.takeIf { start?.categoryKey == initial?.categoryKey }
+    val heading = start?.categoryPath ?: name
     Column(Modifier.fillMaxWidth().focusGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(heading + (total?.let { " · $it entries" } ?: ""), style = TextStyle(color = Tokens.Text,
             fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
-        if (loading) Text(t("Loading…"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
-        if (failed) ActionButton(t("Try again"), { retry++ }, tag = "remote_page_retry_$rowKey")
-        if (!loading && !failed && titles.isEmpty() && folders.isEmpty()) {
-            Text("No matching titles on this page.", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
-        }
+        if (folderStack.isNotEmpty()) ActionButton("Back to category", {
+            start = folderStack.last()
+            folderStack = folderStack.dropLast(1)
+            generation++
+        }, tag = "remote_parent_$rowKey")
+        if (pages.loadState.refresh is androidx.paging.LoadState.Loading)
+            Text(t("Loading…"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+        if (pages.loadState.refresh is androidx.paging.LoadState.NotLoading && pages.itemCount == 0)
+            Text("No matching titles.", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
         LazyRow(state = rowState, modifier = Modifier.roomForFocus().testTag("remote_poster_row_$rowKey"),
             contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            itemsIndexed(folders) { _, folder ->
-                ActionButton(folder.title, {
-                    if (!loading && previous.size < 64) { lastForwardPage = null; previous = previous + listOf(cursor); cursor = folder.cursor }
-                })
-            }
-            itemsIndexed(titles) { i, title ->
-                PosterCard(title.title, title.poster, "remote_title_${rowKey}_$i", width = 100.dp) {
-                    if (!loading && !failed) select(title)
+            items(pages.itemCount, key = pages.itemKey { it.key }) { i ->
+                val item = pages[i] ?: return@items
+                when (val entry = item.entry) {
+                    is VodCatalogEntry.Category -> ActionButton(entry.title, {
+                        if (folderStack.size < 16) {
+                            folderStack = folderStack + listOf(start)
+                            start = entry.cursor
+                            generation++
+                        }
+                    })
+                    is VodCatalogEntry.Title -> PosterCard(entry.title, entry.poster, "remote_title_${rowKey}_$i", width = 100.dp) {
+                        select(entry)
+                    }
+                    null -> {
+                        if (item.resume != null) ActionButton("Continue browsing", {
+                            start = item.resume
+                            generation++
+                        }, tag = "remote_continue_$rowKey")
+                        else Text("Further results are not confirmed.", style = TextStyle(color = Tokens.TextSecondary,
+                            fontSize = Tokens.CaptionSize))
+                    }
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (previous.isNotEmpty()) ActionButton("Previous page", {
-                if (!loading) { lastForwardPage = null; cursor = previous.last(); previous = previous.dropLast(1) }
-            }, tag = "remote_previous_$rowKey")
-            if (current?.next != null && !repeated && previous.size < 64) ActionButton("Next page", {
-                if (!loading && !failed) {
-                    lastForwardPage = identities(current)
-                    previous = previous + listOf(cursor); cursor = current.next
-                }
-            }, tag = "remote_next_$rowKey")
+        val state = pages.loadState
+        if (state.append is androidx.paging.LoadState.Loading || state.prepend is androidx.paging.LoadState.Loading)
+            Text(t("Loading…"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+        if (state.refresh is androidx.paging.LoadState.Error || state.append is androidx.paging.LoadState.Error ||
+            state.prepend is androidx.paging.LoadState.Error) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionButton(t("Try again"), { pages.retry() }, tag = "remote_page_retry_$rowKey")
+                ActionButton("Refresh row", { generation++ }, tag = "remote_row_refresh_$rowKey")
+            }
         }
-        if (repeated || (current != null && current.next == null && !current.endKnown) || previous.size >= 64)
-            Text("Further results are not confirmed.", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
     }
 }
