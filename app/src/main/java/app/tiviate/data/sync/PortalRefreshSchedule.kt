@@ -23,6 +23,11 @@ class PortalRefreshSchedule(private val prefs: SharedPreferences? = null) {
         val old = state(id)
         save(id, old.copy(full = if (full) now else old.full, checked = now))
     }
+    @Synchronized fun clearAll() {
+        memory.clear()
+        prefs?.edit()?.clear()?.apply()
+    }
+
     @Synchronized fun clear(id: Long) {
         memory.remove(id)
         prefs?.edit()?.remove("$id.full")?.remove("$id.checked")?.remove("$id.attempt")?.apply()

@@ -85,7 +85,7 @@ internal class StalkerLibrary(private val client: StalkerPortal, private val wai
             moviesCount += movies.size
             seriesCount += series.size
             val now = System.nanoTime()
-            if (lastLog?.let { now - it >= 1_000_000_000L } != false) {
+            if (lastLog?.let { now - it >= 10_000_000_000L } != false) {
                 lastLog = now
                 EventLog.note("Stalker VOD", "playlist=${p.id} $type: imported $moviesCount films, $seriesCount series, ${missing.size} missing commands")
             }

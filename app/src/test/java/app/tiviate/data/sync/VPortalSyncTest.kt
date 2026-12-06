@@ -188,4 +188,32 @@ class VPortalSyncTest {
         assertEquals(requestsBefore, h.server.requestCount)
         source.invalidate()
     }
+
+    @Test fun quickCheckAddsNewTitlesWithoutReadingLaterPagesOrRewritingOldRows() = runBlocking {
+        serve()
+        val p = playlist()
+        assertEquals(4, syncer.sync(p.id))
+        val old = h.db.vod().findMovies(p.id, "Film A").single()
+        val later = h.db.vod().findMovies(p.id, "Film B").single()
+        val completeAt = h.db.playlists().get(p.id)?.lastSyncAt
+        h.now += 60_000L
+        val before = h.server.requestCount
+        assertEquals(4, syncer.sync(p.id))
+        val fullRequests = h.server.requestCount - before
+        assertEquals(old, h.db.vod().findMovies(p.id, "Film A").single())
+        assertEquals(later, h.db.vod().findMovies(p.id, "Film B").single())
+        val fullStamp = h.db.playlists().get(p.id)?.lastSyncAt
+        assertNotEquals(completeAt, fullStamp)
+        newTitle = true
+        incomplete = true // page 2 is unavailable but quick mode must not request it
+        h.now += 60_000L
+        val next = h.server.requestCount
+        assertEquals(4, syncer.sync(p.id, full = false))
+        assertTrue(h.server.requestCount - next < fullRequests)
+        assertEquals(5, h.db.vod().libraryCount(p.id).first())
+        assertEquals(old, h.db.vod().findMovies(p.id, "Film A").single())
+        assertEquals(later, h.db.vod().findMovies(p.id, "Film B").single())
+        assertEquals(h.now, h.db.vod().findMovies(p.id, "New film").single().addedAt)
+        assertEquals(fullStamp, h.db.playlists().get(p.id)?.lastSyncAt)
+    }
 }

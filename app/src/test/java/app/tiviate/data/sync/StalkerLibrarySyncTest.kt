@@ -198,4 +198,30 @@ class StalkerLibrarySyncTest {
         assertNotNull(h.db.vod().seriesItem(p.id, StalkerLibrary.stableId("legacy", "old-s")))
         assertNotNull(syncer.problems.value[p.id])
     }
+
+    @Test fun unchangedFullRefreshKeepsStoredRowsAndQuickCheckDoesNotPruneLaterPages() = runBlocking {
+        serve()
+        val p = playlist()
+        assertEquals(3, syncer.sync(p.id))
+        val movieId = StalkerLibrary.stableId("movie", "film-a")
+        val seriesId = StalkerLibrary.stableId("legacy", "old-s")
+        val movie = requireNotNull(h.db.vod().movie(p.id, movieId))
+        val old = requireNotNull(h.db.vod().seriesItem(p.id, seriesId))
+        h.now += 60_000L
+        assertEquals(3, syncer.sync(p.id))
+        assertEquals(movie, h.db.vod().movie(p.id, movieId))
+        assertEquals(old, h.db.vod().seriesItem(p.id, seriesId))
+        val before = h.server.requestCount
+        assertEquals(2, syncer.sync(p.id, full = false))
+        val quickRequests = h.server.requestCount - before
+        assertEquals(3, h.db.vod().libraryCount(p.id).first())
+        assertEquals(old, h.db.vod().seriesItem(p.id, seriesId))
+        val next = h.server.requestCount
+        assertEquals(3, syncer.sync(p.id))
+        assertTrue(h.server.requestCount - next > quickRequests)
+        // A complete, successful scan may remove entries that no longer exist.
+        route("vod&action=get_ordered_list&p=1&category=", """{"total_items":1,"data":[{"id":"film-a","name":"Film","category_id":"1","cmd":"ffmpeg /media/film.mp4","description":"Plot","screenshot_uri":"/film.jpg"}]}""")
+        assertEquals(2, syncer.sync(p.id))
+        assertNull(h.db.vod().seriesItem(p.id, seriesId))
+    }
 }

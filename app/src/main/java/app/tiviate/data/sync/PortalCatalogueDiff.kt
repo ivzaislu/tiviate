@@ -29,7 +29,7 @@ internal class PortalCatalogueDiff(private val db: TiviateDatabase, private val 
                 val old = stored[row.streamId]
                 val next = if (old == null) row.copy(addedAt = row.addedAt ?: row.syncStamp)
                 else row.copy(addedAt = row.addedAt ?: old.addedAt,
-                    sortIndex = if (!full && old.category == row.category) old.sortIndex else row.sortIndex)
+                    sortIndex = if (old.category == row.category) old.sortIndex else row.sortIndex)
                 if (old != null && next.copy(syncStamp = old.syncStamp) == old) unchanged++ else changedMovies.add(next)
                 oldMovies.remove(row.streamId)
             }
@@ -38,7 +38,7 @@ internal class PortalCatalogueDiff(private val db: TiviateDatabase, private val 
             val stored = dao.storedSeriesBlocking(p.id, batch.map { it.seriesId }).associateBy { it.seriesId }
             for (row in batch) {
                 val old = stored[row.seriesId]
-                val next = if (!full && old != null && old.category == row.category) row.copy(sortIndex = old.sortIndex) else row
+                val next = if (old != null && old.category == row.category) row.copy(sortIndex = old.sortIndex) else row
                 if (old != null && next.copy(syncStamp = old.syncStamp) == old) unchanged++ else changedSeries.add(next)
                 oldSeries.remove(row.seriesId)
             }

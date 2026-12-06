@@ -135,7 +135,7 @@ class LibrarySyncer(
                 movies.clear()
                 series.clear()
                 lastWrite = System.nanoTime()
-                app.tiviate.data.EventLog.note("Stalker VOD", "playlist=${p.id} $type saved=$count")
+                app.tiviate.data.EventLog.note("Stalker VOD", "playlist=${p.id} $type examined=$count changed=${diff.changed} unchanged=${diff.unchanged}")
             }
             return try {
                 adapter.importCatalog(p, type, stamp, full = full) { batch ->
@@ -190,7 +190,7 @@ class LibrarySyncer(
             movies.clear()
             series.clear()
             lastWrite = System.nanoTime()
-            app.tiviate.data.EventLog.note("VPortal", "playlist=" + p.id + " saved=$count")
+            app.tiviate.data.EventLog.note("VPortal", "playlist=${p.id} examined=$count changed=${diff.changed} unchanged=${diff.unchanged}")
         }
         try {
             val oldMovies = if (p.loadMovies) db.vod().vportalMoviesBlocking(p.id) else emptyList()

@@ -375,10 +375,11 @@ class PlaylistRepository(
     suspend fun clearHistory(playlistId: Long) = db.history().clear(playlistId)
 
     suspend fun syncAll() = syncLock.withLock {
-        val enabled = db.playlists().all().filter { it.enabled }.map { it.id }
-        for (id in enabled) runCatching { playlistSyncer.sync(id) }
-        runCatching { epgSyncer.syncPlaylists(enabled) } // shared guide links download once
-        for (id in enabled) refreshLibrary(id, manual = true)
+        val enabled = db.playlists().all().filter { it.enabled }
+        val live = enabled.filter { it.type != PlaylistType.VPORTAL }.map { it.id }
+        for (id in live) runCatching { playlistSyncer.sync(id) }
+        if (live.isNotEmpty()) runCatching { epgSyncer.syncPlaylists(live) } // shared guide links download once
+        for (p in enabled) refreshLibrary(p.id, manual = true)
     }
 
     /**
@@ -391,8 +392,9 @@ class PlaylistRepository(
         val now = clock()
         val due = enabled.filter { it.type != PlaylistType.VPORTAL && SyncScheduler.playlistDue(mode, it.lastSyncAt, now, atStart, appUpdatedAt()) }
         for (p in due) runCatching { playlistSyncer.sync(p.id) }
-        if (!atStart || due.isNotEmpty() || SyncScheduler.shouldSyncOnStart(guideOnStart, oldestGuideUpdate(enabled), now)) {
-            runCatching { epgSyncer.syncPlaylists(enabled.map { it.id }) } // shared guide links download once
+        val live = enabled.filter { it.type != PlaylistType.VPORTAL && it.loadLive }
+        if (live.isNotEmpty() && (!atStart || due.isNotEmpty() || SyncScheduler.shouldSyncOnStart(guideOnStart, oldestGuideUpdate(live), now))) {
+            runCatching { epgSyncer.syncPlaylists(live.map { it.id }) } // shared guide links download once
         }
         for (p in due.filterNot(::isPortal)) refreshLibrary(p.id, manual = false)
         // At most one full portal reconciliation per automatic worker pass, oldest attempted first.
@@ -409,7 +411,7 @@ class PlaylistRepository(
         val now = clock()
         return enabled.any { it.type != PlaylistType.VPORTAL && SyncScheduler.playlistDue(mode, it.lastSyncAt, now, atStart = true, appUpdatedAt()) } ||
             (librarySyncer != null && enabled.filter(::hasPortalLibrary).any { portalSchedule.mode(it.id, now) != PortalRefreshSchedule.Mode.SKIP }) ||
-            (enabled.isNotEmpty() && SyncScheduler.shouldSyncOnStart(guideOnStart, oldestGuideUpdate(enabled), now))
+            (enabled.any { it.type != PlaylistType.VPORTAL && it.loadLive } && SyncScheduler.shouldSyncOnStart(guideOnStart, oldestGuideUpdate(enabled.filter { it.type != PlaylistType.VPORTAL && it.loadLive }), now))
     }
 
     /** When the least recently updated guide source of these playlists was updated; null if one never was. */
@@ -418,6 +420,9 @@ class PlaylistRepository(
         if (sources.isEmpty()) return playlists.minOfOrNull { it.lastSyncAt ?: return null }
         return sources.minOf { it.lastSyncAt ?: return null }
     }
+
+    /** Restored playlists may reuse IDs; timestamps from the previous library are no longer valid. */
+    fun resetPortalRefreshSchedule() = portalSchedule.clearAll()
 
     suspend fun delete(playlistId: Long) = syncLock.withLock {
         portalSchedule.clear(playlistId)

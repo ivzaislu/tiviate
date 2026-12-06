@@ -1542,6 +1542,7 @@ internal fun restoreBackup(graph: app.tiviate.AppGraph, activity: android.app.Ac
 internal suspend fun restoreJson(graph: app.tiviate.AppGraph, json: String) {
     graph.player.stop()
     app.tiviate.data.backup.Backup(graph.db, graph.settings, BuildConfig.VERSION_NAME).restore(json) { id -> graph.playlists.syncChannels(id) }
+    graph.playlists.resetPortalRefreshSchedule()
     graph.playlists.loadGuidesAndLibraries()
 }
 
