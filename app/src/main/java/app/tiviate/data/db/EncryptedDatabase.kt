@@ -117,26 +117,48 @@ internal object EncryptedDatabase {
                 out.execSQL("ATTACH DATABASE ? AS plain KEY ''", arrayOf(file.absolutePath))
                 try {
                     out.rawQuery("SELECT sqlcipher_export('main', 'plain')", emptyArray<String>()).use { c -> check(c.moveToFirst()) }
-                    val original = objects(out, "plain")
-                    check(objects(out, "main") == original) { "Encrypted database schema differs; original kept" }
-                    for ((type, name) in original) if (type == "table") {
-                        val table = quoted(name)
-                        check(scalar(out, "SELECT COUNT(*) FROM main.$table") == scalar(out, "SELECT COUNT(*) FROM plain.$table")) {
-                            "Encrypted database row count differs; original kept"
-                        }
-                    }
                     val appId = scalar(out, "PRAGMA plain.application_id")
                     out.execSQL("PRAGMA main.user_version = $version")
                     out.execSQL("PRAGMA main.application_id = $appId")
-                    out.rawQuery("PRAGMA main.integrity_check", emptyArray<String>()).use { c ->
-                        check(c.moveToFirst() && c.getString(0) == "ok" && !c.moveToNext()) { "Encrypted database integrity check failed; original kept" }
-                    }
                 } finally { out.execSQL("DETACH DATABASE plain") }
                 out.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", emptyArray<String>()).use { c ->
                     check(c.moveToFirst() && c.getInt(0) == 0)
                 }
             }
             check(staging.length() > 0 && !isPlain(staging)) { "Encrypted database was not created" }
+            // sqlcipher_export writes virtual tables and triggers straight into sqlite_schema.
+            // Their definitions are present on disk but the exporting connection has not loaded them.
+            // Reopen before issuing any query against the exported virtual tables.
+            SQLiteDatabase.openDatabase(staging.path, key, null, SQLiteDatabase.OPEN_READWRITE, noDelete, null).use { verified ->
+                verified.execSQL("ATTACH DATABASE ? AS plain KEY ''", arrayOf(file.absolutePath))
+                try {
+                    val original = objects(verified, "plain")
+                    check(objects(verified, "main") == original) { "Encrypted database schema differs; original kept" }
+                    for ((type, name) in original) if (type == "table") {
+                        val table = quoted(name)
+                        check(scalar(verified, "SELECT COUNT(*) FROM main.$table") == scalar(verified, "SELECT COUNT(*) FROM plain.$table")) {
+                            "Encrypted database row count differs; original kept"
+                        }
+                    }
+                    check(scalar(verified, "PRAGMA main.user_version") == version.toLong())
+                    check(scalar(verified, "PRAGMA main.application_id") == scalar(verified, "PRAGMA plain.application_id"))
+                    // channel_fts is an external-content FTS4 index, not independent channel data.
+                    // Rebuild from the copied channel table, then verify the actual token index.
+                    if (("table" to "channel_fts") in original) {
+                        verified.execSQL("INSERT INTO main.channel_fts(channel_fts) VALUES('rebuild')")
+                        verified.execSQL("INSERT INTO main.channel_fts(channel_fts) VALUES('integrity-check')")
+                        check(scalar(verified, "SELECT COUNT(*) FROM main.channel_fts") ==
+                            scalar(verified, "SELECT COUNT(*) FROM main.channel"))
+                    }
+                    check(objects(verified, "main") == original) { "Encrypted database schema differs after index rebuild; original kept" }
+                    verified.rawQuery("PRAGMA main.integrity_check", emptyArray<String>()).use { c ->
+                        check(c.moveToFirst() && c.getString(0) == "ok" && !c.moveToNext()) { "Encrypted database integrity check failed; original kept" }
+                    }
+                } finally { verified.execSQL("DETACH DATABASE plain") }
+                verified.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", emptyArray<String>()).use { c ->
+                    check(c.moveToFirst() && c.getInt(0) == 0)
+                }
+            }
             // Never replace a source that still has uncheckpointed data.
             for (suffix in listOf("-wal", "-journal")) {
                 val sidecar = File(file.path + suffix)

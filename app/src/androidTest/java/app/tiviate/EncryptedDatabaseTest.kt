@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.tiviate.data.db.EncryptedDatabase
 import app.tiviate.data.db.PlaylistEntity
+import app.tiviate.data.db.ChannelEntity
 import app.tiviate.data.db.PlaylistType
 import app.tiviate.data.db.TiviateDatabase
 import kotlinx.coroutines.runBlocking
@@ -27,8 +28,19 @@ class EncryptedDatabaseTest {
         try {
             val plain = Room.databaseBuilder(context, TiviateDatabase::class.java, name).build()
             val id = try {
-                plain.playlists().insert(PlaylistEntity(name = "VPortal", type = PlaylistType.VPORTAL,
+                val pid = plain.playlists().insert(PlaylistEntity(name = "VPortal", type = PlaylistType.VPORTAL,
                     url = "https://example.test/", xtreamPass = secret, loadLive = false))
+                val live = plain.playlists().insert(PlaylistEntity(name = "Live", type = PlaylistType.M3U_URL,
+                    url = "https://example.test/list"))
+                plain.channels().insertAll(listOf(ChannelEntity(
+                    playlistId = live, stableKey = "fts-test", number = 1, name = "Migration News",
+                    groupName = "News", logoUrl = null, streamUrl = "https://example.test/live.ts",
+                    tvgId = null, tvgName = null, userAgent = null, referrer = null, epgRef = null,
+                    logoFallback = null, catchupDays = null, sortIndex = 0, syncStamp = 1
+                )))
+                val found = plain.channels().search(live, "Migration")
+                assertEquals(1, found.size)
+                pid
             } finally { plain.close() }
             assertTrue(file.readBytes().toString(Charsets.ISO_8859_1).contains(secret))
             EncryptedDatabase.migratePlaintext(file, key)
@@ -36,8 +48,16 @@ class EncryptedDatabaseTest {
             assertFalse(file.readBytes().take(16).toByteArray().contentEquals("SQLite format 3\u0000".toByteArray()))
             val encrypted = Room.databaseBuilder(context, TiviateDatabase::class.java, name)
                 .openHelperFactory(net.zetetic.database.sqlcipher.SupportOpenHelperFactory(key)).build()
-            try { assertEquals(secret, encrypted.playlists().get(id)?.xtreamPass) }
-            finally { encrypted.close() }
+            try {
+                assertEquals(secret, encrypted.playlists().get(id)?.xtreamPass)
+                val live = encrypted.playlists().all().single { it.name == "Live" }.id
+                val found = encrypted.channels().search(live, "Migration").single()
+                assertEquals("Migration News", found.name)
+                // Triggers exported with the virtual table must still update its token index.
+                encrypted.channels().setName(found.id, "Renamed Sports", true)
+                assertTrue(encrypted.channels().search(live, "Migration").isEmpty())
+                assertEquals(found.id, encrypted.channels().search(live, "Renamed").single().id)
+            } finally { encrypted.close() }
         } finally {
             key.fill(0)
             context.deleteDatabase(name)
