@@ -119,6 +119,108 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
         if (root.optString("type") != "videoportal" || root.optJSONArray("items") == null || root.optBoolean("truncated")) invalid()
     }
 
+    /**
+     * Manual capability probe. No retries, catalogue writes, playback requests or raw response logs.
+     * Report only allowlisted field names, booleans and numeric counts; never titles/routes/URLs.
+     */
+    suspend fun diagnose(): List<String> {
+        val report = mutableListOf<String>()
+        var attempts = 0
+        var sampleTitle: String? = null
+        var stopped = false
+        val countFields = listOf("total", "total_items", "count", "movies_count", "series_count",
+            "movie_count", "film_count", "total_movies", "total_series", "total_count", "max_page_items")
+        val routeFields = listOf("cmd", "id", "fid", "category", "genre", "type", "sort", "sortby",
+            "order", "year", "offset", "page", "cursor", "limit", "query", "filter", "updated", "since")
+        val types = listOf("videoportal", "category", "multistream", "stream", "next", "search", "filter")
+        fun counts(obj: JSONObject): String = countFields.mapNotNull { name ->
+            obj.opt(name)?.toString()?.toLongOrNull()?.takeIf { it >= 0 }?.let { "$name=$it" }
+        }.joinToString(",").ifEmpty { "none" }
+        fun flag(obj: JSONObject, field: String): String = (obj.opt(field) as? Boolean)?.toString() ?: "absent"
+        fun keys(obj: JSONObject?): String = routeFields.filter { obj?.has(it) == true }.joinToString(",").ifEmpty { "none" }
+        fun rows(data: JSONObject): List<JSONObject> {
+            val a = data.optJSONArray("items") ?: return emptyList()
+            return (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+        }
+        suspend fun probe(label: String, route: JSONObject, query: String? = null): JSONObject? {
+            if (stopped || attempts >= 7) return null
+            currentCoroutineContext().ensureActive()
+            attempts++
+            val data = try {
+                runInterruptible(Dispatchers.IO) { request(checkedRoute(route).put("limit", 10)) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Failure) {
+                val status = e.status?.let { "http=$it" } ?: "no-http-status"
+                report += "$label failed $status retryable=${e.retryable} stop=${e.stopScan}"
+                if (e.stopScan || e.status == 429 || e.retryable) stopped = true
+                return null
+            } catch (_: Exception) {
+                report += "$label failed invalid-or-network-response"
+                stopped = true
+                return null
+            }
+            val items = rows(data)
+            val controls = data.optJSONObject("controls")
+            val filters = controls?.optJSONArray("filters")
+            val type = data.optString("type").takeIf { it in types } ?: "other"
+            val tally = types.joinToString(",") { kind -> "$kind=${items.count { it.optString("type") == kind }}" }
+            val unknown = items.count { it.optString("type") !in types }
+            val nextRow = items.firstOrNull { it.optString("type") == "next" }
+            report += "$label type=$type items=${data.optJSONArray("items")?.length() ?: -1} $tally other=$unknown counts=${counts(data)} controlsCounts=${controls?.let { counts(it) } ?: "none"}"
+            report += "$label flags has_more=${flag(data, "has_more")} hasMore=${flag(data, "hasMore")} truncated=${flag(data, "truncated")} search=${controls?.let { flag(it, "search") } ?: "absent"} filters=${filters?.length() ?: 0} nextFields=${keys(nextRow?.optJSONObject("request"))}"
+            val filterRoutes = if (filters == null) emptyList() else (0 until filters.length()).flatMap { i ->
+                val options = filters.optJSONObject(i)?.optJSONArray("items")
+                if (options == null) emptyList() else (0 until options.length()).mapNotNull { n -> options.optJSONObject(n)?.optJSONObject("request") }
+            }
+            val fields = routeFields.filter { field -> filterRoutes.any { it.has(field) } }
+            report += "$label filterFields=${fields.joinToString(",").ifEmpty { "none" }} categoryFields=${routeFields.filter { field -> items.any { it.optString("type") == "category" && it.optJSONObject("request")?.has(field) == true } }.joinToString(",").ifEmpty { "none" }}"
+            if (query != null) {
+                val matches = items.count { it.optString("title").contains(query, ignoreCase = true) }
+                report += "$label titleMatches=$matches"
+            } else if (sampleTitle == null) {
+                sampleTitle = items.firstNotNullOfOrNull { item ->
+                    if (item.optString("type") in setOf("stream", "multistream"))
+                        item.optString("title").trim().takeIf { it.length in 3..120 && !it.contains(connection.key) && !it.contains("://") }
+                    else null
+                }
+            }
+            return data
+        }
+        val completed = kotlinx.coroutines.withTimeoutOrNull(45_000L) {
+            val root = probe("root", JSONObject()) ?: return@withTimeoutOrNull true
+            if (root.optString("type") != "videoportal" || root.optJSONArray("items") == null || root.optBoolean("truncated")) {
+                report += "root not a complete portal response"
+                return@withTimeoutOrNull true
+            }
+            val categories = rows(root).filter { it.optString("type") == "category" }.take(3)
+            var checkedNext = false
+            for ((i, category) in categories.withIndex()) {
+                val route = category.optJSONObject("request") ?: continue
+                report += "category${i + 1} advertisedCounts=${counts(category)} routeFields=${keys(route)}"
+                val page = probe("category${i + 1}", route) ?: continue
+                val nextRow = rows(page).firstOrNull { it.optString("type") == "next" }
+                if (!checkedNext && nextRow != null) {
+                    checkedNext = true
+                    val supplied = nextRow.optJSONObject("request")
+                    if (supplied != null) {
+                        val current = checkedRoute(route).put("limit", 10)
+                        val following = try { next(current, supplied, rows(page).count { it.optString("type") !in setOf("next", "search", "filter") }) }
+                            catch (_: Exception) { null }
+                        if (following != null) probe("categoryNext", following)
+                        else report += "categoryNext invalid continuation"
+                    }
+                }
+            }
+            val query = sampleTitle ?: "Matrix"
+            probe("searchPositive", JSONObject().put("cmd", "search").put("query", query), query)
+            val negative = "tiviate-probe-no-match-93f1c8"
+            probe("searchNegative", JSONObject().put("cmd", "search").put("query", negative), negative)
+            true
+        }
+        report += "finished attempts=$attempts timedOut=${completed == null} stopped=$stopped"
+        return report
+    }
+
     private fun canonical(value: Any?, depth: Int = 0): String {
         if (depth > 32) invalid()
         return when (value) {
