@@ -116,9 +116,12 @@ internal class StalkerRemoteCatalogue(
             else -> page.toLong() * knownSize < total
         }
         val next = if (hasMore && page < 10_000) cursor(category, cursor.categoryPath, page + 1, query, knownSize) else null
-        // Search totals can refer to an unfiltered response. Count is only reported for browsing.
-        val complete = next == null && !hasMore && entries.size == response.items.size &&
-            (query == null || response.items.isEmpty() || total != null && knownSize != null)
+        // Search totals may describe an unfiltered catalogue; real search coverage is unverified.
+        // A sparse last page or an unknown-size response with a positive count cannot prove completion.
+        val countAccountedFor = total == null || total == 0L ||
+            (knownSize != null && offset + response.items.size >= total)
+        val complete = query == null && next == null && !hasMore &&
+            entries.size == response.items.size && countAccountedFor
         VodCatalogPage(entries, total.takeIf { query == null }, next, complete)
     }
 }
