@@ -259,7 +259,17 @@ fun ManageGroupsScreen(playlistId: Long) {
 fun ManageLibraryGroupsScreen(playlistId: Long, series: Boolean) {
     val graph = LocalGraph.current
     val scope = rememberCoroutineScope()
-    val groups by remember(playlistId, series) { graph.library.groups(playlistId, series) }.collectAsState(initial = emptyList())
+    val localGroups by remember(playlistId, series) { graph.library.groups(playlistId, series) }.collectAsState(initial = emptyList())
+    val online = app.tiviate.ui.library.rememberOnlineLibrary(playlistId, series)
+    val groups = if (online == null) localGroups else {
+        val names = (online.allGroups.map { it.name } + online.direct.map { it.title.categoryPath } +
+            localGroups.map { it.name }).distinct()
+        names.map { name ->
+            val matches = online.allGroups.filter { it.name == name }
+            val count = matches.singleOrNull()?.count?.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt() ?: -1
+            app.tiviate.data.db.LibraryGroup(name, count, name.orEmpty() in online.hidden)
+        }
+    }
     val first = remember { FocusRequester() }
     LaunchedEffect(groups.isNotEmpty()) { if (groups.isNotEmpty()) focusSoon(first) }
     fun setHidden(names: List<String?>, hidden: Boolean) { scope.launch { graph.library.setGroupsHidden(playlistId, series, names, hidden) } }
@@ -279,7 +289,7 @@ fun ManageLibraryGroupsScreen(playlistId: Long, series: Boolean) {
                     scale = 1.01f,
                 ) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text((g.name ?: t("Other")) + "  ·  ${g.count}", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = if (g.hidden) Tokens.TextSecondary else Tokens.Text, fontSize = Tokens.BodySize))
+                        Text((g.name ?: t("Other")) + (if (g.count >= 0) "  ·  ${g.count}" else ""), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = if (g.hidden) Tokens.TextSecondary else Tokens.Text, fontSize = Tokens.BodySize))
                         Text(if (g.hidden) t("Hidden") else t("Shown"), style = TextStyle(color = if (g.hidden) Tokens.TextSecondary else Tokens.Cyan, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
                     }
                 }
