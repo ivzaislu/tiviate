@@ -141,15 +141,9 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
     val tv = LocalFormFactor.current == FormFactor.TV
     val phone = !tv && LocalFormFactor.current == FormFactor.PHONE
     var home by rememberSaveable(pid) { mutableStateOf(true) }
-    val selectedSource = sources.firstOrNull { it.id == pid }
-    val remoteAvailable = selectedSource?.type == app.tiviate.data.db.PlaylistType.VPORTAL ||
-        selectedSource?.type == app.tiviate.data.db.PlaylistType.STALKER
     val onDemand by remember(pid) { graph.playlists.portalOnDemand(pid) }.collectAsStateWithLifecycle(null)
-    var remoteOverride by remember(pid, seriesTab, selectedSource?.url, selectedSource?.xtreamPass, onDemand) { mutableStateOf<Boolean?>(null) }
-    val remote = remoteAvailable && (remoteOverride ?: (onDemand == true))
-    LaunchedEffect(pid, onDemand, remote) {
-        if (onDemand == true || (onDemand == false && !remote)) graph.playlists.loadStalkerLibraryIfEmpty(pid)
-    }
+    val remoteData = rememberOnlineLibrary(pid, seriesTab)
+    LaunchedEffect(pid, onDemand) { if (onDemand != null) graph.playlists.loadStalkerLibraryIfEmpty(pid) }
     var query by rememberSaveable { mutableStateOf("") }
     val search = query.trim()
     var heroImage by remember { mutableStateOf<String?>(null) }
@@ -203,46 +197,41 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
                             Chip(source.name, source.id == pid, "library_source_${source.id}") { onSource(source.id) }
                         }
                     }
-                    if (remoteAvailable) Chip(if (remote) "Local library" else "Online preview", remote, "library_remote_preview") {
-                        remoteOverride = !remote
-                        heroImage = null
-                    }
-                    if (!remote) Chip(t(if (home) "All" else "Home"), !home, "library_view_all") { home = !home }
+                    Chip(t(if (home) "All" else "Home"), !home, "library_view_all") { home = !home }
                     if (!phone) {
                         Box(Modifier.width(240.dp)) { SearchField(query) { query = it } }
                     }
                 }
                 if (phone) SearchField(query) { query = it }
-                if (remote && selectedSource != null && remoteAvailable) {
-                    RemoteLibraryPreview(selectedSource, seriesTab, search, Modifier.weight(1f))
-                } else if (search.isNotEmpty()) {
-                    LibraryGrid(pid, seriesTab, all = true, category = null, search = search, sort = VodSort.PROVIDER, modifier = Modifier.weight(1f))
+                if (search.isNotEmpty()) {
+                    LibraryGrid(pid, seriesTab, all = true, category = null, search = search, sort = VodSort.PROVIDER, modifier = Modifier.weight(1f), remoteData = remoteData)
                 } else if (!home) {
-                    LocalCatalogue(pid, seriesTab, Modifier.weight(1f), rowsFocus)
+                    LocalCatalogue(pid, seriesTab, Modifier.weight(1f), rowsFocus, remoteData)
                 } else {
                     HomeRows(
                         pid, seriesTab, onHeroImage = { heroImage = it }, modifier = Modifier.weight(1f), rowsFocus = rowsFocus,
                         onLeft = if (tv) ({ openDrawer(fromTabs = false) }) else null,
                         onResumeHold = { holding = it; held = true },
                         removing = removing, onRemoved = { removing = null }, showCategories = true,
-                        busyImport = busyImport,
+                        busyImport = busyImport, remoteData = remoteData,
                     )
                 }
             }
             if (phone) PhoneBottomBar(if (seriesTab) PhoneTab.SERIES else PhoneTab.LIBRARY)
         }
-        if (drawer) LibraryDrawer(pid, seriesTab) { drawer = false }
+        if (drawer) LibraryDrawer(pid, seriesTab, remoteData) { drawer = false }
         holding?.let { ResumeMenu(it, onRemove = { removing = it.progress.itemKey }) { holding = null } }
     }
 }
 
 /** Shared full-catalogue grid; pages only local Room data. */
 @Composable
-private fun LocalCatalogue(pid: Long, series: Boolean, modifier: Modifier, focus: FocusRequester) {
+private fun LocalCatalogue(pid: Long, series: Boolean, modifier: Modifier, focus: FocusRequester, remoteData: OnlineLibraryData?) {
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
     val vod = graph.db.vod()
-    val categories by remember(pid, series) { if (series) vod.seriesCategories(pid) else vod.movieCategories(pid) }.collectAsStateWithLifecycle(emptyList())
+    val localCategories by remember(pid, series) { if (series) vod.seriesCategories(pid) else vod.movieCategories(pid) }.collectAsStateWithLifecycle(emptyList())
+    val categories = libraryCategories(localCategories, remoteData)
     val count by remember(pid) { vod.libraryCount(pid) }.collectAsStateWithLifecycle(0)
     val problems by graph.playlists.libraryProblems.collectAsStateWithLifecycle()
     val loading by graph.playlists.libraryLoading.collectAsStateWithLifecycle()
@@ -258,7 +247,7 @@ private fun LocalCatalogue(pid: Long, series: Boolean, modifier: Modifier, focus
             item(key = "sort") { Chip(tf("Sort: %s", sorts[sort]), sort != VodSort.PROVIDER, "vportal_sort") { sort = (sort + 1) % sorts.size } }
             item(key = "manage") { Chip(t("Manage groups"), false, "vportal_manage") { nav.push(Screen.ManageLibraryGroups(pid, series)) } }
             items(categories, key = { "c:" + it.name }) { c ->
-                Chip((c.name ?: t("Other")) + "  " + c.count, !all && category == c.name, "vportal_cat_" + c.name) { all = false; category = c.name }
+                Chip((c.name ?: t("Other")) + (if (c.count >= 0) "  " + c.count else ""), !all && category == c.name, "vportal_cat_" + c.name) { all = false; category = c.name }
             }
         }
         if (pid in loading || problem != null) {
@@ -268,7 +257,7 @@ private fun LocalCatalogue(pid: Long, series: Boolean, modifier: Modifier, focus
                 if (pid !in loading) ActionButton(t("Try again"), { graph.playlists.retryLibrary(pid) }, tag = "vportal_retry")
             }
         }
-        LibraryGrid(pid, series, all, category, search = "", sort = sort, modifier = Modifier.weight(1f))
+        LibraryGrid(pid, series, all, category, search = "", sort = sort, modifier = Modifier.weight(1f), remoteData = remoteData)
     }
 }
 
@@ -293,11 +282,12 @@ private fun ResumeMenu(card: Resume, onRemove: () -> Unit, onClose: () -> Unit) 
 
 /** The groups of the Movies or the Series tab, from the left edge (TV); OK opens one. */
 @Composable
-private fun LibraryDrawer(pid: Long, series: Boolean, onClose: () -> Unit) {
+private fun LibraryDrawer(pid: Long, series: Boolean, remoteData: OnlineLibraryData?, onClose: () -> Unit) {
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
     val vod = graph.db.vod()
-    val categories by remember(pid, series) { if (series) vod.seriesCategories(pid) else vod.movieCategories(pid) }.collectAsStateWithLifecycle(emptyList())
+    val localCategories by remember(pid, series) { if (series) vod.seriesCategories(pid) else vod.movieCategories(pid) }.collectAsStateWithLifecycle(emptyList())
+    val categories = libraryCategories(localCategories, remoteData)
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusSoon(first) }
     androidx.activity.compose.BackHandler(onBack = onClose)
@@ -361,7 +351,7 @@ private fun LibraryDrawer(pid: Long, series: Boolean, onClose: () -> Unit) {
             Text(if (series) t("Series") else t("Movies"), modifier = Modifier.padding(horizontal = 14.dp), style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 item(key = "all") {
-                    Entry(t("All"), categories.sumOf { it.count }, "library_drawer_all", Modifier.focusRequester(first)) {
+                    Entry(t("All"), categories.takeIf { list -> remoteData == null && list.all { it.count >= 0 } }?.sumOf { it.count }, "library_drawer_all", Modifier.focusRequester(first)) {
                         onClose(); nav.push(Screen.LibraryAll(series = series, category = null, all = true, playlistId = pid))
                     }
                 }
@@ -374,7 +364,7 @@ private fun LibraryDrawer(pid: Long, series: Boolean, onClose: () -> Unit) {
                     }
                 }
                 itemsIndexed(categories, key = { _, c -> "c:" + c.name }) { i, c ->
-                    Entry(c.name ?: t("Other"), c.count, "library_drawer_$i", Modifier) {
+                    Entry(c.name ?: t("Other"), c.count.takeIf { it >= 0 }, "library_drawer_$i", Modifier) {
                         onClose(); nav.push(Screen.LibraryAll(series = series, category = c.name, all = false, playlistId = pid))
                     }
                 }
@@ -397,6 +387,7 @@ private fun HomeRows(
     onRemoved: () -> Unit = {},
     showCategories: Boolean = true,
     busyImport: Boolean = false,
+    remoteData: OnlineLibraryData? = null,
 ) {
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
@@ -406,7 +397,8 @@ private fun HomeRows(
     val recent by remember(pid, series) { if (series) flowOf(emptyList()) else vod.recentMovies(pid, 20) }.collectAsStateWithLifecycle(emptyList())
     val myList by remember(pid, series) { if (series) vod.markedSeries(pid, LibraryRepository.MY_LIST) else vod.markedMovies(pid, LibraryRepository.MY_LIST) }.collectAsStateWithLifecycle(emptyList())
     val favorites by remember(pid, series) { if (series) vod.markedSeries(pid, LibraryRepository.FAVORITE) else vod.markedMovies(pid, LibraryRepository.FAVORITE) }.collectAsStateWithLifecycle(emptyList())
-    val categories by remember(pid, series) { if (series) vod.seriesCategories(pid) else vod.movieCategories(pid) }.collectAsStateWithLifecycle(null)
+    val localCategories by remember(pid, series) { if (series) vod.seriesCategories(pid) else vod.movieCategories(pid) }.collectAsStateWithLifecycle(null)
+    val categories = if (remoteData == null) localCategories else if (remoteData.loading && remoteData.groups.isEmpty() && remoteData.direct.isEmpty()) null else libraryCategories(emptyList(), remoteData)
     val heroSeries by remember(pid, series) { if (series) vod.heroSeries(pid, 6) else flowOf(emptyList()) }.collectAsStateWithLifecycle(emptyList())
     val newEpisodes by remember(pid) { vod.seriesWithNewEpisodes(pid) }.collectAsStateWithLifecycle(emptyList())
     val resumeHere = remember(resume, series) { resume.filter { (it.progress.seriesId != null) == series } }
@@ -429,8 +421,8 @@ private fun HomeRows(
     }
 
     // The hero: the highlighted title; until one is highlighted, recent titles in turn (every 8 s, not without animations).
-    var highlighted by remember(series) { mutableStateOf<Any?>(null) }
-    val pool: List<Any> = if (series) heroSeries else recent.take(6)
+    var highlighted by remember(series, remoteData != null) { mutableStateOf<Any?>(null) }
+    val pool: List<Any> = if (remoteData != null) remoteData.direct.take(6) else if (series) heroSeries else recent.take(6)
     var turn by remember(series) { mutableIntStateOf(0) }
     LaunchedEffect(pool.size, highlighted == null, ThemeState.animations, busyImport) {
         if (busyImport || highlighted != null || pool.size < 2 || !ThemeState.animations) return@LaunchedEffect
@@ -450,6 +442,7 @@ private fun HomeRows(
     val image = when (shown) {
         is MovieEntity -> filmDetails[shown.streamId]?.backdrop
         is SeriesEntity -> shown.backdrop
+        is OnlineTitle -> shown.title.metadata["backdrop"] ?: shown.title.poster
         else -> null
     }
     LaunchedEffect(image) { onHeroImage(image) }
@@ -542,11 +535,21 @@ private fun HomeRows(
                 }
                 if (myList.isNotEmpty()) item(key = "mylist") { Box(Modifier.homeRow("mylist")) { TitleRow(pid, t("My list"), "mylist", myList, card, newEpisodes, highlight) } }
                 if (favorites.isNotEmpty()) item(key = "favorites") { Box(Modifier.homeRow("favorites")) { TitleRow(pid, t("Favorites"), "favorites", favorites, card, newEpisodes, highlight) } }
-                if (categories?.isEmpty() == true) item(key = "empty") { EmptyLibrary(pid, series) }
+                if (remoteData?.failed == true) item(key = "remote_error") {
+                    ActionButton(t("Try again"), remoteData.retry, tag = "library_remote_retry")
+                }
+                if (remoteData?.loading == true && categories == null) item(key = "remote_loading") { Text(t("Loading…")) }
+                if (categories?.isEmpty() == true && remoteData?.failed != true) item(key = "empty") {
+                    if (remoteData == null) EmptyLibrary(pid, series) else Text(t("Nothing here yet. Movies and series load after the channels; check again in a minute."))
+                }
                 items(if (showCategories) categories.orEmpty() else emptyList(), key = { "c:" + it.name }) { c ->
                     // Only composed rows create a local pager; scrolling reads the rest from Room.
                     Box(Modifier.homeRow("c:" + c.name)) {
-                        if (series) PagedTitleRow<SeriesEntity>(pid, c.name ?: t("Other"), c.name ?: "other", card,
+                        if (remoteData != null) {
+                            val feed = rememberOnlineFeed(remoteData, false, c.name)
+                            OnlineTitleRow(pid, c.name ?: t("Other"), c.name ?: "other", card, feed, series, remoteData.hidden, newEpisodes, highlight,
+                                onInitial = { if (highlighted == null && pool.isEmpty()) highlighted = it })
+                        } else if (series) PagedTitleRow<SeriesEntity>(pid, c.name ?: t("Other"), c.name ?: "other", card,
                             newEpisodes, highlight, pageKey = c.name, source = { vod.series(pid, false, c.name, "", VodSort.PROVIDER) })
                         else PagedTitleRow<MovieEntity>(pid, c.name ?: t("Other"), c.name ?: "other", card,
                             newEpisodes, highlight, pageKey = c.name, source = { vod.movies(pid, false, c.name, "", VodSort.PROVIDER) })
@@ -599,12 +602,15 @@ private fun Hero(pid: Long, shown: Any, filmDetails: Map<Long, XtreamDetails>, m
     val nav = LocalNavigator.current
     val scope = rememberCoroutineScope()
     val phone = LocalFormFactor.current == FormFactor.PHONE
+    val openOnline = rememberOpenOnlineTitle()
     fun details() = when (shown) {
         is MovieEntity -> nav.push(Screen.MovieDetails(pid, shown.streamId))
         is SeriesEntity -> nav.push(Screen.SeriesDetails(pid, shown.seriesId))
+        is OnlineTitle -> openOnline(shown, false)
         else -> Unit
     }
     fun watch() {
+        if (shown is OnlineTitle) { openOnline(shown, true); return }
         if (shown is SeriesEntity) {
             scope.launch {
                 val playlist = graph.playlists.get(pid) ?: return@launch
@@ -622,7 +628,7 @@ private fun Hero(pid: Long, shown: Any, filmDetails: Map<Long, XtreamDetails>, m
     }
     Column(modifier.fillMaxWidth(if (phone) 1f else 0.58f).testTag("library_hero"), verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {
         if (phone) {
-            val image = when (shown) { is MovieEntity -> filmDetails[shown.streamId]?.backdrop; is SeriesEntity -> shown.backdrop; else -> null }
+            val image = when (shown) { is MovieEntity -> filmDetails[shown.streamId]?.backdrop; is SeriesEntity -> shown.backdrop; is OnlineTitle -> shown.title.metadata["backdrop"] ?: shown.title.poster; else -> null }
             if (image != null) Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Tokens.Raised, Tokens.SmallShape)) { RemoteImage(image, Modifier.fillMaxSize()) }
         }
         when (shown) {
@@ -631,6 +637,7 @@ private fun Hero(pid: Long, shown: Any, filmDetails: Map<Long, XtreamDetails>, m
                 TitleInfo(shown.name, filmParts(d), d.rating ?: shown.rating, if (full) d.plot else null, 2, big = true)
             }
             is SeriesEntity -> TitleInfo(shown.name, seriesParts(shown), shown.rating, if (full) shown.plot else null, 2, big = true)
+            is OnlineTitle -> TitleInfo(shown.title.title, listOfNotNull(shown.title.metadata["year"], shown.title.metadata["genre"]), shown.title.metadata["rating"], if (full) shown.title.plot else null, 2, big = true)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ActionButton(t("Watch now"), ::watch, primary = true, tag = "hero_play", icon = Icons.Rounded.PlayArrow)
@@ -648,6 +655,10 @@ private fun RowPoster(pid: Long, key: String, i: Int, item: Any, card: Dp, newEp
     when (item) {
         is MovieEntity -> PosterCard(item.name, item.poster, tag, { if (it) onHighlight(item) }, width = card, rank = if (ranked) i + 1 else null) {
             nav.push(Screen.MovieDetails(pid, item.streamId))
+        }
+        is OnlineTitle -> {
+            val open = rememberOpenOnlineTitle()
+            PosterCard(item.title.title, item.title.poster, tag, { if (it) onHighlight(item) }, width = card) { open(item, false) }
         }
         is SeriesEntity -> PosterCard(item.name, item.cover, tag, { if (it) onHighlight(item) },
             newTag = item.seriesId.takeIf { it in newEpisodes }?.let { "library_new_$it" }, width = card, rank = if (ranked) i + 1 else null) {
@@ -683,6 +694,44 @@ private fun <T : Any> PagedTitleRow(
                 if (item != null) RowPoster(pid, key, i, item, card, newEpisodes, onHighlight)
                 else Box(Modifier.width(card).aspectRatio(2f / 3f).background(Tokens.Raised, Tokens.SmallShape))
             }
+        }
+    }
+}
+
+/** Same row/header/poster geometry as the Room-backed PagedTitleRow. Only its feed differs. */
+@Composable
+private fun OnlineTitleRow(
+    pid: Long, name: String, key: String, card: Dp, feed: app.tiviate.data.catalog.LibraryFeed?,
+    series: Boolean, hidden: Set<String>, newEpisodes: List<Long>, highlight: (Any) -> Unit, onInitial: (OnlineTitle) -> Unit,
+) {
+    val view = rememberOnlinePages(feed, series, hidden)
+    val pages = view?.pages
+    val initial = pages?.itemSnapshotList?.items?.firstNotNullOfOrNull { item ->
+        val title = item.entry as? app.tiviate.data.catalog.VodCatalogEntry.Title ?: return@firstNotNullOfOrNull null
+        view?.feed?.sessionFor(title)?.let { OnlineTitle(it, title) }
+    }
+    LaunchedEffect(initial?.title) { initial?.let(onInitial) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(name, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
+        if (view?.canBack == true) ActionButton(t("Back"), view.back)
+        if (pages == null || pages.itemCount == 0) {
+            Box(Modifier.fillMaxWidth().height(card * 1.5f + 36.dp))
+        } else LazyRow(Modifier.roomForFocus().testTag("library_row_$key"),
+            contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(pages.itemCount, key = pages.itemKey { it.key }) { i ->
+                val item = pages[i] ?: return@items
+                when (val entry = item.entry) {
+                    is app.tiviate.data.catalog.VodCatalogEntry.Title -> view?.feed?.sessionFor(entry)?.let {
+                        RowPoster(pid, key, i, OnlineTitle(it, entry), card, newEpisodes, highlight)
+                    }
+                    is app.tiviate.data.catalog.VodCatalogEntry.Category -> ActionButton(entry.title, { view?.folder?.invoke(entry) })
+                    null -> if (item.resume != null) ActionButton(t("Continue browsing"), { view?.resume?.invoke(item.resume) })
+                        else Text("Further results are not confirmed.", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+                }
+            }
+        }
+        if (pages != null && (pages.loadState.refresh is androidx.paging.LoadState.Error || pages.loadState.append is androidx.paging.LoadState.Error || pages.loadState.prepend is androidx.paging.LoadState.Error)) {
+            ActionButton(t("Try again"), { pages.retry() }, tag = "library_row_retry_$key")
         }
     }
 }
