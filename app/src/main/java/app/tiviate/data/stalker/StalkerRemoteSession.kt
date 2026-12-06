@@ -25,6 +25,8 @@ internal class StalkerRemoteSession(
     override suspend fun root() = cache.root()
     override suspend fun page(cursor: app.tiviate.data.catalog.VodCatalogCursor) = cache.page(cursor)
     override suspend fun search(query: String) = cache.search(query)
+    override fun allCursor(sort: String) = source.allCursor(sort)
+    override fun sortedCursor(cursor: app.tiviate.data.catalog.VodCatalogCursor, sort: String) = source.sortedCursor(cursor, sort)
     override suspend fun clearCache() = cache.clear()
 
     override suspend fun select(entry: VodCatalogEntry.Title): RemoteVodSelection = withContext(Dispatchers.IO) {
