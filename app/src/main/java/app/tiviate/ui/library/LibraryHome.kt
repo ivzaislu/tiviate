@@ -718,6 +718,19 @@ private fun OnlineTitleRow(
     }.take(6).toList()
     val initial = sample.firstOrNull()
     LaunchedEffect(sample) { initial?.let(onInitial); onSample(sample) }
+    // A continuation/incomplete marker is not catalogue content. In particular a VPortal
+    // series-only page in Movies (or vice versa) must not create a header + Continue browsing
+    // row. The original All/category grid still allows an explicit continuation for mixed groups.
+    if (pages == null) return
+    val hasContent = app.tiviate.data.catalog.hasVisibleCatalogueContent(pages.itemSnapshotList.items)
+    if (!hasContent && view.canBack != true) {
+        when (pages.loadState.refresh) {
+            is androidx.paging.LoadState.Loading -> Box(Modifier.fillMaxWidth().height(card * 1.5f + 36.dp))
+            is androidx.paging.LoadState.Error -> ActionButton(t("Try again"), { pages.retry() }, tag = "library_row_retry_$key")
+            else -> Unit
+        }
+        return
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(name, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
         if (view?.canBack == true) ActionButton(t("Back"), view.back)
