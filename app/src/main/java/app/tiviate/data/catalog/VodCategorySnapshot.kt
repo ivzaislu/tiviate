@@ -2,6 +2,7 @@ package app.tiviate.data.catalog
 
 import app.tiviate.data.db.MetaCacheEntity
 import app.tiviate.data.db.TiviateDatabase
+import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -20,6 +21,8 @@ internal class VodCategoryCount(
 internal class VodCategorySnapshot(
     val categories: List<VodCategoryCount>,
     val fetchedAt: Long,
+    val vodEndpointCount: Long? = null,
+    val seriesEndpointCount: Long? = null,
 ) {
     /** Null when a count is missing; bounded arithmetic also rejects overflow. */
     val membershipSum: Long?
@@ -43,22 +46,30 @@ internal class VodCategorySnapshot(
  */
 internal class VodCategorySnapshotStore(private val db: TiviateDatabase) {
     suspend fun read(playlistId: Long): VodCategorySnapshot? {
-        val cached = db.vod().cached(KIND, playlistId.toString()) ?: return null
+        return decode(db.vod().cached(KIND, playlistId.toString()))
+    }
+
+    fun observe(playlistId: Long) = db.vod().observeCached(KIND, playlistId.toString()).map { decode(it) }
+
+    private fun decode(cached: MetaCacheEntity?): VodCategorySnapshot? {
+        if (cached == null) return null
         return try {
-            val array = JSONObject(cached.json).getJSONArray("categories")
-            if (array.length() > MAX_CATEGORIES) return null
+            val root = JSONObject(cached.json)
+            val array = root.getJSONArray("categories")
+            if (array.length() > MAX_STORED_CATEGORIES) return null
             val rows = (0 until array.length()).map { i ->
                 val row = array.getJSONObject(i)
                 VodCategoryCount(row.getString("key"), row.getString("name"),
                     if (row.isNull("count")) null else row.getLong("count"),
                     row.getInt("movies"), row.getInt("series"), row.getInt("folders"))
             }
-            VodCategorySnapshot(rows, cached.fetchedAt)
+            fun count(name: String) = if (root.isNull(name)) null else root.getLong(name).takeIf { it >= 0 }
+            VodCategorySnapshot(rows, cached.fetchedAt, count("vodEndpointCount"), count("seriesEndpointCount"))
         } catch (_: org.json.JSONException) { null }
     }
 
     suspend fun write(playlistId: Long, snapshot: VodCategorySnapshot) {
-        require(snapshot.categories.size <= MAX_CATEGORIES)
+        require(snapshot.categories.size <= MAX_STORED_CATEGORIES)
         val array = JSONArray()
         for (row in snapshot.categories) {
             array.put(JSONObject().put("key", row.key).put("name", row.name)
@@ -67,13 +78,16 @@ internal class VodCategorySnapshotStore(private val db: TiviateDatabase) {
                 .put("folders", row.sampleFolders))
         }
         db.vod().cache(MetaCacheEntity(KIND, playlistId.toString(),
-            JSONObject().put("categories", array).toString(), snapshot.fetchedAt))
+            JSONObject().put("categories", array)
+                .put("vodEndpointCount", snapshot.vodEndpointCount ?: JSONObject.NULL)
+                .put("seriesEndpointCount", snapshot.seriesEndpointCount ?: JSONObject.NULL).toString(), snapshot.fetchedAt))
     }
 
     suspend fun clear(playlistId: Long) = db.vod().deleteCached(KIND, playlistId.toString())
 
     companion object {
         const val KIND = "vod-category-snapshot-v1"
-        const val MAX_CATEGORIES = 20
+        const val MAX_CATEGORIES = 20 // VPortal bounded root sampling
+        const val MAX_STORED_CATEGORIES = 4_000
     }
 }
