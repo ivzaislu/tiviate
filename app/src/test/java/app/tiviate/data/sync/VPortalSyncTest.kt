@@ -452,6 +452,50 @@ class VPortalSyncTest {
         assertEquals(before + 1, h.server.requestCount)
     }
 
+    @Test fun advertisedVPortalGenreRoutesRemainReadOnlyAndUnscoped() = runBlocking {
+        h.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val body = JSONObject(request.body.readUtf8())
+                if (body.has("genre")) {
+                    assertEquals("genre", body.optString("filter"))
+                    assertEquals("drama", body.optString("genre"))
+                    assertEquals(50, body.optInt("limit"))
+                    return if (body.optInt("offset") == 0) text("""{"type":"category","count":2,"items":[
+                        {"type":"multistream","fid":"s","title":"Drama","request":{"cmd":"show","fid":"s"}},
+                        {"type":"next","request":{"offset":1}}]}""")
+                    else text("""{"type":"category","count":2,"items":[
+                        {"type":"multistream","fid":"t","title":"Drama 2","request":{"cmd":"show","fid":"t"}}]}""")
+                }
+                return text("""{"type":"videoportal","items":[{"type":"category","title":"Series","request":{"cmd":"shows"}}],
+                    "controls":{"filters":[{"title":"Genres","items":[
+                    {"title":"Drama","request":{"filter":"genre","genre":"drama"}},
+                    {"title":"Unsafe","request":{"genre":"unsafe","key":"forbidden"}},
+                    {"title":"Unrelated","request":{"filter":"year"}},
+                    {"title":"Play","request":{"genre":"bad","cmd":"play"}}]}]}}""")
+            }
+        }
+        val p = playlist()
+        val remote = requireNotNull(library.openRemoteCatalogue(p))
+        val root = remote.root()
+        assertEquals(listOf("Drama"), root.genreFilters.map { it.title })
+        assertEquals(1, h.server.requestCount)
+        val cursor = root.genreFilters.single().cursor
+        val first = remote.page(cursor)
+        assertEquals(2, h.server.requestCount)
+        val title = first.entries.filterIsInstance<VodCatalogEntry.Title>().single()
+        assertNull(title.membershipId)
+        assertTrue(cursor.search)
+        assertEquals(app.tiviate.data.catalog.RemoteVodSelection.Unresolved.CATEGORY_REQUIRED, remote.select(title))
+        val reconstructed = app.tiviate.data.catalog.VodCatalogCursor(cursor.owner, cursor.route,
+            cursor.categoryKey, cursor.categoryPath, cursor.search, cursor.inheritedMetadata)
+        assertSame(first, remote.page(reconstructed))
+        assertEquals(2, h.server.requestCount)
+        val second = remote.page(requireNotNull(first.next))
+        assertEquals(3, h.server.requestCount)
+        assertNull(second.entries.filterIsInstance<VodCatalogEntry.Title>().single().membershipId)
+        assertEquals(0, h.db.vod().libraryCount(p.id).first())
+    }
+
     @Test fun remotePageCacheIsBoundedAndExpires() = runBlocking {
         var time = 0L
         var requests = 0
