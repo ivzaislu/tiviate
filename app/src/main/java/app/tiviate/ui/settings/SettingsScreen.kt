@@ -954,13 +954,13 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
                 }, tag = "playlist_full_vod_$index")
             }
             if (p.enabled && p.type == PlaylistType.VPORTAL) {
-                ActionButton(if (probing) "VPortal: checking…" else "VPortal diagnostics", {
+                ActionButton(if (probing) "VPortal: checking…" else "VPortal diagnostics 2", {
                     if (!probing) {
                         probing = true
                         probeMessage = null
                         scope.launch {
                             try {
-                                probeMessage = if (graph.playlists.diagnoseVPortal(p.id))
+                                probeMessage = if (graph.playlists.diagnoseVPortal(p.id, extended = true))
                                     "Diagnostic report written to Logcat (VPortal probe)"
                                 else "Diagnostic unavailable or synchronization busy"
                             } finally { probing = false }
