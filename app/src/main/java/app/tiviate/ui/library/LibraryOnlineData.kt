@@ -57,7 +57,7 @@ internal fun rememberOnlineLibrary(pid: Long, series: Boolean): OnlineLibraryDat
     val prefix = if (series) "scat:" else "mcat:"
     val hidden = marks?.filter { it.itemKey.startsWith(prefix) }?.map { it.itemKey.removePrefix(prefix) }?.toSet().orEmpty()
     val summary by remember(pid) { graph.playlists.portalCategorySummary(pid) }.collectAsStateWithLifecycle(null)
-    val counts = summary?.categories?.associate { it.key to it.reportedCount }.orEmpty()
+    val samples = remember(summary) { summary?.categories?.associateBy { it.key }.orEmpty() }
     var roots by remember(sessions) { mutableStateOf<List<Pair<RemoteVodSession, VodCatalogPage>>>(emptyList()) }
     var loading by remember(sessions) { mutableStateOf(true) }
     var failed by remember(sessions) { mutableStateOf(false) }
@@ -82,9 +82,17 @@ internal fun rememberOnlineLibrary(pid: Long, series: Boolean): OnlineLibraryDat
     }
     val kind = if (series) VodCatalogKind.SERIES else VodCatalogKind.MOVIE
     // Wait for hidden group marks before publishing anything from the server.
-    val allGroups = remember(roots, marks, counts) { if (marks == null) emptyList() else roots.flatMap { (session, root) ->
+    val allGroups = remember(roots, marks, samples, kind, p.type) { if (marks == null) emptyList() else roots.flatMap { (session, root) ->
         root.entries.filterIsInstance<VodCatalogEntry.Category>()
-            .map { OnlineGroup(it.title, it, session, counts[it.key] ?: it.advertisedCount) }
+            .filter { p.type != PlaylistType.VPORTAL || VPortalCategoryKind.includes(it.title, samples[it.key], kind) }
+            .map {
+                val sample = samples[it.key]
+                // Mixed/unknown groups have no trustworthy per-kind total.
+                val count = if (p.type != PlaylistType.VPORTAL ||
+                    VPortalCategoryKind.sampledKind(it.title, sample) == kind)
+                    sample?.reportedCount ?: it.advertisedCount else null
+                OnlineGroup(it.title, it, session, count)
+            }
     } }
     val groups = remember(allGroups, hidden) { allGroups.filter { it.name !in hidden } }
     val direct = remember(roots, marks, hidden, kind) { if (marks == null) emptyList() else roots.flatMap { (session, root) ->
