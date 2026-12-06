@@ -89,6 +89,43 @@ class RemoteVodPagingSourceTest {
         assertEquals("route-2", end.data.last().resume?.route)
     }
 
+    @Test fun sharedLibraryFeedLoadsOnlyRequestedRouteAndKeepsTitleProvenance() = runBlocking {
+        class Session : RemoteVodSession {
+            val owner = Any()
+            var requests = 0
+            val entry = VodCatalogEntry.Title("Same title", VodCatalogKind.MOVIE, "same-id",
+                emptySet(), "Films", null, null, emptyMap(), "locator", owner)
+            val initial = VodCatalogCursor(owner, "page-1", "films", "Films")
+            override suspend fun root(): VodCatalogPage = error("No root traversal")
+            override suspend fun search(query: String): VodCatalogPage = error("No search")
+            override suspend fun page(cursor: VodCatalogCursor): VodCatalogPage {
+                assertSame(owner, cursor.owner)
+                requests++
+                return VodCatalogPage(listOf(entry), 1, null, true)
+            }
+            override suspend fun clearCache() {}
+            override suspend fun select(entry: VodCatalogEntry.Title): RemoteVodSelection =
+                error("Browsing must not materialize")
+        }
+        val first = Session()
+        val second = Session()
+        val feed = LibraryFeed(listOf(LibraryFeedRoute(first, first.initial),
+            LibraryFeedRoute(second, second.initial)))
+        assertEquals(0, first.requests + second.requests)
+        val paging = RemoteVodPagingSource(feed, requireNotNull(feed.start()), null,
+            VodCatalogKind.MOVIE, emptySet())
+        val page1 = paging.fetch(0) as PagingSource.LoadResult.Page
+        assertEquals(1, first.requests)
+        assertEquals(0, second.requests)
+        assertSame(first, feed.sessionFor(page1.data.first().entry as VodCatalogEntry.Title))
+        assertEquals(1, page1.nextKey)
+        val page2 = paging.fetch(1) as PagingSource.LoadResult.Page
+        assertEquals(1, second.requests)
+        assertSame(second, feed.sessionFor(page2.data.first().entry as VodCatalogEntry.Title))
+        assertNull(page2.nextKey)
+        assertEquals(0, page2.prevKey)
+    }
+
     @Test fun oversizedPageIsNotSilentlyTruncated() = runBlocking {
         val fake = Fake { VodCatalogPage((1..4).map(::movie), 4, null, true) }
         val pager = RemoteVodPagingSource(fake, cursor(0), null, VodCatalogKind.MOVIE,
