@@ -34,12 +34,13 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
     enum class Kind { MOVIE, SERIES, EPISODE }
     class Item(val id: String, val title: String, val category: String?, val poster: String?,
                val plot: String?, val metadata: Map<String, String>, val kind: Kind,
-               val locator: String, val season: Int = 0, val episode: Int = 0) {
+               val locator: String, val season: Int = 0, val episode: Int = 0,
+               val aliases: Set<String> = emptySet()) {
         override fun toString() = "VPortalItem(redacted)"
     }
     private class Task(val route: JSONObject, val category: String, val path: String, val depth: Int,
                        val season: Int = 0, val meta: Map<String, String> = emptyMap())
-    private class Failure(val retryable: Boolean, val retryAfter: Long = 0L, message: String, val stopScan: Boolean = false) : IOException(message)
+    internal class Failure(val retryable: Boolean, val retryAfter: Long = 0L, message: String, val stopScan: Boolean = false, val status: Int? = null) : IOException(message)
 
     private fun invalid(): Nothing = throw SyncException("VPortal returned an invalid or incomplete catalogue")
     private fun checkedRoute(route: JSONObject): JSONObject {
@@ -72,11 +73,11 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
         try {
             call.execute().use { response ->
                 val code = response.code
-                if (code == 401 || code == 403) throw Failure(false, message = "VPortal access denied", stopScan = true)
+                if (code == 401 || code == 403) throw Failure(false, message = "VPortal access denied", stopScan = true, status = code)
                 if (!response.isSuccessful) {
                     val retry = code == 408 || code == 429 || code in 500..599
                     val after = response.header("Retry-After")?.trim()?.toLongOrNull()?.coerceIn(0, 86400)?.times(1000) ?: 0L
-                    throw Failure(retry && after <= 60_000, after, "VPortal HTTP $code", stopScan = code in 300..399 || (code == 429 && after > 60_000))
+                    throw Failure(retry && after <= 60_000, after, "VPortal HTTP $code", stopScan = code in 300..399 || (code == 429 && after > 60_000), status = code)
                 }
                 val reader = response.body.charStream()
                 val out = StringBuilder()
@@ -278,7 +279,7 @@ internal class VPortalClient(private val connection: VPortalLink, http: OkHttpCl
                         val e = if (episodes) episode(row, title, (sequence[s] ?: 0) + 1) else 0
                         if (episodes) sequence[s] = maxOf(sequence[s] ?: 0, e)
                         batch += Item(id, title, task.path.takeIf { it.isNotEmpty() }, poster(row, data),
-                            text(row, "description") ?: text(data, "description"), meta, itemKind, locator, s, e)
+                            text(row, "description") ?: text(data, "description"), meta, itemKind, locator, s, e, VPortalIdentity.aliases(row))
                     }
                     else -> invalid()
                 }

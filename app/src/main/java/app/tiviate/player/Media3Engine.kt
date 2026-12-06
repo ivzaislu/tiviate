@@ -399,17 +399,23 @@ class Media3Engine(
             if (isVPortal(r.url)) {
                 main.removeCallbacks(retryRunnable)
                 portalResumeMs = place
+                reconnector.onStarted()
                 handingOver = true
                 player.stop()
                 player.clearMediaItems()
                 _state.update { it.copy(isBuffering = true, isPlaying = false) }
                 portalResolveJob = bufferScope.launch {
+                    var failure: Exception? = null
                     val link = try { runInterruptible(Dispatchers.IO) { VPortalLinks.resolve(r.url) } }
                         catch (e: CancellationException) { throw e }
-                        catch (_: Exception) { null }
+                        catch (e: Exception) { failure = e; null }
                     if (ticket != portalGeneration || request?.url != r.url) return@launch
+                    portalResolveJob = null
                     if (link == null) {
-                        showIssue(PlaybackIssue.NO_CONNECTION, "VPortal could not resolve the video")
+                        val (issue, retry) = VPortalRecovery.classify(failure)
+                        // A resolver failure spends the same bounded retry budget as Media3 errors.
+                        if (retry) reconnector.onIssue(issue, "VPortal could not resolve the video")
+                        else showIssue(issue, "VPortal could not resolve the video")
                     } else {
                         // Resolve before selecting Media3's source factory: the real URL may be HLS, DASH or progressive.
                         startCurrent(resolvedPortalUrl = link, resolvedPortalPlace = portalResumeMs)

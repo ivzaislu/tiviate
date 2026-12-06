@@ -126,6 +126,12 @@ interface VodDao {
     @Upsert fun upsertMoviesBlocking(rows: List<MovieEntity>)
     @Upsert fun upsertSeriesBlocking(rows: List<SeriesEntity>)
 
+    @Query("SELECT streamId AS localId, portalId, portalCommand FROM movie WHERE playlistId = :playlistId")
+    fun vportalMoviesBlocking(playlistId: Long): List<app.tiviate.data.vportal.VPortalIdentity.Stored>
+
+    @Query("SELECT seriesId AS localId, portalId, portalCommand FROM series WHERE playlistId = :playlistId")
+    fun vportalSeriesBlocking(playlistId: Long): List<app.tiviate.data.vportal.VPortalIdentity.Stored>
+
     @Query("SELECT * FROM movie WHERE playlistId = :playlistId AND streamId IN (:ids)")
     fun storedMoviesBlocking(playlistId: Long, ids: List<Long>): List<MovieEntity>
 

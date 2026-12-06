@@ -9,6 +9,7 @@ import app.tiviate.data.db.SeriesEntity
 import app.tiviate.data.stalker.StalkerLibrary
 import app.tiviate.data.sync.SyncException
 import okhttp3.OkHttpClient
+import kotlinx.coroutines.ensureActive
 
 /** Reuse the existing MovieEntity and SeriesEntity opaque portal columns; no schema change. */
 internal class VPortalLibrary(private val http: OkHttpClient) {
@@ -20,33 +21,55 @@ internal class VPortalLibrary(private val http: OkHttpClient) {
 
     suspend fun validate(p: PlaylistEntity) = client(p).validateAccess()
 
-    suspend fun importCatalog(p: PlaylistEntity, stamp: Long, onPage: (Batch) -> Unit) {
+    suspend fun importCatalog(p: PlaylistEntity, stamp: Long, oldMovies: List<VPortalIdentity.Stored> = emptyList(),
+                              oldSeries: List<VPortalIdentity.Stored> = emptyList(), onPage: (Batch) -> Unit) {
         var sort = 0
-        val keys = HashSet<Long>()
-        client(p).catalogue { items ->
+        val movieIndex = VPortalIdentity.Index(oldMovies, false)
+        val seriesIndex = VPortalIdentity.Index(oldSeries, true)
+        data class Pending(val item: VPortalClient.Item, val sort: Int)
+        val pending = ArrayList<Pending>()
+
+        fun emit(rows: List<Pair<Pending, Long>>) {
             val movies = ArrayList<MovieEntity>()
             val series = ArrayList<SeriesEntity>()
-            items.forEach { item ->
-                when (item.kind) {
-                    VPortalClient.Kind.MOVIE -> if (p.loadMovies) {
-                        val key = StalkerLibrary.stableId("vportal-movie", item.id)
-                        if (!keys.add(key)) throw SyncException("Duplicate VPortal key")
-                        movies += MovieEntity(p.id, key, item.title, item.category, item.poster, item.metadata["rating"],
-                            "mp4", null, sort++, stamp, portalId = item.id, portalCommand = item.locator,
-                            portalPlot = item.plot, portalGenre = item.metadata["genre"], portalYear = item.metadata["year"])
-                    }
-                    VPortalClient.Kind.SERIES -> if (p.loadSeries) {
-                        val key = StalkerLibrary.stableId("vportal-series", item.id)
-                        if (!keys.add(key)) throw SyncException("Duplicate VPortal key")
-                        series += SeriesEntity(p.id, key, item.title, item.category, item.poster, item.plot,
-                            item.metadata["rating"], item.metadata["genre"], item.metadata["year"], sort++, stamp,
-                            castNames = item.metadata["actors"], director = item.metadata["director"],
-                            portalId = item.id, portalCommand = item.locator)
-                    }
-                    VPortalClient.Kind.EPISODE -> throw SyncException("Unexpected VPortal catalogue episode")
+            for ((entry, key) in rows) {
+                val item = entry.item
+                val portalId = VPortalIdentity.encode(item.id, item.aliases)
+                if (item.kind == VPortalClient.Kind.MOVIE) {
+                    movies += MovieEntity(p.id, key, item.title, item.category, item.poster, item.metadata["rating"],
+                        "mp4", null, entry.sort, stamp, portalId = portalId, portalCommand = item.locator,
+                        portalPlot = item.plot, portalGenre = item.metadata["genre"], portalYear = item.metadata["year"])
+                } else {
+                    series += SeriesEntity(p.id, key, item.title, item.category, item.poster, item.plot,
+                        item.metadata["rating"], item.metadata["genre"], item.metadata["year"], entry.sort, stamp,
+                        castNames = item.metadata["actors"], director = item.metadata["director"],
+                        portalId = portalId, portalCommand = item.locator)
                 }
             }
             if (movies.isNotEmpty() || series.isNotEmpty()) onPage(Batch(movies, series))
+        }
+        client(p).catalogue { items ->
+            val ready = ArrayList<Pair<Pending, Long>>()
+            for (item in items) {
+                val index = when (item.kind) {
+                    VPortalClient.Kind.MOVIE -> if (p.loadMovies) movieIndex else continue
+                    VPortalClient.Kind.SERIES -> if (p.loadSeries) seriesIndex else continue
+                    VPortalClient.Kind.EPISODE -> throw SyncException("Unexpected VPortal catalogue episode")
+                }
+                val entry = Pending(item, sort++)
+                val key = index.offer(item.id, item.aliases)
+                if (key == null) pending += entry else ready += entry to key
+            }
+            emit(ready)
+        }
+        // Only a successful full traversal can prove a move is unambiguous. On a partial scan
+        // deferred rows remain untouched, and the old catalogue and watch keys are retained.
+        pending.chunked(200).forEach { batch ->
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            emit(batch.map { entry ->
+                val index = if (entry.item.kind == VPortalClient.Kind.MOVIE) movieIndex else seriesIndex
+                entry to index.finish(entry.item.id, entry.item.aliases)
+            })
         }
     }
 
