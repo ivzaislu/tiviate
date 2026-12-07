@@ -1,6 +1,9 @@
 package app.tiviate.data
 
 import android.util.AtomicFile
+import app.tiviate.data.SportsGameJson.game
+import app.tiviate.data.SportsGameJson.side
+import app.tiviate.data.SportsGameJson.string
 import app.tiviate.core.sports.Game
 import app.tiviate.core.sports.GameState
 import app.tiviate.core.sports.Side
@@ -20,22 +23,6 @@ internal class SportsPublicCache(root: File, private val clock: () -> Long) {
             .joinToString("") { "%02x".format(it) }
         return AtomicFile(dir.resolve("$kind-$hash.json"))
     }
-    private fun string(o: JSONObject, key: String): String? =
-        if (o.isNull(key)) null else o.optString(key).takeIf { it.isNotBlank() }
-    private fun strings(a: JSONArray): List<String> = (0 until a.length()).map { a.getString(it) }
-    private fun side(s: Side): JSONObject = JSONObject().put("id", s.id).put("name", s.name).put("short", s.short)
-        .put("names", JSONArray(s.names)).put("score", s.score).put("winner", s.winner).put("logo", s.logoUrl)
-    private fun side(o: JSONObject): Side = Side(string(o, "id"), o.getString("name"), o.getString("short"),
-        strings(o.getJSONArray("names")), string(o, "score"), o.optBoolean("winner"), SportsArtwork.httpsImage(string(o, "logo")))
-    private fun game(g: Game): JSONObject = JSONObject().put("id", g.id).put("league", g.league)
-        .put("start", g.startMs).put("end", g.endMs).put("allDay", g.allDay).put("state", g.state.name)
-        .put("status", g.status).put("title", g.title).put("home", g.home?.let(::side)).put("away", g.away?.let(::side))
-        .put("networks", JSONArray(g.networks)).put("timeValid", g.timeValid)
-    private fun game(o: JSONObject): Game = Game(o.getString("id"), o.getString("league"), o.getLong("start"),
-        o.optLong("end", -1).takeIf { it >= 0 }, o.getBoolean("allDay"), GameState.valueOf(o.getString("state")),
-        string(o, "status"), o.getString("title"), o.optJSONObject("home")?.let(::side), o.optJSONObject("away")?.let(::side),
-        strings(o.getJSONArray("networks")), o.optBoolean("timeValid", true))
-
     @Synchronized private fun read(kind: String, key: String): JSONObject? = try {
         val f = file(kind, key)
         if (!f.baseFile.exists() || f.baseFile.length() > maxEntry(kind)) null else {

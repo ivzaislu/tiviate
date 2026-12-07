@@ -6,8 +6,6 @@ import app.tiviate.core.catchup.Catchup
 import app.tiviate.core.sports.Leagues
 import app.tiviate.data.db.ChannelEntity
 import app.tiviate.data.db.TiviateDatabase
-import coil3.SingletonImageLoader
-import coil3.request.ImageRequest
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import org.json.JSONArray
@@ -61,7 +59,6 @@ internal class SportsCatalog(
             preferences.edit().putBoolean("used", true).apply()
         }
     }
-    private val prefetched = LinkedHashSet<String>()
     private data class Key(val pid: Long?, val profile: Long?, val offsets: Set<String>)
     private fun hash(values: Iterable<String>): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -184,42 +181,9 @@ internal class SportsCatalog(
         catch (e: Exception) { SportsDiagnostics.failure("catalogue", "restore", e); null }
     }
 
-    /** While the activity is foreground, keep a small rolling public-data cache warm, independently of SportsScreen. */
+    /** Discovery is independent; the card repository owns the rolling score/artwork warm-up. */
     private suspend fun warm() {
-        if (syncBusy()) return
-        scores.refreshCatalogue()
-        if (screenOpen) return
-        val s = settings.settings.first()
-        val art = s.sportsArtwork ?: s.sportsScores
-        if (!art && !s.sportsScores) return
-        val snapshot = _state.value?.takeIf { it.playlistId == s.activePlaylistId && it.profileId == s.activeProfileId } ?: return
-        val now = System.currentTimeMillis()
-        val current = snapshot.at(now, s.catchupGuess)
-        val guide = (current.onNow + current.later + current.archive.take(80)).distinctBy { it.programme.id }
-        val ids = guide.mapNotNull { it.leagueId }.distinct()
-        val preferred = listOf(Leagues.KHL, Leagues.RPL).filter { it in ids }
-        val requested = (preferred + ids + SportsScores.followed(s).map { it.league }).distinct().take(96)
-        if (art && requested.isNotEmpty()) {
-            val directory = scores.teamArtwork(requested, open = false)
-            // Preload only recognizable near-term pairs, at card size, not every club in every league.
-            val matchers = directory.mapValues { (id, value) -> SportsArtwork.guideMatcher(id, value.teams) }
-            val urls = (current.onNow + current.later.take(12) + current.archive.take(8)).flatMap { g ->
-                val id = g.leagueId
-                val m = id?.let { matchers[it]?.invoke(g.programme.title) ?: g.programme.subtitle?.let { sub -> matchers[it]?.invoke(sub) } }
-                listOfNotNull(m?.first?.logoUrl, m?.second?.logoUrl, id?.let { directory[it]?.logoUrl })
-            }.distinct().take(24)
-            for (url in urls.filterNot { it in prefetched }.take(8)) {
-                if (syncBusy() || screenOpen) break
-                val result = SingletonImageLoader.get(context).execute(ImageRequest.Builder(context).data(url).size(128, 128).build())
-                if (result is coil3.request.SuccessResult) {
-                    prefetched += url
-                    while (prefetched.size > 256) prefetched.remove(prefetched.first())
-                }
-                delay(100)
-            }
-            if (!screenOpen && !syncBusy()) scores.guideHistory(requested, open = false)
-        }
-        if (!syncBusy() && !screenOpen && (s.sportsScores || (art && s.sportsMatchTv))) scores.warmWindow(requested)
+        if (!syncBusy()) scores.refreshCatalogue()
     }
 
     suspend fun visibleChannel(channel: ChannelEntity): ChannelEntity? {

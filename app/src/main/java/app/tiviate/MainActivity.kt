@@ -187,9 +187,11 @@ class TiviateActivity : ComponentActivity() {
         super.onStart()
         graph.player.foreground = true
         graph.sportsCatalog.start(graph.appScope)
+        graph.sportsCards.start(graph.appScope)
     }
 
     override fun onStop() {
+        graph.sportsCards.stop()
         graph.sportsCatalog.stop()
         super.onStop()
         app.tiviate.ui.phone.Rotation.release()

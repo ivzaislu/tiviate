@@ -65,6 +65,11 @@ class AppGraph(context: Context) {
             appContext.noBackupFilesDir.resolve("sports-v1"), { playlists.sportsSyncBusy }, appContext)
     }
 
+    internal val sportsCards by lazy {
+        app.tiviate.data.SportsCardsRepository(db, settings, sportsCatalog, scores,
+            appContext.noBackupFilesDir.resolve("sports-v1"), { playlists.sportsSyncBusy }, appContext)
+    }
+
     /** Stalker portals; their channels' links are made at play time, on the player's loading thread. */
     val stalker: app.tiviate.data.stalker.StalkerPortal by lazy { app.tiviate.data.stalker.StalkerPortal(http) }
 

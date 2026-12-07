@@ -118,11 +118,11 @@ class SportsScores(
 
     /** The board for [day], or null while scores are off (then nothing is asked). Without [playlistId] no channels are looked up. */
     suspend fun board(playlistId: Long?, day: SportsDay, progressive: Boolean = false,
-        priority: List<String> = emptyList(), cachedOnly: Boolean = false): SportsBoard? = withContext(Dispatchers.IO) {
+        priority: List<String> = emptyList(), cachedOnly: Boolean = false, open: Boolean = true): SportsBoard? = withContext(Dispatchers.IO) {
         val s = settings.settings.first()
         if (!s.sportsScores) return@withContext null
-        if (cachedOnly) build(s, playlistId, day, progressive, priority, true)
-        else lock.withLock { build(s, playlistId, day, progressive, priority, false) }
+        if (cachedOnly) build(s, playlistId, day, progressive, priority, true, open)
+        else lock.withLock { build(s, playlistId, day, progressive, priority, false, open) }
     }
 
     /** Opt-in artwork is separate from scores: no channel names, titles or playlists leave the device.
@@ -264,7 +264,7 @@ class SportsScores(
         return following
     }
 
-    private suspend fun build(s: AppSettings, playlistId: Long?, day: SportsDay, progressive: Boolean, priority: List<String>, cachedOnly: Boolean): SportsBoard {
+    private suspend fun build(s: AppSettings, playlistId: Long?, day: SportsDay, progressive: Boolean, priority: List<String>, cachedOnly: Boolean, open: Boolean): SportsBoard {
         val started = android.os.SystemClock.elapsedRealtime()
         val now = clock()
         val tz = zone()
@@ -289,7 +289,7 @@ class SportsScores(
             val mainDate = EspnDays.covering(now + day.offset * 24 * HOUR, now + day.offset * 24 * HOUR + 1).first()
             val requested = (listOf(mainDate).filter { it in dayDates } + dayDates + allDates.filter { follows.isNotEmpty() }).distinct()
             // A local TV day can straddle two Eastern days and three Moscow dates. Prioritize its main date.
-            matchTv.refresh(requested, maxRequests = 3, open = true)
+            matchTv.refresh(requested, maxRequests = 3, open = open)
         }
         // Exactly one source per league/day; a missing/empty shared competition uses its original feed.
         // Match TV-only leagues are never sent to ESPN, even on failure.
@@ -297,7 +297,7 @@ class SportsScores(
             matchTv.games(key.substringBefore('|'), key.substringAfter('|'))?.let { key to it }
         }.toMap().toMutableMap()
         val groups = aggregateSports(s, picked.mapTo(HashSet()) { it.id } + followLeagues)
-        if (!cachedOnly && groups.isNotEmpty()) aggregate.refresh(groups, dayDates, maxRequests = 2, open = true)
+        if (!cachedOnly && groups.isNotEmpty()) aggregate.refresh(groups, dayDates, maxRequests = 2, open = open)
         for (key in keys) {
             val id = key.substringBefore('|')
             if (key !in supplied && id.substringBefore('/') in groups && !Leagues.matchTvOnly(id) && id != Leagues.KHL)

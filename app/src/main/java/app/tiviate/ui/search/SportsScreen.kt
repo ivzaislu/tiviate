@@ -45,7 +45,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.first
 import androidx.tv.material3.Text
@@ -78,62 +77,6 @@ import coil3.request.ImageRequest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private data class EventTile(
-    val key: String, val section: String, val sport: String, val state: GameState,
-    val board: BoardGame? = null, val guide: SportsGame? = null, val guideIndex: Int = 0,
-    val guideArt: GuideArtwork? = null, val leagueLogo: String? = null,
-    val archive: Boolean = false,
-) {
-    val displayTeams: List<Side> get() = board?.let(::sides) ?: guideArt?.let { listOf(it.first, it.second) }.orEmpty()
-    val channels: List<ChannelEntity> get() = board?.channels?.map { it.channel } ?: guide?.channels.orEmpty()
-    val startMs: Long get() = board?.game?.startMs ?: guide!!.programme.startMs
-    val timeValid: Boolean get() = board?.game?.timeValid ?: true
-    val name: String get() = board?.game?.title ?: guide!!.programme.title
-    val tag: String get() = board?.let { if (section == "My teams") "sports_mine_${it.game.id}" else "sports_game_${it.game.id}" }
-        ?: if (archive) "sports_archive_$guideIndex" else if (state == GameState.LIVE) "sports_now_$guideIndex" else "sports_later_$guideIndex"
-    fun playable(now: Long): Boolean {
-        if (guide != null && now >= guide.programme.stopMs) return false
-        return state == GameState.LIVE || (state == GameState.PRE && timeValid &&
-            (board?.game?.allDay == true || startMs - now <= (if (guide != null) 0L else 10 * 60_000L)))
-    }
-}
-
-private fun boardTile(game: BoardGame, section: String) = EventTile(
-    "game:${game.game.league}:${game.game.id}", section, game.game.league.substringBefore('/'), game.game.state, board = game,
-)
-
-private fun guideSport(game: SportsGame): String {
-    game.leagueId?.let { return it.substringBefore('/') }
-    val name = (game.programme.title + " " + game.programme.category.orEmpty()).lowercase()
-    if (game.channels.any { it.name.split(' ', '|', ':', '-').any { word -> word.equals("KHL", true) || word.equals("КХЛ", true) } }) return "hockey"
-    return when {
-        listOf("хоккей на траве", "field hockey", "feldhockey").any { it in name } -> "field-hockey"
-        listOf("australian football", "австралийский футбол", "aussie rules").any { it in name } -> "australian-football"
-        listOf("американский футбол", "american football", "nfl", "ncaaf").any { it in name } -> "football"
-        listOf("регбилиг", "rugby league").any { it in name } -> "rugby-league"
-        listOf("водное поло", "water polo", "wasserball").any { it in name } -> "water-polo"
-        listOf("волейбол", "volleyball", "siatkówka").any { it in name } -> "volleyball"
-        listOf("лакросс", "lacrosse").any { it in name } -> "lacrosse"
-        listOf("бейсбол", "baseball", "mlb").any { it in name } -> "baseball"
-        listOf("регби", "rugby").any { it in name } -> "rugby"
-        listOf("крикет", "cricket").any { it in name } -> "cricket"
-        listOf("гольф", "golf").any { it in name } -> "golf"
-        listOf("гандбол", "handball").any { it in name } -> "handball"
-        listOf("биатлон", "biathlon", "skiing", "лыжи", "лыжные").any { it in name } -> "winter"
-        listOf("велоспорт", "cycling", "radsport").any { it in name } -> "cycling"
-        listOf("хоккей", "кхл", "hockey", "hokej", "eishockey", "nhl", "khl").any { it in name } -> "hockey"
-        listOf("баскетбол", "basketball", "koszykówka", "nba").any { it in name } -> "basketball"
-        listOf("формула", "formula 1", "f1", "nascar").any { it in name } -> "racing"
-        listOf("теннис", "tennis", "tenis", "atp", "wta").any { it in name } -> "tennis"
-        listOf("sporty walki", "mma", "ufc", "бокс", "boxing").any { it in name } -> "mma"
-        listOf("футбол", "soccer", "piłka nożna", "pilka nozna", "fußball", "fussball", "bundesliga", "рпл", "premier league", "champions league", "liga konferencji").any { it in name } -> "soccer"
-        else -> ""
-    }
-}
-
-private data class FavoriteTile(val team: FollowedTeam, val side: Side?) {
-    val key: String get() = "${Leagues.family(team.league)}:${team.teamId}"
-}
 private data class SportsCell(val key: String, val heading: String? = null, val event: EventTile? = null,
     val favoriteRow: Boolean = false, val featured: Boolean = false)
 
@@ -165,34 +108,6 @@ private fun homeCells(events: List<EventTile>, favorites: Boolean, onlyLive: Boo
     if (!onlyLive) section("More on air", live.drop(2), featured = true)
     if (!onlyUpcoming) section("More upcoming games", upcoming.drop(4))
     section("Finished games", finished)
-    return result
-}
-
-private fun events(board: SportsBoard?, guide: SportsNow?, day: SportsDay, archiveOnly: Boolean = false): List<EventTile> {
-    val result = ArrayList<EventTile>()
-    val seen = HashSet<String>()
-    fun add(tile: EventTile) { if (seen.add(tile.key)) result += tile }
-    if (archiveOnly) {
-        guide?.archive.orEmpty().forEachIndexed { index, g ->
-            add(EventTile("guide:${g.programme.id}", "Sports archive", guideSport(g), GameState.POST,
-                guide = g, guideIndex = index, archive = true))
-        }
-        return result
-    }
-    board?.mine.orEmpty().forEach { add(boardTile(it, "My teams")) }
-    val leagueGames = board?.leagues.orEmpty().flatMap { it.second }
-    leagueGames.filter { it.game.state == GameState.LIVE }.forEach { add(boardTile(it, "Live now")) }
-    leagueGames.filter { it.game.state == GameState.PRE }.sortedBy { it.game.startMs }.forEach { add(boardTile(it, "Upcoming games")) }
-    leagueGames.filter { it.game.state == GameState.POST }.sortedByDescending { it.game.startMs }.forEach { add(boardTile(it, "Finished games")) }
-    if (day == SportsDay.TODAY) {
-        val represented = board?.seenProgrammes.orEmpty()
-        guide?.onNow.orEmpty().filter { it.programme.id !in represented }.forEachIndexed { index, g ->
-            add(EventTile("guide:${g.programme.id}", "Sports on now", guideSport(g), GameState.LIVE, guide = g, guideIndex = index))
-        }
-        guide?.later.orEmpty().filter { it.programme.id !in represented }.forEachIndexed { index, g ->
-            add(EventTile("guide:${g.programme.id}", "Sports later today", guideSport(g), GameState.PRE, guide = g, guideIndex = index))
-        }
-    }
     return result
 }
 
@@ -249,8 +164,6 @@ fun SportsScreen() {
     var detailKey by rememberSaveable { mutableStateOf<String?>(null) }
     var revealedKeys by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val revealed = revealedKeys.toSet()
-    var reload by remember { mutableIntStateOf(0) }
-    var board by remember(pid, day, settings.activeProfileId, settings.sportsScores, settings.sportsLeagues, settings.sportsMatchTv, settings.sportsAllLeagues) { mutableStateOf<SportsBoard?>(null) }
     val catalogue by graph.sportsCatalog.state.collectAsStateWithLifecycle()
     val snapshot = catalogue?.takeIf { it.playlistId == pid && it.profileId == settings.activeProfileId }
     DisposableEffect(screenActive) {
@@ -258,183 +171,16 @@ fun SportsScreen() {
         graph.sportsCatalog.screenOpen = screenActive
         onDispose { graph.sportsCatalog.screenOpen = false }
     }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(15_000) } }
-    val preparedGuide by produceState<Pair<SportsCatalogSnapshot, SportsNow>?>(null, snapshot, now, settings.catchupGuess) {
-        value = snapshot?.let { snap -> snap to kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { snap.at(now, settings.catchupGuess) } }
-    }
-    val guide = preparedGuide?.takeIf { (snap, _) ->
-        snapshot != null && snap.playlistId == snapshot.playlistId && snap.profileId == snapshot.profileId && snap.visibility == snapshot.visibility
-    }?.second
-    var boardProblem by remember(pid, day) { mutableStateOf(false) }
-    val guideLoading = pid != null && (snapshot?.complete != true || guide == null)
+    val prepared by graph.sportsCards.state.collectAsStateWithLifecycle()
+    val cardKey = remember(settings) { SportsCardKey.of(settings) }
+    val page = prepared?.takeIf { it.key == cardKey && it.stamp == snapshot?.stamp }?.page(day, archiveOnly)
+    val all = page?.events.orEmpty()
+    val favorites = page?.favorites.orEmpty()
+    val guideLoading = pid != null && (snapshot?.complete != true || page == null)
     val guideProblem = false
+    val boardProblem = page?.failed == true
     var toast by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(toast) { if (toast != null) { delay(2500); toast = null } }
-    // The application maintains the catalogue; opening Sports never scans the full guide.
-    LifecycleStartEffect(day, listOf(pid, settings.activeProfileId, settings.sportsScores, settings.sportsLeagues, settings.sportsMatchTv, settings.sportsAllLeagues), reload) {
-        val job = scope.launch {
-            if (settings.sportsScores) {
-                try { board = graph.scores.board(pid, day, progressive = true, cachedOnly = true) }
-                catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (e: Exception) { SportsDiagnostics.failure("board", "cache", e) }
-                while (true) {
-                    try {
-                        board = graph.scores.board(pid, day, progressive = true,
-                            priority = graph.sportsCatalog.state.value?.takeIf { it.playlistId == pid && it.profileId == settings.activeProfileId }
-                                ?.games?.mapNotNull { it.leagueId }?.distinct().orEmpty()); boardProblem = false
-                    }
-                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (_: Exception) { boardProblem = true }
-                    delay(if (board?.pending == true) 1_500 else 30_000)
-                }
-            }
-        }
-        onStopOrDispose { job.cancel() }
-    }
-    val artworkEnabled = settings.sportsArtwork ?: settings.sportsScores
-    val visibleGuide = guide.takeIf { snapshot != null }
-    val rawEvents = remember(board, visibleGuide, day, artworkEnabled, archiveOnly) {
-        events(board, visibleGuide, day, archiveOnly).map { event ->
-            val g = event.board
-            if (artworkEnabled || g == null) event else event.copy(board = g.copy(game = g.game.copy(
-                home = g.game.home?.copy(logoUrl = null), away = g.game.away?.copy(logoUrl = null))))
-        }
-    }
-    // A repeat may not be in today's scoreboard. Look up only competition directories, not programme titles.
-    val guideLeagues by produceState<Map<String, String>>(emptyMap(), visibleGuide, day, artworkEnabled, archiveOnly) {
-        value = if (!artworkEnabled || (day != SportsDay.TODAY && !archiveOnly)) emptyMap() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            (if (archiveOnly) visibleGuide?.archive.orEmpty() else visibleGuide?.onNow.orEmpty() + visibleGuide?.later.orEmpty()).mapNotNull { event ->
-                event.leagueId?.let { "guide:${event.programme.id}" to it }
-            }.toMap()
-        }
-    }
-    val requestedArtwork = remember(guideLeagues, rawEvents, settings.sportsTeams, sport) {
-        val preferred = listOf(Leagues.KHL, Leagues.RPL).filter { it in guideLeagues.values }
-        val chosen = guideLeagues.values.filter { sport.isEmpty() || it.substringBefore('/') == sport }
-        (chosen + preferred + guideLeagues.values + SportsScores.followed(settings).map { it.league } +
-            rawEvents.filter { sport.isEmpty() || it.sport == sport }.mapNotNull { it.board?.game?.league }.distinct().sorted()).distinct().take(96)
-    }
-    var directory by remember(artworkEnabled, settings.sportsLeagues, settings.sportsMatchTv, settings.sportsAllLeagues) { mutableStateOf<Map<String, LeagueArtwork>>(emptyMap()) }
-    LifecycleStartEffect(artworkEnabled, Triple(settings.sportsLeagues, settings.sportsMatchTv, settings.sportsAllLeagues), requestedArtwork) {
-        val job = scope.launch {
-            if (artworkEnabled && requestedArtwork.isNotEmpty()) {
-                try { directory = graph.scores.teamArtwork(requestedArtwork, cachedOnly = true) }
-                catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (e: Exception) { SportsDiagnostics.failure("directory", "cache", e) }
-                while (true) {
-                    try { directory = graph.scores.teamArtwork(requestedArtwork) }
-                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (e: Exception) { SportsDiagnostics.failure("directory", "refresh", e) }
-                    delay(if (directory.size < requestedArtwork.size) 3_000 else 30_000)
-                }
-            }
-        }
-        onStopOrDispose { job.cancel() }
-    }
-    val historyLeagues = remember(guideLeagues, sport) {
-        (guideLeagues.values.filter { sport.isEmpty() || it.substringBefore('/') == sport } +
-            listOf(Leagues.KHL, Leagues.RPL).filter { it in guideLeagues.values } + guideLeagues.values).distinct()
-    }
-    var history by remember(artworkEnabled, settings.sportsLeagues, settings.sportsMatchTv, settings.sportsAllLeagues, historyLeagues) {
-        mutableStateOf<Map<String, List<app.tiviate.core.sports.Game>>>(emptyMap())
-    }
-    LifecycleStartEffect(artworkEnabled, Triple(settings.sportsLeagues, settings.sportsMatchTv, settings.sportsAllLeagues), historyLeagues) {
-        val job = scope.launch {
-            if (artworkEnabled && historyLeagues.isNotEmpty()) {
-                try { history = graph.scores.guideHistory(historyLeagues, cachedOnly = true) }
-                catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (e: Exception) { SportsDiagnostics.failure("history", "cache", e) }
-                // Let current guide cards and crest directories settle before fetching old scoreboards.
-                delay(4_000)
-                while (true) {
-                try { history = graph.scores.guideHistory(historyLeagues) }
-                catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (e: Exception) { SportsDiagnostics.failure("history", "refresh", e) }
-                delay(30_000)
-                }
-            }
-        }
-        onStopOrDispose { job.cancel() }
-    }
-    val decorated by produceState(emptyList<EventTile>(), rawEvents, guideLeagues, directory, history, artworkEnabled) {
-        value = if (!artworkEnabled) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            val matchers = (directory.keys + history.keys).associateWith { id ->
-                SportsArtwork.guideMatcher(id, SportsArtwork.combinedTeams(directory[id]?.teams.orEmpty(), history[id].orEmpty(), id))
-            }
-            val byId = directory.mapValues { (_, art) -> art.teams.associateBy { it.id } }
-            rawEvents.map { event ->
-                val board = event.board
-                if (board != null) {
-                    val game = board.game
-                    fun decorate(s: Side?): Side? = s?.let {
-                        if (it.logoUrl != null) it else it.copy(logoUrl = byId[game.league]?.get(it.id)?.logoUrl)
-                    }
-                    event.copy(board = board.copy(game = game.copy(home = decorate(game.home), away = decorate(game.away))),
-                        leagueLogo = directory[game.league]?.logoUrl)
-                } else {
-                    val league = guideLeagues[event.key]
-                    val programme = event.guide?.programme
-                    val art = league?.let { id ->
-                        val matcher = matchers[id]
-                        val titleMatch = matcher?.invoke(event.name)
-                        val subtitleMatch = programme?.subtitle?.let { matcher?.invoke(it) }
-                        val agreed = if (titleMatch != null && subtitleMatch != null &&
-                            setOf(titleMatch.first.id, titleMatch.second.id) != setOf(subtitleMatch.first.id, subtitleMatch.second.id)) null
-                            else titleMatch ?: subtitleMatch
-                        agreed?.let { SportsArtwork.pastMatch(it, history[id].orEmpty(), event.startMs) }
-                    }
-                    event.copy(guideArt = art, leagueLogo = league?.let { directory[it]?.logoUrl })
-                }
-            }
-        }
-    }
-    // Rendering of the schedule never waits for artwork. Retain the latest events if a refresh is being decorated.
-    val all = remember(rawEvents, decorated, artworkEnabled, directory, history, guideLeagues, settings.sportsMatchTv) {
-        if (!artworkEnabled) rawEvents else {
-            val art = decorated.associateBy { it.key }
-            rawEvents.map { event ->
-                val d = art[event.key]
-                if (event.board == null) {
-                    val artLeague = d?.guideArt?.league
-                    val valid = d?.name == event.name && artLeague != null && artLeague == guideLeagues[event.key] &&
-                        (directory.containsKey(artLeague) || history.containsKey(artLeague))
-                    val guideArt = d?.guideArt?.takeIf { valid && (settings.sportsMatchTv ||
-                        listOf(it.first, it.second).none { side -> side.id?.startsWith("matchtv:") == true || side.logoUrl?.contains("sportbox.ru/") == true }) }
-                    event.copy(guideArt = guideArt, leagueLogo = guideLeagues[event.key]?.let { directory[it]?.logoUrl })
-                }
-                else {
-                    val g = event.board.game
-                    val sides = listOfNotNull(d?.board?.game?.home, d?.board?.game?.away).associateBy { it.id }
-                    fun decorate(s: Side?): Side? = s?.let { if (it.logoUrl != null) it else it.copy(logoUrl = sides[it.id]?.logoUrl) }
-                    event.copy(board = event.board.copy(game = g.copy(home = decorate(g.home), away = decorate(g.away))),
-                        leagueLogo = d?.leagueLogo)
-                }
-            }
-        }
-    }
-    val diagnostics = listOf(rawEvents.count { it.guide != null }, guideLeagues.size,
-        all.count { it.guideArt != null }, all.count { it.guideArt?.previousGameId != null },
-        directory.values.sumOf { it.teams.size }, history.values.sumOf { it.size })
-    LaunchedEffect(artworkEnabled, diagnostics) {
-        SportsDiagnostics.info("artwork enabled=$artworkEnabled guide=${diagnostics[0]} recognizedLeagues=${diagnostics[1]} matchedTeams=${diagnostics[2]} historicalMatches=${diagnostics[3]} clubs=${diagnostics[4]} historicalGames=${diagnostics[5]}")
-    }
-    val favorites = remember(settings.sportsScores, settings.sportsMatchTv, settings.sportsTeams, all, directory) {
-        if (!settings.sportsScores) emptyList() else {
-            val artwork = all.flatMap { event ->
-                val game = event.board?.game
-                if (game == null) emptyList() else listOfNotNull(game.home, game.away).mapNotNull { side ->
-                    side.id?.let { "${Leagues.family(game.league)}:$it" to side }
-                }
-            }.toMap()
-            SportsScores.followed(settings).map { team ->
-                val side = artwork["${Leagues.family(team.league)}:${team.teamId}"] ?: all.asSequence().mapNotNull { it.board?.game }
-                    .flatMap { g -> listOfNotNull(g.home, g.away).filter { SportsScores.followsSide(team, g.league, it) }.asSequence() }.firstOrNull()
-                val fromDirectory = directory[team.league]?.teams?.firstOrNull { SportsScores.followsSide(team, team.league, it) }
-                FavoriteTile(team, if (side?.logoUrl != null) side else fromDirectory ?: side)
-            }.distinctBy { it.key }
-        }
-    }
     LaunchedEffect(settings.sportsScores, favorites, favoriteKey) {
         if (!settings.sportsScores) { favoritesOnly = false; favoriteKey = null }
         else if (favoriteKey != null && favorites.none { it.key == favoriteKey }) favoriteKey = null
@@ -464,13 +210,10 @@ fun SportsScreen() {
     var restoring by remember { mutableStateOf(true) }
     var interacted by remember { mutableStateOf(false) }
     var focusedEvent by remember { mutableStateOf<String?>(null) }
-    var retainedDetail by remember(pid, settings.activeProfileId) { mutableStateOf<EventTile?>(null) }
-    val loading = guideLoading && !guideProblem || (settings.sportsScores && (board == null || board?.pending == true) && !boardProblem)
-    val detail = all.firstOrNull { it.key == detailKey } ?: retainedDetail?.takeIf {
-        it.key == detailKey && loading && !it.archive && it.channels.all { c -> c.playlistId == pid }
-    }
-    LaunchedEffect(detail) { if (detail != null) retainedDetail = detail }
-    var menu by remember { mutableStateOf<EventTile?>(null) }
+    val loading = guideLoading || (settings.sportsScores && page?.pending == true)
+    val detail = all.firstOrNull { it.key == detailKey }
+    var menuSelection by remember(pid, settings.activeProfileId) { mutableStateOf<String?>(null) }
+    val menu = all.firstOrNull { it.key == menuSelection }
     val restoreKey = if (restoring && detailKey == null && !interacted) {
         selectedKey?.takeIf { key -> cells.any { it.key == key } } ?: cells.firstOrNull { it.event != null }?.key
     } else null
@@ -485,7 +228,7 @@ fun SportsScreen() {
         } else if (!loading) { restoring = false; focusSoon(todayFocus) }
     }
     fun restore() { interacted = false; restoring = true }
-    fun open(event: EventTile) { selectedKey = event.key; retainedDetail = event; detailKey = event.key; focusedEvent = null }
+    fun open(event: EventTile) { selectedKey = event.key; detailKey = event.key; focusedEvent = null }
     fun closeDetail() { detailKey = null; restore() }
     fun hidden(event: EventTile): Boolean = event.board?.let { scoreHidden(it, settings.sportsHideScores, revealed) } ?: false
     fun reveal(event: EventTile) { event.board?.game?.id?.let { if (it !in revealedKeys) revealedKeys = ArrayList(revealedKeys + it) } }
@@ -500,7 +243,8 @@ fun SportsScreen() {
     fun remind(event: EventTile, c: ChannelEntity) {
         if (!event.timeValid || event.startMs <= System.currentTimeMillis() || event.board?.game?.allDay == true) return
         scope.launch {
-            val set = Reminders.toggle(context, graph.settings, c, event.board?.let(::gameName) ?: event.name, event.startMs)
+            val valid = graph.sportsCatalog.visibleChannel(c) ?: return@launch
+            val set = Reminders.toggle(context, graph.settings, valid, event.board?.let(::gameName) ?: event.name, event.startMs)
             toast = if (set) tf("Reminder set for %s", android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(event.startMs))) else t("Reminder cancelled")
         }
     }
@@ -531,7 +275,6 @@ fun SportsScreen() {
         val game = event.board?.game ?: return
         scope.launch {
             toast = if (graph.scores.toggleFollow(game, side)) tf("Following %s", side.name) else tf("No longer following %s", side.name)
-            reload++
         }
     }
     LaunchedEffect(focusedEvent, detailKey, settings.sportsPreview, screenActive, menu) {
@@ -620,7 +363,7 @@ fun SportsScreen() {
                 }
                 if (!settings.sportsScores) Text(t("For scores and every game of your leagues, turn on Settings → Sports."),
                     modifier = Modifier.testTag("sports_scores_hint"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
-                if (board?.failed == true || boardProblem) Text(t("Scores couldn't be updated. Showing the last ones."),
+                if (boardProblem) Text(t("Scores couldn't be updated. Showing the last ones."),
                     modifier = Modifier.testTag("sports_scores_error"), style = TextStyle(color = Tokens.Danger, fontSize = Tokens.CaptionSize))
                 if (guideProblem) SportsCaption(t("TV guide could not be loaded"))
                 if (loading && filtered.isEmpty()) SportsCaption(t("Loading…"))
@@ -654,7 +397,7 @@ fun SportsScreen() {
                                                 if (it.isFocused) { selectedKey = event.key; focusedEvent = event.key; restoring = false }
                                                 else if (focusedEvent == event.key) focusedEvent = null
                                             }.testTag(event.tag),
-                                        onOk = { open(event) }, onHold = { selectedKey = event.key; menu = event })
+                                        onOk = { open(event) }, onHold = { selectedKey = event.key; menuSelection = event.key })
                                 }
                             }
                         }
@@ -669,13 +412,13 @@ fun SportsScreen() {
     }
     menu?.let { event ->
         val game = event.board
-        fun close() { menu = null; restore() }
+        fun close() { menuSelection = null; restore() }
         ChoiceDialog(game?.let(::gameName) ?: event.name,
             (if (hidden(event)) listOf(Choice(t("Show score"), false) { reveal(event); close() }) else emptyList()) +
                 game?.let { sides(it).filter { s -> s.id != null }.map { s ->
                     Choice(if (s.id in it.followed) tf("Unfollow %s", s.name) else tf("Follow %s", s.name), false) { close(); follow(event, s) }
                 } }.orEmpty() +
-                listOf(Choice(t("Game details"), false) { menu = null; open(event) }) +
+                listOf(Choice(t("Game details"), false) { menuSelection = null; open(event) }) +
                 (if (event.playable(System.currentTimeMillis()) && event.channels.isNotEmpty())
                     listOf(Choice(t("Watch in multi-view"), false) { close(); multi(event) }) else emptyList()),
             tag = "sports_game_menu", onDismiss = ::close)
