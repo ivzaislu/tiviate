@@ -5,6 +5,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.tv.material3.Icon
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -36,6 +49,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import app.tiviate.core.sports.GameState
+import app.tiviate.core.sports.Leagues
 import app.tiviate.core.sports.Side
 import app.tiviate.data.*
 import app.tiviate.data.db.ChannelEntity
@@ -87,16 +101,46 @@ private fun boardTile(game: BoardGame, section: String) = EventTile(
 private fun guideSport(game: SportsGame): String {
     val name = (game.programme.title + " " + game.programme.category.orEmpty()).lowercase()
     return when {
-        listOf("хоккей", "кхл", "hockey", "nhl", "khl").any { it in name } -> "hockey"
-        listOf("баскетбол", "basketball", "nba").any { it in name } -> "basketball"
+        listOf("хоккей", "кхл", "hockey", "hokej", "eishockey", "nhl", "khl").any { it in name } -> "hockey"
+        listOf("баскетбол", "basketball", "koszykówka", "nba").any { it in name } -> "basketball"
         listOf("формула", "formula 1", "f1", "nascar").any { it in name } -> "racing"
-        listOf("теннис", "tennis", "atp", "wta").any { it in name } -> "tennis"
-        listOf("футбол", "soccer", "bundesliga", "рпл", "premier league", "champions league").any { it in name } -> "soccer"
+        listOf("теннис", "tennis", "tenis", "atp", "wta").any { it in name } -> "tennis"
+        listOf("sporty walki", "mma", "ufc", "бокс", "boxing").any { it in name } -> "mma"
+        listOf("футбол", "soccer", "piłka nożna", "pilka nozna", "fußball", "fussball", "bundesliga", "рпл", "premier league", "champions league", "liga konferencji").any { it in name } -> "soccer"
         else -> ""
     }
 }
 
-private data class SportsCell(val key: String, val heading: String? = null, val event: EventTile? = null)
+private data class FavoriteTile(val team: FollowedTeam, val side: Side?) {
+    val key: String get() = "${Leagues.family(team.league)}:${team.teamId}"
+}
+private data class SportsCell(val key: String, val heading: String? = null, val event: EventTile? = null,
+    val favoriteRow: Boolean = false, val featured: Boolean = false)
+
+/** Keep the first view short, with every other game still reachable below. No synthetic fixtures. */
+private fun homeCells(events: List<EventTile>, favorites: Boolean, onlyLive: Boolean, onlyUpcoming: Boolean): List<SportsCell> {
+    val result = ArrayList<SportsCell>()
+    fun section(label: String, games: List<EventTile>, featured: Boolean = false) {
+        if (games.isEmpty()) return
+        result += SportsCell("header:$label", heading = label)
+        result += games.map { SportsCell(it.key, event = it, featured = featured) }
+    }
+    val live = events.filter { it.state == GameState.LIVE }
+        .sortedWith(compareBy<EventTile>({ it.channels.isEmpty() }, { it.board == null }))
+    val upcoming = events.filter { it.state == GameState.PRE }.sortedBy { it.startMs }
+    val finished = events.filter { it.state == GameState.POST }.sortedByDescending { it.startMs }
+    // Guide cards describe what is scheduled on TV, not necessarily a live sporting event.
+    section("Live and on air", if (onlyLive) live else live.take(2), featured = true)
+    if (favorites) {
+        result += SportsCell("header:Favorite teams", heading = "Favorite teams")
+        result += SportsCell("favorite-teams", favoriteRow = true)
+    }
+    section("Starting soon", if (onlyUpcoming) upcoming else upcoming.take(4))
+    if (!onlyLive) section("More on air", live.drop(2), featured = true)
+    if (!onlyUpcoming) section("More upcoming games", upcoming.drop(4))
+    section("Finished games", finished)
+    return result
+}
 
 private fun events(board: SportsBoard?, guide: SportsNow?, day: SportsDay): List<EventTile> {
     val result = ArrayList<EventTile>()
@@ -120,8 +164,24 @@ private fun events(board: SportsBoard?, guide: SportsNow?, day: SportsDay): List
 }
 
 private val sportFilters = listOf("" to "All", "soccer" to "Football", "hockey" to "Hockey", "basketball" to "Basketball",
-    "racing" to "Motorsport", "tennis" to "Tennis", "football" to "American football", "baseball" to "Baseball",
-    "cricket" to "Cricket", "mma" to "Fighting", "rugby" to "Rugby", "rugby-league" to "Rugby league", "golf" to "Golf")
+    "racing" to "Motorsport", "tennis" to "Tennis", "mma" to "Fighting", "football" to "American football",
+    "baseball" to "Baseball", "cricket" to "Cricket", "rugby" to "Rugby", "rugby-league" to "Rugby league", "golf" to "Golf")
+
+private fun sportIcon(sport: String): ImageVector = when (sport) {
+    "" -> Icons.Rounded.Apps
+    "soccer" -> Icons.Rounded.SportsSoccer
+    "hockey" -> Icons.Rounded.SportsHockey
+    "basketball" -> Icons.Rounded.SportsBasketball
+    "racing" -> Icons.Rounded.SportsMotorsports
+    "tennis" -> Icons.Rounded.SportsTennis
+    "mma" -> Icons.Rounded.SportsMma
+    "football" -> Icons.Rounded.SportsFootball
+    "baseball" -> Icons.Rounded.SportsBaseball
+    "cricket" -> Icons.Rounded.SportsCricket
+    "rugby", "rugby-league" -> Icons.Rounded.SportsRugby
+    "golf" -> Icons.Rounded.SportsGolf
+    else -> Icons.Rounded.Sports
+}
 
 /** Dedicated TV sports centre. SearchScreen keeps its independent phone/search implementation. */
 @Composable
@@ -141,6 +201,9 @@ fun SportsScreen() {
     val day = SportsDay.valueOf(dayName)
     var sport by rememberSaveable { mutableStateOf("") }
     var liveOnly by rememberSaveable { mutableStateOf(false) }
+    var upcomingOnly by rememberSaveable { mutableStateOf(false) }
+    var favoritesOnly by rememberSaveable { mutableStateOf(false) }
+    var favoriteKey by rememberSaveable { mutableStateOf<String?>(null) }
     var availableOnly by rememberSaveable { mutableStateOf(false) }
     var hideFinished by rememberSaveable { mutableStateOf(false) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
@@ -180,20 +243,42 @@ fun SportsScreen() {
         onStopOrDispose { job.cancel() }
     }
     val all = remember(board, guide, day) { events(board, guide, day) }
-    val filtered = remember(all, sport, liveOnly, availableOnly, hideFinished, query) {
+    val favorites = remember(settings.sportsScores, settings.sportsTeams, all) {
+        if (!settings.sportsScores) emptyList() else {
+            val artwork = all.flatMap { event ->
+                val game = event.board?.game
+                if (game == null) emptyList() else listOfNotNull(game.home, game.away).mapNotNull { side ->
+                    side.id?.let { "${Leagues.family(game.league)}:$it" to side }
+                }
+            }.toMap()
+            SportsScores.followed(settings).map { team ->
+                FavoriteTile(team, artwork["${Leagues.family(team.league)}:${team.teamId}"])
+            }.distinctBy { it.key }
+        }
+    }
+    LaunchedEffect(settings.sportsScores, favorites, favoriteKey) {
+        if (!settings.sportsScores) { favoritesOnly = false; favoriteKey = null }
+        else if (favoriteKey != null && favorites.none { it.key == favoriteKey }) favoriteKey = null
+    }
+    val selectedTeam = favoriteKey?.let { k -> favorites.firstOrNull { it.key == k } }
+    val filtered = remember(all, sport, liveOnly, upcomingOnly, availableOnly, hideFinished, favoritesOnly, selectedTeam, query) {
         all.filter { event ->
+            val g = event.board
+            val followsTeam = selectedTeam == null || (g != null &&
+                Leagues.family(g.game.league) == Leagues.family(selectedTeam.team.league) &&
+                selectedTeam.team.teamId in listOf(g.game.home?.id, g.game.away?.id))
             (sport.isEmpty() || event.sport == sport) &&
                 (!liveOnly || event.state == GameState.LIVE) &&
+                (!upcomingOnly || event.state == GameState.PRE) &&
                 (!availableOnly || event.channels.isNotEmpty()) &&
                 (!hideFinished || event.state != GameState.POST) &&
-                (query.isBlank() || (event.name + " " + event.board?.league?.name.orEmpty() + " " +
+                (!favoritesOnly || g?.followed?.isNotEmpty() == true) && followsTeam &&
+                (query.isBlank() || (event.name + " " + g?.league?.name.orEmpty() + " " +
                     event.channels.joinToString(" ") { it.name }).contains(query.trim(), ignoreCase = true))
         }
     }
-    val cells = remember(filtered) {
-        filtered.groupBy { it.section }.flatMap { (section, games) ->
-            listOf(SportsCell("header:$section", heading = section)) + games.map { SportsCell(it.key, event = it) }
-        }
+    val cells = remember(filtered, favorites.isNotEmpty(), liveOnly, upcomingOnly) {
+        homeCells(filtered, favorites.isNotEmpty(), liveOnly, upcomingOnly)
     }
     val grid = rememberLazyGridState()
     val restoreFocus = remember { FocusRequester() }
@@ -207,11 +292,11 @@ fun SportsScreen() {
     LaunchedEffect(detail) { if (detail != null) retainedDetail = detail }
     var menu by remember { mutableStateOf<EventTile?>(null) }
     val restoreKey = if (restoring && detailKey == null && !interacted) {
-        selectedKey?.takeIf { key -> cells.any { it.key == key } } ?: filtered.firstOrNull()?.key
+        selectedKey?.takeIf { key -> cells.any { it.key == key } } ?: cells.firstOrNull { it.event != null }?.key
     } else null
     LaunchedEffect(restoreKey, loading, detailKey, menu) {
         if (detailKey != null || menu != null || !restoring || interacted) return@LaunchedEffect
-        if (loading && selectedKey == null && settings.sportsScores) return@LaunchedEffect
+        if (loading && settings.sportsScores && (selectedKey == null || cells.none { it.key == selectedKey })) return@LaunchedEffect
         val index = cells.indexOfFirst { it.key == restoreKey && it.event != null }
         if (index >= 0) {
             if (grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
@@ -267,22 +352,19 @@ fun SportsScreen() {
             .imePadding().testTag("sports_screen").onPreviewKeyEvent {
                 if (it.type == KeyEventType.KeyDown && menu == null) { interacted = true; restoring = false }
                 false
-            }.padding(Tokens.SafeMargin), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            }.padding(horizontal = Tokens.SafeMargin, vertical = if (detailKey == null) 12.dp else Tokens.SafeMargin),
+            verticalArrangement = Arrangement.spacedBy(if (detailKey == null) 7.dp else 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (detailKey == null) {
+                    SportsHomeHero(Modifier.weight(1f), showSearch, query, { query = it },
+                        onSearch = { showSearch = !showSearch; if (!showSearch) query = "" },
+                        onSettings = { nav.push(Screen.Settings) })
+                } else Column(Modifier.weight(1f)) {
                     Text(t("Sports"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold))
-                    if (detailKey == null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ActionButton(t("Search"), { showSearch = !showSearch; if (!showSearch) query = "" }, tag = "sports_search")
-                            ActionButton(t("Settings"), { nav.push(Screen.Settings) }, tag = "sports_settings")
-                        }
-                        if (showSearch) TvTextField(t("Search games"), query, { query = it }, Modifier.fillMaxWidth(),
-                            tag = "sports_query", keyboardType = KeyboardType.Text, clearable = true)
-                    }
                 }
                 if (!phone && current != null) {
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val previewWidth = if (detailKey != null) 176.dp else 240.dp
+                        val previewWidth = if (detailKey != null) 176.dp else 170.dp
                         FocusSurface(onClick = ::fullscreen, modifier = Modifier.width(previewWidth).aspectRatio(16f / 9f).testTag("search_video_full"),
                             container = Color.Transparent, focusedContainer = Color.Transparent, scale = 1f) {
                             VideoSlot(DisplayMode.FIT, 100, Modifier.fillMaxSize().testTag("search_video")) { videoRect = it }
@@ -292,7 +374,7 @@ fun SportsScreen() {
                     }
                 }
             }
-            if (phone && current != null) VideoSlot(DisplayMode.FIT, 100, Modifier.fillMaxWidth().heightIn(max = 180.dp)
+            if (phone && current != null) VideoSlot(DisplayMode.FIT, 100, Modifier.fillMaxWidth().heightIn(max = if (detailKey == null) 120.dp else 180.dp)
                 .aspectRatio(16f / 9f).testTag("search_video")) { videoRect = it }
             if (detailKey != null) {
                 if (detail == null) {
@@ -304,27 +386,35 @@ fun SportsScreen() {
                         onMulti = { multi(detail) }, onFollow = { follow(detail, it) })
                 }
             } else {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                fun resetScroll() { if (cells.isNotEmpty()) scope.launch { grid.scrollToItem(0) } }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     sportFilters.forEach { (id, label) ->
-                        SportChip(t(label), sport == id, "sports_filter_${id.ifEmpty { "all" }}") {
-                            sport = id; scope.launch { grid.scrollToItem(0) }
+                        HomeChip(t(label), sport == id, "sports_filter_${id.ifEmpty { "all" }}", sportIcon(id)) {
+                            sport = id; favoriteKey = null; resetScroll()
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     if (settings.sportsScores) SportsDay.entries.forEach { d ->
-                        SportChip(d.label, d == day, "sports_day_${d.name.lowercase()}",
+                        HomeChip(d.label, d == day, "sports_day_${d.name.lowercase()}", if (d == SportsDay.TODAY) Icons.Rounded.CalendarToday else null,
                             if (d == SportsDay.TODAY) Modifier.focusRequester(todayFocus) else Modifier) {
-                            dayName = d.name; scope.launch { grid.scrollToItem(0) }
+                            dayName = d.name; resetScroll()
                         }
                     }
-                    SportChip(t("Live"), liveOnly, "sports_filter_live", if (!settings.sportsScores) Modifier.focusRequester(todayFocus) else Modifier) {
-                        liveOnly = !liveOnly; scope.launch { grid.scrollToItem(0) }
+                    HomeChip("LIVE", liveOnly, "sports_filter_live", Icons.Rounded.LiveTv,
+                        if (!settings.sportsScores) Modifier.focusRequester(todayFocus) else Modifier) {
+                        liveOnly = !liveOnly; if (liveOnly) upcomingOnly = false; resetScroll()
                     }
-                    SportChip(t("On your channels"), availableOnly, "sports_filter_available") { availableOnly = !availableOnly; scope.launch { grid.scrollToItem(0) } }
-                    SportChip(t("Hide finished games"), hideFinished, "sports_filter_finished") { hideFinished = !hideFinished; scope.launch { grid.scrollToItem(0) } }
+                    HomeChip(t("On your channels"), availableOnly, "sports_filter_available", Icons.Rounded.Tv) { availableOnly = !availableOnly; resetScroll() }
+                    if (settings.sportsScores) HomeChip(t("Favorites"), favoritesOnly || selectedTeam != null, "sports_filter_favorites", Icons.Rounded.Star) {
+                        favoritesOnly = !(favoritesOnly || selectedTeam != null); favoriteKey = null; resetScroll()
+                    }
+                    HomeChip(t("Starting soon"), upcomingOnly, "sports_filter_upcoming", Icons.Rounded.Schedule) {
+                        upcomingOnly = !upcomingOnly; if (upcomingOnly) liveOnly = false; resetScroll()
+                    }
+                    HomeChip(t("Hide finished games"), hideFinished, "sports_filter_finished") { hideFinished = !hideFinished; resetScroll() }
                 }
                 if (!settings.sportsScores) Text(t("For scores and every game of your leagues, turn on Settings → Sports."),
                     modifier = Modifier.testTag("sports_scores_hint"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
@@ -334,21 +424,35 @@ fun SportsScreen() {
                 if (loading) SportsCaption(t("Loading…"))
                 if (!loading && filtered.isEmpty()) Text(t("No games match these filters."), modifier = Modifier.testTag("sports_day_empty"),
                     style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
-                LazyVerticalGrid(columns = GridCells.Adaptive(if (phone) 220.dp else 250.dp), state = grid,
-                    modifier = Modifier.weight(1f).fillMaxWidth().testTag("sports_grid"),
-                    contentPadding = PaddingValues(8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    cells.forEach { cell ->
-                        if (cell.heading != null) item(key = cell.key, span = { GridItemSpan(maxLineSpan) }) {
-                            Text(t(cell.heading), style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
-                        } else cell.event?.let { event ->
-                            item(key = cell.key) {
-                                EventCard(event, hidden(event),
-                                    (if (restoreKey == event.key) Modifier.focusRequester(restoreFocus) else Modifier)
-                                        .onFocusChanged {
-                                            if (it.isFocused) { selectedKey = event.key; focusedEvent = event.key; restoring = false }
-                                            else if (focusedEvent == event.key) focusedEvent = null
-                                        }.testTag(event.tag),
-                                    onOk = { open(event) }, onHold = { selectedKey = event.key; menu = event })
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                    val columns = if (maxWidth >= 740.dp && !phone) 4 else if (maxWidth >= 400.dp) 2 else 1
+                    LazyVerticalGrid(columns = GridCells.Fixed(columns), state = grid,
+                        modifier = Modifier.fillMaxSize().testTag("sports_grid"),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        cells.forEach { cell ->
+                            if (cell.heading != null) item(key = cell.key, span = { GridItemSpan(maxLineSpan) }) {
+                                HomeSectionHeading(t(cell.heading))
+                            } else if (cell.favoriteRow) item(key = cell.key, span = { GridItemSpan(maxLineSpan) }) {
+                                LazyRow(Modifier.fillMaxWidth().testTag("sports_favorite_teams"),
+                                    contentPadding = PaddingValues(3.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                    items(favorites, key = { it.key }) { favorite ->
+                                        FavoriteTeamCard(favorite, favorite.key == favoriteKey) {
+                                            favoriteKey = if (favoriteKey == favorite.key) null else favorite.key
+                                            favoritesOnly = false; sport = ""; query = ""
+                                        }
+                                    }
+                                }
+                            } else cell.event?.let { event ->
+                                item(key = cell.key, span = { GridItemSpan(if (cell.featured) (if (columns == 4) 2 else maxLineSpan) else 1) }) {
+                                    HomeMatchCard(event, hidden(event), cell.featured,
+                                        (if (restoreKey == event.key) Modifier.focusRequester(restoreFocus) else Modifier)
+                                            .onFocusChanged {
+                                                if (it.isFocused) { selectedKey = event.key; focusedEvent = event.key; restoring = false }
+                                                else if (focusedEvent == event.key) focusedEvent = null
+                                            }.testTag(event.tag),
+                                        onOk = { open(event) }, onHold = { selectedKey = event.key; menu = event })
+                                }
                             }
                         }
                     }
@@ -459,22 +563,162 @@ private fun MatchHeader(event: EventTile, hidden: Boolean, large: Boolean = fals
     }
 }
 
+/** Static, cheap stadium-inspired artwork: no full-screen bitmap, blur, animation or GPU shadow. */
 @Composable
-private fun EventCard(event: EventTile, hidden: Boolean, modifier: Modifier, onOk: () -> Unit, onHold: () -> Unit) {
-    FocusSurface(onClick = onOk, onLongClick = onHold, modifier = modifier.fillMaxWidth(), scale = 1.02f) {
-        Column(Modifier.fillMaxWidth().heightIn(min = 132.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            MatchHeader(event, hidden)
-            if (event.state != GameState.POST) {
-                val channel = event.board?.channels?.firstOrNull()
-                val label = when {
-                    channel != null -> channelLabel(channel) + if (event.channels.size > 1) " +${event.channels.size - 1}" else ""
-                    event.channels.isNotEmpty() -> event.channels.first().name
-                    else -> t("Not on your channels")
+private fun Modifier.sportsAtmosphere(sport: String = ""): Modifier {
+    val accent = Tokens.Cyan
+    val tint = when (sport) {
+        "soccer" -> Color(0xFF167456)
+        "hockey" -> Color(0xFF216A9B)
+        else -> accent
+    }
+    return drawBehind {
+        drawRect(Brush.horizontalGradient(listOf(Color.Transparent, tint.copy(alpha = .14f), Color.Transparent)))
+        clipRect {
+            drawArc(tint.copy(alpha = .18f), 196f, 142f, false,
+                topLeft = Offset(size.width * .15f, -size.height * .76f),
+                size = Size(size.width * 1.18f, size.height * 1.65f), style = Stroke(width = 1.5.dp.toPx()))
+            drawArc(accent.copy(alpha = .18f), 198f, 143f, false,
+                topLeft = Offset(size.width * .12f, -size.height * .69f),
+                size = Size(size.width * 1.20f, size.height * 1.65f), style = Stroke(width = 1.dp.toPx()))
+            drawLine(tint.copy(alpha = .20f), Offset(size.width * .04f, size.height * .97f),
+                Offset(size.width * .94f, size.height * .97f), 1.dp.toPx())
+        }
+    }
+}
+
+@Composable
+private fun SportsHomeHero(modifier: Modifier, search: Boolean, query: String, onQuery: (String) -> Unit, onSearch: () -> Unit, onSettings: () -> Unit) {
+    Column(modifier.sportsAtmosphere().padding(vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(t("Sports"), style = TextStyle(color = Tokens.Text, fontSize = 30.sp, fontWeight = FontWeight.Bold))
+        Text(t("Live broadcasts, scores and favorite teams"), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            HomeChip(t("Search"), search, "sports_search", Icons.Rounded.Search, click = onSearch)
+            HomeChip(t("Settings"), false, "sports_settings", Icons.Rounded.Settings, click = onSettings)
+        }
+        if (search) TvTextField(t("Search games"), query, onQuery, Modifier.fillMaxWidth(),
+            tag = "sports_query", keyboardType = KeyboardType.Text, clearable = true)
+    }
+}
+
+@Composable
+private fun HomeChip(label: String, selected: Boolean, tag: String, icon: ImageVector? = null,
+    modifier: Modifier = Modifier, click: () -> Unit) {
+    val accent = Tokens.Cyan
+    val fg = if (selected) accent else Tokens.Text
+    FocusSurface(onClick = click, modifier = modifier.testTag(tag), shape = Tokens.PillShape,
+        container = if (selected) Tokens.Selected else Tokens.Raised, scale = 1f) {
+        Row(Modifier.border(1.dp, if (selected) accent.copy(alpha = .62f) else Tokens.Outline, Tokens.PillShape)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            icon?.let { Icon(it, contentDescription = null, tint = fg, modifier = Modifier.size(15.dp)) }
+            Text(label, maxLines = 1, style = TextStyle(color = fg, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold))
+        }
+    }
+}
+
+@Composable
+private fun HomeSectionHeading(label: String) {
+    Row(Modifier.padding(top = 1.dp, bottom = 1.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.width(3.dp).height(16.dp).background(Tokens.Cyan, Tokens.PillShape))
+        Text(label, style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.Bold))
+    }
+}
+
+@Composable
+private fun FavoriteTeamCard(favorite: FavoriteTile, selected: Boolean, click: () -> Unit) {
+    val league = Leagues.byId(favorite.team.league)
+    val sport = favorite.team.league.substringBefore('/')
+    val side = favorite.side ?: Side(favorite.team.teamId, favorite.team.name, favorite.team.name, emptyList(), null, false)
+    FocusSurface(onClick = click, modifier = Modifier.width(178.dp).testTag("sports_favorite_${favorite.key}"),
+        container = if (selected) Tokens.Selected else Tokens.Surface, scale = 1f) {
+        Row(Modifier.fillMaxWidth().height(47.dp).border(1.dp, if (selected) Tokens.Cyan else Tokens.Outline, Tokens.Shape)
+            .padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+            TeamBadge(side, 31.dp)
+            Column(Modifier.weight(1f)) {
+                Text(favorite.team.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Bold))
+                SportsCaption(t(sportFilters.firstOrNull { it.first == sport }?.second ?: league?.name ?: "Sports"))
+            }
+            Icon(Icons.Rounded.Star, contentDescription = null, tint = Tokens.Cyan, modifier = Modifier.size(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun HomeMatchCard(event: EventTile, hidden: Boolean, featured: Boolean, modifier: Modifier, onOk: () -> Unit, onHold: () -> Unit) {
+    val g = event.board
+    val teams = g?.let(::sides).orEmpty()
+    val live = event.state == GameState.LIVE && g != null
+    val status = eventStatus(event, hidden)
+    val league = g?.league?.name?.let(::t) ?: t(sportFilters.firstOrNull { it.first == event.sport && it.first.isNotEmpty() }?.second ?: "TV guide")
+    val channel = g?.channels?.firstOrNull()
+    val broadcaster = when {
+        channel != null -> channelLabel(channel) + if (event.channels.size > 1) " +${event.channels.size - 1}" else ""
+        event.channels.isNotEmpty() -> event.channels.first().name
+        else -> t("Not on your channels")
+    }
+    FocusSurface(onClick = onOk, onLongClick = onHold, modifier = modifier.fillMaxWidth(), scale = 1.015f) {
+        Column(Modifier.fillMaxWidth().heightIn(min = if (featured) 110.dp else 91.dp)
+            .border(1.dp, Tokens.Outline, Tokens.Shape).sportsAtmosphere(event.sport).padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(sportIcon(event.sport.ifEmpty { "other" }), null, tint = Tokens.TextSecondary, modifier = Modifier.size(14.dp))
+                Text(league, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Medium))
+                if (live) {
+                    Text("LIVE", Modifier.background(Color(0xFFB91C36), Tokens.SmallShape).padding(horizontal = 6.dp, vertical = 2.dp),
+                        style = TextStyle(color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold))
+                    if (!hidden && status != t("Live")) Text(status, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize))
+                } else Text(if (event.state == GameState.LIVE) t("On air") else status,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize))
+            }
+            if (teams.size == 2 && featured) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    FeaturedTeam(teams[0], Modifier.weight(1f), false)
+                    val score = if (hidden) "– : –" else if (event.state == GameState.PRE) "VS"
+                        else listOf(teams[0].score ?: "–", teams[1].score ?: "–").joinToString(" : ")
+                    Text(score, Modifier.background(Tokens.Raised, Tokens.SmallShape).padding(horizontal = 9.dp, vertical = 5.dp),
+                        style = TextStyle(color = Tokens.Text, fontSize = 23.sp, fontWeight = FontWeight.Bold))
+                    FeaturedTeam(teams[1], Modifier.weight(1f), true)
                 }
-                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(color = if (event.channels.isNotEmpty()) Tokens.Cyan else Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+            } else if (teams.size == 2) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TeamBadge(teams[0], 24.dp); TeamBadge(teams[1], 24.dp)
+                    val title = if (event.state == GameState.POST && !hidden)
+                        "${teams[0].short} ${teams[0].score ?: "–"} : ${teams[1].score ?: "–"} ${teams[1].short}"
+                        else "${teams[0].short} — ${teams[1].short}"
+                    Text(title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Bold))
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    event.guide?.channels?.firstOrNull()?.let { ChannelLogo(it, if (featured) 38.dp else 28.dp) }
+                    Text(g?.game?.let(::eventName) ?: event.name, Modifier.weight(1f), maxLines = if (featured) 3 else 2,
+                        overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text,
+                            fontSize = if (featured) Tokens.BodySize else Tokens.CaptionSize, fontWeight = FontWeight.SemiBold))
+                }
+            }
+            if (event.state != GameState.POST) {
+                Text(broadcaster, Modifier.background(Tokens.Raised, Tokens.PillShape).padding(horizontal = 7.dp, vertical = 3.dp),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(
+                        color = if (event.channels.isNotEmpty()) Tokens.Cyan else Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
             }
         }
+    }
+}
+
+@Composable
+private fun FeaturedTeam(side: Side, modifier: Modifier, reverse: Boolean) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!reverse) TeamBadge(side, 43.dp)
+        Text(side.short, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+            textAlign = if (reverse) TextAlign.End else TextAlign.Start,
+            style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.Bold))
+        if (reverse) TeamBadge(side, 43.dp)
     }
 }
 

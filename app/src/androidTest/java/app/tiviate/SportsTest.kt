@@ -3,6 +3,8 @@ package app.tiviate
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -150,6 +152,11 @@ class SportsTest {
         rule.onNodeWithTag("choice_Follow Arsenal").assertIsFocused()
         Remote.ok()
         rule.waitUntil(10_000) { rule.onAllNodesWithTagExists("sports_mine_9001") }
+        rule.onNodeWithTag("sports_grid").performScrollToKey("favorite-teams")
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("sports_favorite_soccer:359") }
+        rule.onNodeWithTag("sports_favorite_soccer:359").activate()
+        rule.onNodeWithTag("sports_grid").performScrollToIndex(0)
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("sports_mine_9001") }
         assertTrue(runBlocking { graph.settings.settings.first().sportsTeams }.any { it.startsWith("soccer/eng.1\u001F359\u001F") })
     }
 
@@ -160,7 +167,7 @@ class SportsTest {
         openSports()
         rule.waitUntil(10_000) { rule.onAllNodesWithTagExists("sports_game_9001") && rule.textExists("SHOWING IT") }
         rule.waitForIdle()
-        assertTrue("live, but not the clock or the score", rule.textExists("Premier League · Live") && !rule.textExists("12'"))
+        assertTrue("live, but not the clock or the score", rule.textExists("Premier League") && rule.textExists("LIVE") && !rule.textExists("12'"))
         rule.onNodeWithTag("sports_game_9001").assertIsFocused()
         Remote.longOk()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("sports_game_menu") }
