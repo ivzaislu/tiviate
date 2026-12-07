@@ -908,5 +908,21 @@
   "NHL official data (experimental)": "Offizielle NHL-Daten (experimentell)",
   "Use only with permission to access NHL data. Disabled by default. NHL receives your IP address and requested dates, not your playlist.": "Nur mit Berechtigung zum Zugriff auf NHL-Daten verwenden. Standardmäßig deaktiviert. Die NHL erhält Ihre IP-Adresse und angefragte Daten, nicht Ihre Wiedergabeliste.",
   "Championat data (experimental)": "Championat-Daten (experimentell)",
-  "Optional Russian-language daily calendar. Use only where authorized. Championat receives your IP address and requested dates, not your playlist.": "Optionaler russischsprachiger Tageskalender. Nur bei berechtigtem Zugriff verwenden. Championat erhält Ihre IP-Adresse und angefragte Daten, nicht Ihre Wiedergabeliste."
+  "Optional Russian-language daily calendar. Use only where authorized. Championat receives your IP address and requested dates, not your playlist.": "Optionaler russischsprachiger Tageskalender. Nur bei berechtigtem Zugriff verwenden. Championat erhält Ihre IP-Adresse und angefragte Daten, nicht Ihre Wiedergabeliste.",
+  "Sports matching diagnostics": "Sport-Zuordnungsdiagnose",
+  "Includes TV guide titles and matching reasons from existing caches. No additional sports requests. Review the report before sharing.": "EPG-Titel und Zuordnungsgründe aus dem Cache. Keine zusätzlichen Sportanfragen. Bericht vor dem Teilen prüfen.",
+  "Report email": "Bericht-E-Mail",
+  "Private mail relay URL (optional)": "Private Mail-Relay-URL (optional)",
+  "Mail relay token": "Mail-Relay-Token",
+  "The private relay sends to its server-configured recipient. Without a relay, a mail app is required.": "Das private Relay sendet an den serverseitig konfigurierten Empfänger. Ohne Relay ist eine Mail-App nötig.",
+  "Save sports report": "Sportbericht speichern",
+  "Send sports report by email": "Sportbericht per E-Mail senden",
+  "Enter a valid report email address": "Gültige Bericht-E-Mail eingeben",
+  "Preparing sports report…": "Sportbericht wird erstellt…",
+  "Sports report saved: %s": "Sportbericht gespeichert: %s",
+  "Sports report accepted by mail relay": "Bericht vom Mail-Relay angenommen",
+  "Choose a mail app and confirm sending": "Mail-App wählen und Versand bestätigen",
+  "No mail app available": "Keine Mail-App verfügbar",
+  "Mail delivery failed": "E-Mail-Versand fehlgeschlagen",
+  "Could not export sports report. Open Sports and try again.": "Bericht konnte nicht erstellt werden. Sport öffnen und erneut versuchen."
 }

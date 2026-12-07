@@ -19,6 +19,8 @@ internal const val SPORTS_WEEK = 7 * 86_400_000L
 internal data class SportsCatalogSnapshot(
     val playlistId: Long, val profileId: Long?, val stamp: String, val visibility: String,
     val games: List<SportsGame>, val complete: Boolean, val builtAt: Long,
+    val excluded: List<ExcludedSportsProgramme> = emptyList(),
+    val excludedObserved: Boolean = false,
 ) {
     fun at(now: Long, guess: Boolean, pastDays: Int = 7): SportsNow {
         val floor = SportsCalendar.start(now, -pastDays.coerceIn(1, 14))
@@ -132,15 +134,24 @@ internal class SportsCatalog(
             }
             g.copy(leagueId = id)
         }
+        val excluded = LinkedHashMap<Pair<String, Long>, ExcludedSportsProgramme>()
         val games = finder.catalogue(pid, now, rows, idle = {
             while (syncBusy()) delay(1_000)
             currentCoroutineContext().ensureActive()
         }, publish = { partial ->
             val old = _state.value?.takeIf { it.playlistId == pid && it.visibility == visibility }
-            if (old?.complete != true) publish(SportsCatalogSnapshot(pid, key.profile, stamp, visibility, prepare(partial), false, now))
-        }, pastDays = key.past, futureDays = key.future)
+            if (old?.complete != true) publish(SportsCatalogSnapshot(pid, key.profile, stamp, visibility, prepare(partial), false, now, excluded.values.toList(), true))
+        }, pastDays = key.past, futureDays = key.future, onExcluded = { p, ids ->
+            if (excluded.size < 500 && ids.isNotEmpty()) {
+                val title = SportsReport.clean(p.title)
+                val k = title to p.startMs
+                val before = excluded[k]
+                excluded[k] = ExcludedSportsProgramme(title, p.startMs,
+                    (before?.channelIds.orEmpty() + ids).distinct().take(64))
+            }
+        })
         currentCoroutineContext().ensureActive()
-        val final = SportsCatalogSnapshot(pid, key.profile, stamp, visibility, prepare(games), true, now)
+        val final = SportsCatalogSnapshot(pid, key.profile, stamp, visibility, prepare(games), true, now, excluded.values.toList(), true)
         publish(final)
         persist(final)
         SportsDiagnostics.info("catalogue ready games=${games.size} elapsedMs=${android.os.SystemClock.elapsedRealtime() - start}")

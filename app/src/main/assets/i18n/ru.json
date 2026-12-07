@@ -970,5 +970,21 @@
   "NHL official data (experimental)": "Официальные данные НХЛ (экспериментально)",
   "Use only with permission to access NHL data. Disabled by default. NHL receives your IP address and requested dates, not your playlist.": "Использовать только при наличии разрешения на доступ к данным НХЛ. По умолчанию выключено. НХЛ получает IP-адрес и запрашиваемые даты, но не ваш плейлист.",
   "Championat data (experimental)": "Чемпионат (экспериментально)",
-  "Optional Russian-language daily calendar. Use only where authorized. Championat receives your IP address and requested dates, not your playlist.": "Дополнительный русскоязычный календарь по датам. Используйте только при наличии разрешения. Чемпионат получает IP-адрес и запрошенные даты, но не ваш плейлист."
+  "Optional Russian-language daily calendar. Use only where authorized. Championat receives your IP address and requested dates, not your playlist.": "Дополнительный русскоязычный календарь по датам. Используйте только при наличии разрешения. Чемпионат получает IP-адрес и запрошенные даты, но не ваш плейлист.",
+  "Sports matching diagnostics": "Диагностика сопоставления спорта",
+  "Includes TV guide titles and matching reasons from existing caches. No additional sports requests. Review the report before sharing.": "Заголовки EPG и причины сопоставления из кеша. Без дополнительных спортивных запросов. Проверьте отчёт перед отправкой.",
+  "Report email": "Email получателя отчёта",
+  "Private mail relay URL (optional)": "Адрес личного почтового relay (необязательно)",
+  "Mail relay token": "Токен почтового relay",
+  "The private relay sends to its server-configured recipient. Without a relay, a mail app is required.": "Личный сервер отправляет на настроенный в нём адрес. Без сервера требуется почтовое приложение.",
+  "Save sports report": "Сохранить спортивный отчёт",
+  "Send sports report by email": "Отправить спортивный отчёт на email",
+  "Enter a valid report email address": "Укажите корректный email получателя",
+  "Preparing sports report…": "Подготовка спортивного отчёта…",
+  "Sports report saved: %s": "Спортивный отчёт сохранён: %s",
+  "Sports report accepted by mail relay": "Отчёт принят почтовым сервером",
+  "Choose a mail app and confirm sending": "Выберите почтовое приложение и подтвердите отправку",
+  "No mail app available": "Нет почтового приложения",
+  "Mail delivery failed": "Не удалось отправить письмо",
+  "Could not export sports report. Open Sports and try again.": "Не удалось создать отчёт. Откройте Спорт и повторите."
 }

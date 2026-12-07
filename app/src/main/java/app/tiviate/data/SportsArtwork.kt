@@ -178,8 +178,19 @@ internal object SportsArtwork {
         return matcher
     }
 
-    private fun compileMatcher(leagueId: String, teams: List<Side>): (String) -> GuideArtwork? {
-        val league = Leagues.byId(leagueId) ?: return { null }
+    /** Export-only diagnostic callback, using the existing exact matcher. */
+    fun diagnosticMatcher(leagueId: String, teams: List<Side>): (String) -> GuideMatchDiagnostic {
+        var reason = "NO_TEAM"
+        val match = compileMatcher(leagueId, teams) { reason = it }
+        return { title ->
+            reason = "NO_TEAM"
+            val art = match(title)
+            GuideMatchDiagnostic(if (art != null) "MATCHED" else reason, art)
+        }
+    }
+
+    private fun compileMatcher(leagueId: String, teams: List<Side>, diagnostic: ((String) -> Unit)? = null): (String) -> GuideArtwork? {
+        val league = Leagues.byId(leagueId) ?: return { diagnostic?.invoke("NO_LEAGUE"); null }
         val names = HashMap<String, MutableList<Side>>()
         for (team in teams) {
             for (name in GameMatcher.artworkNames(team, league).flatMap { listOf(fold(it), bare(it)) }.distinct()) {
@@ -188,10 +199,12 @@ internal object SportsArtwork {
             }
         }
         return match@{ title ->
-            if (title.length > 512 || SportsDetector.isNonMatchProgramme(title) ||
-                leagueId.startsWith("hockey/") && SportsDetector.isBandy(title)) return@match null
+            if (SportsDetector.isNonMatchProgramme(title)) { diagnostic?.invoke("NON_MATCH"); return@match null }
+            if (title.length > 512) { diagnostic?.invoke("TITLE_FORMAT"); return@match null }
+            if (leagueId.startsWith("hockey/") && SportsDetector.isBandy(title)) { diagnostic?.invoke("NO_LEAGUE"); return@match null }
+            if (teams.isEmpty()) { diagnostic?.invoke("NO_DIRECTORY"); return@match null }
             val splits = separators.findAll(title).take(13).toList()
-            if (splits.isEmpty() || splits.size > 12) return@match null
+            if (splits.isEmpty() || splits.size > 12) { diagnostic?.invoke("TITLE_FORMAT"); return@match null }
             fun exact(raw: String): List<Side> {
                 val name = countrySuffix.replaceFirst(raw.trim(), "")
                 return listOf(fold(name), bare(name)).distinct()
@@ -226,13 +239,29 @@ internal object SportsArtwork {
                 return variants.flatMap(::exact).distinctBy { it.id ?: it.name }
             }
             val candidates = LinkedHashMap<Pair<String?, String?>, Pair<Side, Side>>()
+            var ambiguous = false
+            var noLogo = false
             for (sep in splits) {
-                val a = leftMatches(title.substring(0, sep.range.first)).singleOrNull() ?: continue
-                val b = rightMatches(title.substring(sep.range.last + 1)).singleOrNull() ?: continue
-                if (a.id == b.id || (a.logoUrl == null && b.logoUrl == null)) continue
+                val left = leftMatches(title.substring(0, sep.range.first))
+                if (left.isEmpty() || diagnostic == null && left.size != 1) continue
+                val right = rightMatches(title.substring(sep.range.last + 1))
+                if (diagnostic != null && right.isNotEmpty() && (left.size > 1 || right.size > 1)) ambiguous = true
+                val a = left.singleOrNull() ?: continue
+                val b = right.singleOrNull() ?: continue
+                if (a.id == b.id) continue
+                if (a.logoUrl == null && b.logoUrl == null) { noLogo = true; continue }
                 candidates[a.id to b.id] = a to b
             }
-            val (first, second) = candidates.values.singleOrNull() ?: return@match null
+            val pair = candidates.values.singleOrNull()
+            if (pair == null) {
+                diagnostic?.invoke(when {
+                    candidates.size > 1 || ambiguous -> "AMBIGUOUS"
+                    noLogo -> "NO_LOGO"
+                    else -> "NO_TEAM"
+                })
+                return@match null
+            }
+            val (first, second) = pair
             GuideArtwork(leagueId, first.copy(score = null, winner = false), second.copy(score = null, winner = false))
         }
     }

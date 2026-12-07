@@ -31,9 +31,13 @@ jobs:
         if: github.ref_name == 'feature/stalker-vod-series-0.8.2'
         run: bash gradlew :app:compileDebugAndroidTestKotlin :app:assemblePerformance --no-daemon --stacktrace
 
+      - name: Sports mail relay tests
+        if: github.ref_name == 'feature/sports-expansion'
+        run: python3 -m unittest discover -s sports-report-relay -p 'test_*.py'
+
       - name: Sports regression tests
         if: github.ref_name == 'feature/sports-expansion'
         run: |
           bash gradlew :core:test --tests 'app.tiviate.core.sports.*' --tests 'app.tiviate.core.match.*' --no-daemon --stacktrace
-          bash gradlew :app:testDebugUnitTest --tests 'app.tiviate.data.SportsScoresTest' --tests 'app.tiviate.data.KhlScoresTest' --tests 'app.tiviate.data.NhlScoresTest' --tests 'app.tiviate.data.ChampionatScoresTest' --tests 'app.tiviate.data.SportsArtworkTest' --tests 'app.tiviate.data.SportsCardStoreTest' --tests 'app.tiviate.data.MatchTvScoresTest' --tests 'app.tiviate.data.EspnDiscoveryTest' --tests 'app.tiviate.data.ChannelRepositoryTest' --no-daemon --stacktrace
+          bash gradlew :app:testDebugUnitTest --tests 'app.tiviate.data.SportsScoresTest' --tests 'app.tiviate.data.KhlScoresTest' --tests 'app.tiviate.data.NhlScoresTest' --tests 'app.tiviate.data.ChampionatScoresTest' --tests 'app.tiviate.data.SportsArtworkTest' --tests 'app.tiviate.data.SportsCardStoreTest' --tests 'app.tiviate.data.SportsReportTest' --tests 'app.tiviate.data.MatchTvScoresTest' --tests 'app.tiviate.data.EspnDiscoveryTest' --tests 'app.tiviate.data.ChannelRepositoryTest' --no-daemon --stacktrace
           bash gradlew :app:compileDebugAndroidTestKotlin :app:assemblePerformance --no-daemon --stacktrace

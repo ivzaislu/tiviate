@@ -75,6 +75,36 @@ internal class SportsCardsRepository(
     }
     fun stop() { job?.cancel(); loader?.cancel(); job = null; loader = null; mutable.value = null }
 
+    /** Explicit export only: existing catalogue, cached metadata and materialized pages. No network or EPG query. */
+    suspend fun diagnosticReport(): String = withContext(Dispatchers.IO) {
+        val key = SportsCardKey.of(settings.settings.first())
+        val scope = mutable.value ?: error("No sports cards")
+        val snapshot = catalog.state.value ?: error("No sports catalogue")
+        check(scope.key == key && scope.stamp == snapshot.stamp && scope.date == date())
+        val pid = key.playlist ?: error("No active playlist")
+        val allowed = visible(pid, snapshot.games.flatMap { it.channels }.map { it.id } +
+            snapshot.excluded.flatMap { it.channelIds })
+        val rows = snapshot.games.filter { g -> g.channels.any { allowed[it.id]?.stableKey == it.stableKey } }
+        val now = System.currentTimeMillis()
+        val leagues = rows.sortedBy { kotlin.math.abs(it.programme.startMs - now) }.mapNotNull { it.leagueId }.distinct()
+        val directory = if (key.artwork) scores.teamArtwork(leagues.take(96), cachedOnly = true, open = false) else emptyMap()
+        val history = if (key.artwork) scores.guideHistory(leagues.take(64), cachedOnly = true, open = false) else emptyMap()
+        val evidence = SportsReportEvidence()
+        for (page in (listOf(SportsCalendar.ARCHIVE) + SportsCalendar.offsets(key.pastDays, key.futureDays)
+            .map { SportsCalendar.day(scope.date, it) }).distinct()) {
+            currentCoroutineContext().ensureActive()
+            val data = scope.pages[page] ?: read(scope, page)
+            if (data != null) evidence.add(page, data)
+        }
+        check(current(scope) && catalog.state.value === snapshot) { "Sports catalogue changed; retry export" }
+        val text = withContext(Dispatchers.Default) {
+            SportsReport.build(snapshot, scope, rows, snapshot.excluded.filter { e -> e.channelIds.any { it in allowed } },
+                directory, history, evidence, leagues.size, System.currentTimeMillis())
+        }
+        check(current(scope) && catalog.state.value === snapshot) { "Sports catalogue changed; retry export" }
+        text
+    }
+
     private suspend fun visible(pid: Long, ids: List<Long>): Map<Long, ChannelEntity> {
         if (db.playlists().get(pid)?.enabled != true) return emptyMap()
         return ids.distinct().chunked(800).flatMap { db.channels().sportsChannels(pid, it) }.associateBy { it.id }

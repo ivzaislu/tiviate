@@ -1172,6 +1172,68 @@ private fun GuideSection() {
  * change keeps the country's leagues as the viewer's own list, with that one changed.
  */
 @Composable
+private fun SportsReportRows() {
+    val graph = LocalGraph.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember(context) { app.tiviate.data.SportsReportDelivery.preferences(context) }
+    var email by remember { mutableStateOf(prefs.getString("email", "").orEmpty()) }
+    var relay by remember { mutableStateOf(prefs.getString("relay", "").orEmpty()) }
+    var token by remember { mutableStateOf(prefs.getString("token", "").orEmpty()) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var expanded by remember { mutableStateOf(false) }
+    fun export(send: Boolean) {
+        if (busy) return
+        val recipient = email.trim()
+        val endpoint = relay.trim()
+        val secret = token.trim()
+        if (send && endpoint.isBlank() && !android.util.Patterns.EMAIL_ADDRESS.matcher(recipient).matches()) {
+            status = t("Enter a valid report email address")
+            return
+        }
+        prefs.edit().putString("email", recipient).putString("relay", endpoint).putString("token", secret).apply()
+        busy = true
+        status = t("Preparing sports report…")
+        scope.launch {
+            var saved: String? = null
+            try {
+                val text = graph.sportsCards.diagnosticReport()
+                val path = app.tiviate.data.SportsReportDelivery.save(context, text)
+                saved = path
+                status = tf("Sports report saved: %s", path)
+                if (send) {
+                    if (endpoint.isNotBlank()) {
+                        app.tiviate.data.SportsReportDelivery.relay(endpoint, secret, text)
+                        status = t("Sports report accepted by mail relay") + " · " + path
+                    } else {
+                        val opened = app.tiviate.data.SportsReportDelivery.email(context, recipient, text)
+                        status = (if (opened) t("Choose a mail app and confirm sending") else t("No mail app available")) + " · " + path
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) {
+                status = saved?.let { t("Mail delivery failed") + " · " + it }
+                    ?: t("Could not export sports report. Open Sports and try again.")
+            } finally { busy = false }
+        }
+    }
+    ActionButton(t("Sports matching diagnostics"), { expanded = !expanded }, tag = "sports_report_expand")
+    if (expanded) {
+        Caption(t("Includes TV guide titles and matching reasons from existing caches. No additional sports requests. Review the report before sharing."))
+        TvTextField(t("Report email"), email, { email = it }, tag = "sports_report_email")
+        TvTextField(t("Private mail relay URL (optional)"), relay, { relay = it }, tag = "sports_report_relay", hint = "https://…/sports-report")
+        if (relay.isNotBlank()) {
+            TvTextField(t("Mail relay token"), token, { token = it }, tag = "sports_report_token", password = true)
+            Caption(t("The private relay sends to its server-configured recipient. Without a relay, a mail app is required."))
+        }
+        ActionButton(t("Save sports report"), { export(false) }, tag = "sports_report_save")
+        ActionButton(t("Send sports report by email"), { export(true) }, tag = "sports_report_send")
+        status?.let { Caption(it) }
+    }
+}
+
+@Composable
 private fun SportsSection() {
     val graph = LocalGraph.current
     val scope = rememberCoroutineScope()
@@ -1191,6 +1253,7 @@ private fun SportsSection() {
             update { it.copy(sportsFutureDays = listOf(1, 3, 7, 14).after(it.sportsFutureDays)) }
         }
         Caption(t("Prepared cards are saved on this device. TV schedules and archive playback still depend on your guide and provider."))
+        SportsReportRows()
         ToggleRow(t("Scores and fixtures from the internet"), settings.sportsScores, { update { it.copy(sportsScores = !it.sportsScores) } }, tag = "setting_sports_scores")
         Caption(t("Downloads public scores and schedules for the selected leagues while Tiviate is in use, including outside Sports. Providers see your IP address and requested leagues and dates, not your channels or playlists."))
         Caption(t("On phones, Sports is at the top of Search, so scores load there too."))

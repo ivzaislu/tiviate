@@ -54,7 +54,8 @@ internal class SportsFinder(private val db: TiviateDatabase, private val clock: 
      */
     suspend fun catalogue(playlistId: Long, now: Long, stamps: List<app.tiviate.data.db.SportsChannelStamp>,
         idle: suspend () -> Unit, publish: suspend (List<SportsGame>) -> Unit,
-        pastDays: Int = 7, futureDays: Int = 7): List<SportsGame> = withContext(Dispatchers.Default) {
+        pastDays: Int = 7, futureDays: Int = 7,
+        onExcluded: ((ProgrammeEntity, List<Long>) -> Unit)? = null): List<SportsGame> = withContext(Dispatchers.Default) {
         val first = quickOnAir(playlistId, now)
         if (first.isNotEmpty()) publish(first)
         val floor = SportsCalendar.start(now, -pastDays.coerceIn(1, 14))
@@ -85,7 +86,12 @@ internal class SportsFinder(private val db: TiviateDatabase, private val clock: 
                 val hits = rows.filter { p ->
                     val category = p.category
                     val isSport = category != null && categories.getOrPut(category) { SportsDetector.isSportCategory(category.split(SEP)) }
-                    if (sports || isSport) SportsDetector.verdict(p.title, category?.split(SEP).orEmpty()) != SportsDetector.Verdict.NO else false
+                    if (!sports && !isSport) false else {
+                        val verdict = SportsDetector.verdict(p.title, category?.split(SEP).orEmpty())
+                        if (verdict == SportsDetector.Verdict.NO && onExcluded != null && SportsDetector.isNonMatchProgramme(p.title))
+                            onExcluded(p, byRef[p.epgRef].orEmpty().map { it.id }.take(64))
+                        verdict != SportsDetector.Verdict.NO
+                    }
                 }
                 if (hits.isNotEmpty()) {
                     val ids = hits.map { it.epgRef }.distinct().flatMap { byRef[it].orEmpty() }.map { it.id }.distinct()
