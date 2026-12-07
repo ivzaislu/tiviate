@@ -233,7 +233,7 @@ fun SportsScreen() {
         if (!event.timeValid || event.startMs <= System.currentTimeMillis() || event.board?.game?.allDay == true) return
         scope.launch {
             val set = Reminders.toggle(context, graph.settings, c, event.board?.let(::gameName) ?: event.name, event.startMs)
-            toast = if (set) tf("Reminder set for %s", formatTime(event.startMs)) else t("Reminder cancelled")
+            toast = if (set) tf("Reminder set for %s", android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(event.startMs))) else t("Reminder cancelled")
         }
     }
     fun action(event: EventTile, c: ChannelEntity) {
@@ -390,6 +390,7 @@ private fun SportsCaption(text: String, modifier: Modifier = Modifier) {
     Text(text, modifier, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
 }
 
+@Composable
 private fun eventStatus(event: EventTile, hidden: Boolean): String {
     val game = event.board?.game
     return when (event.state) {
