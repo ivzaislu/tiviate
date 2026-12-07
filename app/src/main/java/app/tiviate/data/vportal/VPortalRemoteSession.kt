@@ -16,8 +16,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Browsing is transient; only an explicit selection may materialize a title for the existing
- * details/player APIs. No eviction or catalogue reconciliation runs here. Not yet wired to UI.
+ * Browsing and previews are transient. Only a user action requiring durable state materializes
+ * a title. No eviction or catalogue reconciliation runs here.
  */
 internal class VPortalRemoteSession(
     private val db: TiviateDatabase,
@@ -32,7 +32,7 @@ internal class VPortalRemoteSession(
 
     override suspend fun clearCache() = cache.clear()
 
-    override suspend fun select(entry: VodCatalogEntry.Title): RemoteVodSelection = withContext(Dispatchers.IO) {
+    override suspend fun select(entry: VodCatalogEntry.Title, persist: Boolean): RemoteVodSelection = withContext(Dispatchers.IO) {
         require(client.owns(entry)) { "Catalogue title belongs to another source" }
         db.withTransaction {
             val p = db.playlists().get(playlist.id)
@@ -48,14 +48,14 @@ internal class VPortalRemoteSession(
             require(membership == null || hash.matches(membership)) { "Invalid catalogue membership" }
             val aliases = entry.aliases.filter { hash.matches(it) }.take(8)
             when (entry.kind) {
-                VodCatalogKind.MOVIE -> selectMovie(p, entry, membership, aliases)
-                VodCatalogKind.SERIES -> selectSeries(p, entry, membership, aliases)
+                VodCatalogKind.MOVIE -> selectMovie(p, entry, membership, aliases, persist)
+                VodCatalogKind.SERIES -> selectSeries(p, entry, membership, aliases, persist)
             }
         }
     }
 
     private suspend fun selectMovie(p: PlaylistEntity, e: VodCatalogEntry.Title, membership: String?,
-                                    aliases: List<String>): RemoteVodSelection {
+                                    aliases: List<String>, persist: Boolean): RemoteVodSelection {
         val dao = db.vod()
         if (membership != null) {
             val exact = dao.remoteMovieMembership(p.id, membership)
@@ -80,12 +80,12 @@ internal class VPortalRemoteSession(
             "mp4", null, Int.MAX_VALUE, System.currentTimeMillis(),
             portalId = VPortalIdentity.encode(membership, aliases.toSet()), portalCommand = e.locator,
             portalPlot = e.plot, portalGenre = e.metadata["genre"], portalYear = e.metadata["year"])
-        if (dao.insertRemoteMovie(row) == -1L) return RemoteVodSelection.Unresolved.RESERVED_KEY
+        if (persist && dao.insertRemoteMovie(row) == -1L) return RemoteVodSelection.Unresolved.RESERVED_KEY
         return RemoteVodSelection.Movie(row)
     }
 
     private suspend fun selectSeries(p: PlaylistEntity, e: VodCatalogEntry.Title, membership: String?,
-                                     aliases: List<String>): RemoteVodSelection {
+                                     aliases: List<String>, persist: Boolean): RemoteVodSelection {
         val dao = db.vod()
         if (membership != null) {
             val exact = dao.remoteSeriesMembership(p.id, membership)
@@ -109,7 +109,7 @@ internal class VPortalRemoteSession(
             e.metadata["genre"], e.metadata["year"], Int.MAX_VALUE, System.currentTimeMillis(),
             castNames = e.metadata["actors"], director = e.metadata["director"],
             portalId = VPortalIdentity.encode(membership, aliases.toSet()), portalCommand = e.locator)
-        if (dao.insertRemoteSeries(row) == -1L) return RemoteVodSelection.Unresolved.RESERVED_KEY
+        if (persist && dao.insertRemoteSeries(row) == -1L) return RemoteVodSelection.Unresolved.RESERVED_KEY
         return RemoteVodSelection.Series(row)
     }
 }

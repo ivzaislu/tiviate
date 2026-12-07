@@ -513,8 +513,15 @@ class VPortalSyncTest {
         assertEquals(2, h.server.requestCount)
         val titles = page.entries.filterIsInstance<VodCatalogEntry.Title>()
         assertEquals(0, h.db.vod().libraryCount(p.id).first())
-        val movie = (remote.select(titles[0]) as app.tiviate.data.catalog.RemoteVodSelection.Movie).row
-        val series = (remote.select(titles[2]) as app.tiviate.data.catalog.RemoteVodSelection.Series).row
+        val previewMovie = remote.select(titles[0], persist = false) as app.tiviate.data.catalog.RemoteVodSelection.Movie
+        val previewSeries = remote.select(titles[2], persist = false) as app.tiviate.data.catalog.RemoteVodSelection.Series
+        assertEquals(0, h.db.vod().libraryCount(p.id).first())
+        val movie = (h.repo().persistRemoteVod(app.tiviate.data.catalog.RemoteTitleHandle(remote, titles[0], previewMovie))
+            as app.tiviate.data.catalog.RemoteVodSelection.Movie).row
+        val series = (h.repo().persistRemoteVod(app.tiviate.data.catalog.RemoteTitleHandle(remote, titles[2], previewSeries))
+            as app.tiviate.data.catalog.RemoteVodSelection.Series).row
+        assertEquals(previewMovie.row.streamId, movie.streamId)
+        assertEquals(previewSeries.row.seriesId, series.seriesId)
         assertEquals(2, h.db.vod().libraryCount(p.id).first())
         val key = "movie:${movie.streamId}"
         h.db.vod().addMark(app.tiviate.data.db.VodMarkEntity(p.id, key, 1, 10))

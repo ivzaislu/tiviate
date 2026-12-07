@@ -29,7 +29,7 @@ internal class StalkerRemoteSession(
     override fun sortedCursor(cursor: app.tiviate.data.catalog.VodCatalogCursor, sort: String) = source.sortedCursor(cursor, sort)
     override suspend fun clearCache() = cache.clear()
 
-    override suspend fun select(entry: VodCatalogEntry.Title): RemoteVodSelection = withContext(Dispatchers.IO) {
+    override suspend fun select(entry: VodCatalogEntry.Title, persist: Boolean): RemoteVodSelection = withContext(Dispatchers.IO) {
         require(source.owns(entry)) { "Catalogue title belongs to another source" }
         db.withTransaction {
             val p = db.playlists().get(playlist.id)
@@ -58,7 +58,7 @@ internal class StalkerRemoteSession(
                     entry.metadata["rating"], entry.metadata["genre"], entry.metadata["year"], Int.MAX_VALUE, stamp,
                     portalId = opaque, portalCommand = command, portalLegacy = legacy,
                     portalEpisodes = locator.optString("episodes"))
-                if (dao.insertRemoteSeries(row) == -1L) RemoteVodSelection.Unresolved.RESERVED_KEY
+                if (persist && dao.insertRemoteSeries(row) == -1L) RemoteVodSelection.Unresolved.RESERVED_KEY
                 else RemoteVodSelection.Series(row)
             } else {
                 val old = dao.movie(p.id, id)
@@ -71,7 +71,7 @@ internal class StalkerRemoteSession(
                 val row = MovieEntity(p.id, id, entry.title, entry.categoryPath, entry.poster, entry.metadata["rating"],
                     extension, null, Int.MAX_VALUE, stamp, opaque, command, entry.plot,
                     entry.metadata["genre"], entry.metadata["year"])
-                if (dao.insertRemoteMovie(row) == -1L) RemoteVodSelection.Unresolved.RESERVED_KEY
+                if (persist && dao.insertRemoteMovie(row) == -1L) RemoteVodSelection.Unresolved.RESERVED_KEY
                 else RemoteVodSelection.Movie(row)
             }
         }

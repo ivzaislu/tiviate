@@ -295,6 +295,8 @@ interface VodDao {
     @Query("DELETE FROM vod_mark WHERE playlistId = :playlistId AND itemKey = :itemKey AND kind = :kind") suspend fun removeMark(playlistId: Long, itemKey: String, kind: Int)
     @Query("SELECT COUNT(*) > 0 FROM vod_mark WHERE playlistId = :playlistId AND itemKey = :itemKey AND kind = :kind") fun isMarked(playlistId: Long, itemKey: String, kind: Int): Flow<Boolean>
     @Query("SELECT * FROM vod_mark WHERE playlistId = :playlistId AND kind = :kind ORDER BY addedAt DESC") fun marks(playlistId: Long, kind: Int): Flow<List<VodMarkEntity>>
+    @Query("SELECT itemKey FROM vod_mark WHERE playlistId = :playlistId AND kind = :kind")
+    suspend fun markKeys(playlistId: Long, kind: Int): List<String>
     @Query("SELECT * FROM title_pref WHERE playlistId = :playlistId AND titleKey = :titleKey") suspend fun pref(playlistId: Long, titleKey: String): TitlePrefEntity?
     @Query("SELECT * FROM title_pref WHERE playlistId = :playlistId") fun prefs(playlistId: Long): Flow<List<TitlePrefEntity>>
     @Upsert suspend fun savePref(p: TitlePrefEntity)

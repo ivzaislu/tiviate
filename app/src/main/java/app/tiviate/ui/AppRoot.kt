@@ -248,8 +248,8 @@ fun AppRoot() {
                 Screen.SeriesLibrary -> androidx.compose.runtime.key(true) { app.tiviate.ui.library.LibraryScreen(seriesTab = true) }
                 is Screen.Person -> app.tiviate.ui.library.PersonScreen(screen.playlistId, screen.personId)
                 is Screen.LibraryAll -> app.tiviate.ui.library.LibraryAllScreen(screen.series, screen.category, screen.all, screen.newest, screen.playlistId)
-                is Screen.MovieDetails -> app.tiviate.ui.library.MovieDetailsScreen(screen.playlistId, screen.streamId)
-                is Screen.SeriesDetails -> app.tiviate.ui.library.SeriesDetailsScreen(screen.playlistId, screen.seriesId)
+                is Screen.MovieDetails -> app.tiviate.ui.library.MovieDetailsScreen(screen.playlistId, screen.streamId, screen.remote)
+                is Screen.SeriesDetails -> app.tiviate.ui.library.SeriesDetailsScreen(screen.playlistId, screen.seriesId, screen.remote)
                 is Screen.VodPlayer -> app.tiviate.ui.library.VodPlayerScreen(screen.item)
                 Screen.Recordings -> app.tiviate.ui.library.RecordingsScreen()
                 Screen.MultiView -> app.tiviate.ui.player.MultiViewScreen()

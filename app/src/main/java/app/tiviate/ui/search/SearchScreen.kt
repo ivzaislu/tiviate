@@ -462,18 +462,18 @@ fun SearchScreen(sports: Boolean = false) {
                                 return graph.db.vod().marks(playlistId, app.tiviate.data.LibraryRepository.HIDDEN_GROUP).first().none { it.itemKey.startsWith(prefix) }
                             }
                             if (!allowed()) return@launch
-                            val selected = graph.playlists.selectRemoteVod(session, entry)
+                            val selected = graph.playlists.previewRemoteVod(session, entry)
+                            val handle = app.tiviate.data.catalog.RemoteTitleHandle(session, entry, selected)
                             if (!allowed()) return@launch
                             when (selected) {
                                 is app.tiviate.data.catalog.RemoteVodSelection.Movie -> {
                                     if (searchSettings.searchHistoryOn) graph.settings.update { it.copy(recentSearches = app.tiviate.data.rememberSearch(it.recentSearches, query)) }
-                                    nav.push(Screen.MovieDetails(selected.row.playlistId, selected.row.streamId))
+                                    nav.push(Screen.MovieDetails(selected.row.playlistId, selected.row.streamId, handle))
                                 }
                                 is app.tiviate.data.catalog.RemoteVodSelection.Series -> {
                                     if (searchSettings.searchHistoryOn) graph.settings.update { it.copy(recentSearches = app.tiviate.data.rememberSearch(it.recentSearches, query)) }
-                                    nav.push(Screen.SeriesDetails(selected.row.playlistId, selected.row.seriesId))
+                                    nav.push(Screen.SeriesDetails(selected.row.playlistId, selected.row.seriesId, handle))
                                 }
-                                null -> toast = "Synchronization busy. Try again."
                                 else -> toast = "Title identity could not be matched safely. Open it in its category or local library."
                             }
                         } catch (e: kotlinx.coroutines.CancellationException) { throw e }

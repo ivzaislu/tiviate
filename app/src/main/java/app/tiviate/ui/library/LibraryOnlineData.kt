@@ -120,24 +120,31 @@ internal fun rememberOpenOnlineTitle(): (OnlineTitle, Boolean) -> Unit {
             busy = true
             scope.launch {
                 try {
-                    when (val selected = graph.playlists.selectRemoteVod(card.session, card.title)) {
+                    val selected = graph.playlists.previewRemoteVod(card.session, card.title)
+                    val handle = RemoteTitleHandle(card.session, card.title, selected)
+                    when (selected) {
                         is RemoteVodSelection.Movie -> {
                             val row = selected.row
                             if (play) {
+                                val saved = graph.playlists.persistRemoteVod(handle) as? RemoteVodSelection.Movie
+                                    ?: throw SyncException("Title could not be matched safely. Try again.")
                                 val p = graph.playlists.get(row.playlistId) ?: return@launch
                                 val pos = graph.db.vod().progress(row.playlistId, LibraryRepository.movieKey(row.streamId))
                                     ?.takeIf { !it.finished }?.positionMs ?: 0
-                                nav.push(Screen.VodPlayer(graph.library.moviePlay(p, row, pos)))
-                            } else nav.push(Screen.MovieDetails(row.playlistId, row.streamId))
+                                nav.push(Screen.VodPlayer(graph.library.moviePlay(p, saved.row, pos)))
+                            } else nav.push(Screen.MovieDetails(row.playlistId, row.streamId, handle))
                         }
                         is RemoteVodSelection.Series -> {
                             val row = selected.row
                             if (play) {
                                 val p = graph.playlists.get(row.playlistId) ?: return@launch
                                 val next = graph.library.seriesPlay(p, row)
-                                if (next != null) nav.push(Screen.VodPlayer(next))
-                                else nav.push(Screen.SeriesDetails(row.playlistId, row.seriesId))
-                            } else nav.push(Screen.SeriesDetails(row.playlistId, row.seriesId))
+                                if (next != null) {
+                                    if (graph.playlists.persistRemoteVod(handle) !is RemoteVodSelection.Series)
+                                        throw SyncException("Title could not be matched safely. Try again.")
+                                    nav.push(Screen.VodPlayer(next))
+                                } else nav.push(Screen.SeriesDetails(row.playlistId, row.seriesId, handle))
+                            } else nav.push(Screen.SeriesDetails(row.playlistId, row.seriesId, handle))
                         }
                         else -> android.widget.Toast.makeText(context, "Title could not be matched safely. Try again.", android.widget.Toast.LENGTH_SHORT).show()
                     }

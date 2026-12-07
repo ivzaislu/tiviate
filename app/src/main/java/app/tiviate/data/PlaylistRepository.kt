@@ -7,6 +7,12 @@ import app.tiviate.core.xtream.XtreamCredentials
 import app.tiviate.core.xtream.XtreamJson
 import app.tiviate.core.xtream.XtreamUrls
 import app.tiviate.core.xtream.xtreamCredentialsFromM3uUrl
+import app.tiviate.data.catalog.RemoteTitleHandle
+import app.tiviate.data.catalog.RemoteVodSelection
+import app.tiviate.data.catalog.RemoteVodSession
+import app.tiviate.data.catalog.VodCatalogEntry
+import app.tiviate.data.catalog.VodCatalogKind
+import app.tiviate.data.catalog.sameTitle
 import app.tiviate.data.db.EpgOrigin
 import app.tiviate.data.db.EpgSourceEntity
 import app.tiviate.data.db.PlaylistEntity
@@ -352,13 +358,31 @@ class PlaylistRepository(
             app.tiviate.data.catalog.VodCategorySnapshotStore(db).read(playlistId)
         }
 
-    /** Serialize remote selected-title materialization with full import and playlist deletion. */
-    internal suspend fun selectRemoteVod(
-        session: app.tiviate.data.catalog.RemoteVodSession,
-        entry: app.tiviate.data.catalog.VodCatalogEntry.Title,
-    ): app.tiviate.data.catalog.RemoteVodSelection? {
+    /** Read-only title identity resolution. The screen retains the handle only on its back stack. */
+    internal suspend fun previewRemoteVod(session: RemoteVodSession, entry: VodCatalogEntry.Title): RemoteVodSelection =
+        session.select(entry, persist = false)
+
+    /** Serialize durable materialization with imports, edits and deletion; recheck identity at action time. */
+    internal suspend fun persistRemoteVod(handle: RemoteTitleHandle): RemoteVodSelection? {
         if (!syncLock.tryLock()) return null
-        try { return session.select(entry) } finally { syncLock.unlock() }
+        try {
+            return db.withTransaction {
+                val current = handle.session.select(handle.entry, persist = false)
+                if (!handle.selection.sameTitle(current)) return@withTransaction null
+                val playlistId = when (current) {
+                    is RemoteVodSelection.Movie -> current.row.playlistId
+                    is RemoteVodSelection.Series -> current.row.playlistId
+                    else -> return@withTransaction null
+                }
+                val prefix = if (handle.entry.kind == VodCatalogKind.SERIES) "scat:" else "mcat:"
+                val hidden = db.vod().markKeys(playlistId, LibraryRepository.HIDDEN_GROUP)
+                    .filter { it.startsWith(prefix) }.map { it.removePrefix(prefix) }
+                val path = handle.entry.categoryPath
+                if (hidden.any { path == null || path == it || path.startsWith("$it / ") })
+                    return@withTransaction null
+                handle.session.select(handle.entry, persist = true).takeIf { current.sameTitle(it) }
+            }
+        } finally { syncLock.unlock() }
     }
 
     /** Caller holds syncLock. No full import fallback; preserve the last summary on failure. */

@@ -32,8 +32,8 @@ sealed interface Screen {
     /** Someone from a title's cast (TMDB). */
     data class Person(val playlistId: Long, val personId: Long) : Screen
     data class LibraryAll(val series: Boolean, val category: String?, val all: Boolean, val newest: Boolean = false, val playlistId: Long? = null) : Screen
-    data class MovieDetails(val playlistId: Long, val streamId: Long) : Screen
-    data class SeriesDetails(val playlistId: Long, val seriesId: Long) : Screen
+    data class MovieDetails(val playlistId: Long, val streamId: Long, val remote: app.tiviate.data.catalog.RemoteTitleHandle? = null) : Screen
+    data class SeriesDetails(val playlistId: Long, val seriesId: Long, val remote: app.tiviate.data.catalog.RemoteTitleHandle? = null) : Screen
     data class VodPlayer(val item: app.tiviate.data.VodPlay) : Screen
     data object Recordings : Screen
     /** Up to four channels at once. */

@@ -104,7 +104,7 @@ class RemoteVodPagingSourceTest {
                 return VodCatalogPage(listOf(entry), 1, null, true)
             }
             override suspend fun clearCache() {}
-            override suspend fun select(entry: VodCatalogEntry.Title): RemoteVodSelection =
+            override suspend fun select(entry: VodCatalogEntry.Title, persist: Boolean): RemoteVodSelection =
                 error("Browsing must not materialize")
         }
         val first = Session()

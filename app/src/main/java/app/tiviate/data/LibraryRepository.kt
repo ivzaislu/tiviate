@@ -95,13 +95,16 @@ class LibraryRepository(private val db: TiviateDatabase, private val http: OkHtt
     }
 
     /** Throws when the provider can't be reached (the page then offers to try again). */
-    suspend fun seriesInfo(p: PlaylistEntity, seriesId: Long, client: OkHttpClient = http): XtreamSeriesInfo = withContext(Dispatchers.IO) {
+    suspend fun seriesInfo(p: PlaylistEntity, seriesId: Long, client: OkHttpClient = http,
+                           transient: SeriesEntity? = null): XtreamSeriesInfo = withContext(Dispatchers.IO) {
         if (p.type == PlaylistType.VPORTAL) {
-            val series = requireNotNull(db.vod().seriesItem(p.id, seriesId))
+            val series = transient?.also { require(it.playlistId == p.id && it.seriesId == seriesId) }
+                ?: requireNotNull(db.vod().seriesItem(p.id, seriesId))
             return@withContext VPortalLibrary(client).seriesInfo(p, series)
         }
         if (p.type == PlaylistType.STALKER) {
-            val series = requireNotNull(db.vod().seriesItem(p.id, seriesId))
+            val series = transient?.also { require(it.playlistId == p.id && it.seriesId == seriesId) }
+                ?: requireNotNull(db.vod().seriesItem(p.id, seriesId))
             return@withContext StalkerLibrary(stalker).seriesInfo(p, series)
         }
         client.getOrThrow(XtreamUrls.api(creds(p), "get_series_info") + "&series_id=$seriesId", p.userAgent, "Series").use { XtreamVodJson.seriesInfo(it.body.source()) }
@@ -148,7 +151,7 @@ class LibraryRepository(private val db: TiviateDatabase, private val http: OkHtt
 
     /** What "Watch now" plays for a series: where the viewer stopped, the episode after a finished one, or the first. */
     suspend fun seriesPlay(p: PlaylistEntity, s: app.tiviate.data.db.SeriesEntity): VodPlay? {
-        val episodes = seriesInfo(p, s.seriesId).episodes.sortedWith(compareBy({ it.season }, { it.episode }))
+        val episodes = seriesInfo(p, s.seriesId, transient = s).episodes.sortedWith(compareBy({ it.season }, { it.episode }))
         if (episodes.isEmpty()) return null
         val last = db.vod().lastProgressOfSeries(p.id, s.seriesId)
         val i = last?.let { l -> episodes.indexOfFirst { episodeKey(it.id) == l.itemKey } } ?: -1

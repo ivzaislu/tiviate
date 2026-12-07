@@ -151,7 +151,20 @@ class StalkerLibrarySyncTest {
         val seriesCategory = native.root().entries.filterIsInstance<app.tiviate.data.catalog.VodCatalogEntry.Category>().single()
         val show = native.page(seriesCategory.cursor).entries.filterIsInstance<app.tiviate.data.catalog.VodCatalogEntry.Title>().single()
         assertEquals(0, h.db.vod().libraryCount(p.id).first())
-        val movieRow = (vod.select(movie) as app.tiviate.data.catalog.RemoteVodSelection.Movie).row
+        val preview = vod.select(movie, persist = false) as app.tiviate.data.catalog.RemoteVodSelection.Movie
+        val previewLegacy = (vod.select(legacy, persist = false) as app.tiviate.data.catalog.RemoteVodSelection.Series).row
+        val previewNative = (native.select(show, persist = false) as app.tiviate.data.catalog.RemoteVodSelection.Series).row
+        assertEquals(listOf(1, 2), library.seriesInfo(p, previewLegacy.seriesId, transient = previewLegacy).episodes.map { it.episode })
+        assertEquals(3, library.seriesInfo(p, previewNative.seriesId, transient = previewNative).episodes.single().episode)
+        assertEquals(0, h.db.vod().libraryCount(p.id).first())
+        assertNull(h.db.vod().pref(p.id, "series:${previewLegacy.seriesId}"))
+        val handle = app.tiviate.data.catalog.RemoteTitleHandle(vod, movie, preview)
+        h.db.vod().addMark(app.tiviate.data.db.VodMarkEntity(p.id, "mcat:Films", app.tiviate.data.LibraryRepository.HIDDEN_GROUP, 1))
+        assertNull(h.repo().persistRemoteVod(handle))
+        assertEquals(0, h.db.vod().libraryCount(p.id).first())
+        h.db.vod().removeMark(p.id, "mcat:Films", app.tiviate.data.LibraryRepository.HIDDEN_GROUP)
+        val movieRow = (h.repo().persistRemoteVod(handle) as app.tiviate.data.catalog.RemoteVodSelection.Movie).row
+        assertEquals(preview.row.streamId, movieRow.streamId)
         val legacyRow = (vod.select(legacy) as app.tiviate.data.catalog.RemoteVodSelection.Series).row
         val seriesRow = (native.select(show) as app.tiviate.data.catalog.RemoteVodSelection.Series).row
         assertEquals(StalkerLibrary.stableId("movie", "film-a"), movieRow.streamId)

@@ -61,6 +61,8 @@ import androidx.compose.ui.text.style.TextAlign
 import app.tiviate.core.xtream.XtreamEpisode
 import app.tiviate.core.xtream.XtreamSeriesInfo
 import app.tiviate.data.LibraryRepository
+import app.tiviate.data.catalog.RemoteTitleHandle
+import app.tiviate.data.catalog.RemoteVodSelection
 import app.tiviate.data.db.MovieEntity
 import app.tiviate.data.db.PlaylistEntity
 import app.tiviate.data.db.SeriesEntity
@@ -85,14 +87,22 @@ import kotlinx.coroutines.launch
 
 /** A film: backdrop, details, Play / Resume, Trailer, My list and Favorite. */
 @Composable
-fun MovieDetailsScreen(playlistId: Long, streamId: Long) {
+fun MovieDetailsScreen(playlistId: Long, streamId: Long, remote: RemoteTitleHandle? = null) {
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
     val playlist by produceState<PlaylistEntity?>(null, playlistId) { value = graph.playlists.get(playlistId) }
-    val movie by produceState<MovieEntity?>(null, playlistId, streamId) { value = graph.db.vod().movie(playlistId, streamId) }
-    val details by produceState<XtreamDetails?>(null, playlist) { playlist?.let { value = graph.library.movieDetails(it, streamId) } }
+    val preview = (remote?.selection as? RemoteVodSelection.Movie)?.row
+    val movie by produceState<MovieEntity?>(null, playlistId, streamId, remote) {
+        value = preview ?: graph.db.vod().movie(playlistId, streamId)
+    }
+    val details by produceState<XtreamDetails?>(null, playlist, streamId, remote) {
+        if (preview != null) value = XtreamDetails(plot = preview.portalPlot, genre = preview.portalGenre,
+            year = preview.portalYear, rating = preview.rating)
+        else playlist?.let { value = graph.library.movieDetails(it, streamId) }
+    }
+    val action = rememberTitleAction(remote)
     val key = LibraryRepository.movieKey(streamId)
-    val progress by remember(playlistId) { graph.library.progressFor(playlistId, listOf(key)) }.collectAsStateWithLifecycle(emptyList())
+    val progress by remember(playlistId, key) { graph.library.progressFor(playlistId, listOf(key)) }.collectAsStateWithLifecycle(emptyList())
     val downloads by remember { graph.settings.screenSettings.map { it.downloads } }.collectAsStateWithLifecycle(false)
     val context = LocalContext.current
     val m = movie ?: return
@@ -115,14 +125,14 @@ fun MovieDetailsScreen(playlistId: Long, streamId: Long) {
         actions = { first ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (resumeAt != null) {
-                    ActionButton(tf("Resume from %s", clock(resumeAt)), { nav.push(Screen.VodPlayer(graph.library.moviePlay(p, m, resumeAt))) }, first, primary = true, tag = "movie_resume")
-                    ActionButton(t("From the start"), { nav.push(Screen.VodPlayer(graph.library.moviePlay(p, m, 0))) }, tag = "movie_play")
+                    ActionButton(tf("Resume from %s", clock(resumeAt)), { action { nav.push(Screen.VodPlayer(graph.library.moviePlay(p, (it as? RemoteVodSelection.Movie)?.row ?: m, resumeAt))) } }, first, primary = true, tag = "movie_resume")
+                    ActionButton(t("From the start"), { action { nav.push(Screen.VodPlayer(graph.library.moviePlay(p, (it as? RemoteVodSelection.Movie)?.row ?: m, 0))) } }, tag = "movie_play")
                 } else {
-                    ActionButton(t("Play"), { nav.push(Screen.VodPlayer(graph.library.moviePlay(p, m, 0))) }, first, primary = true, tag = "movie_play")
+                    ActionButton(t("Play"), { action { nav.push(Screen.VodPlayer(graph.library.moviePlay(p, (it as? RemoteVodSelection.Movie)?.row ?: m, 0))) } }, first, primary = true, tag = "movie_play")
                 }
-                if (downloads) ActionButton(t("Download"), { startDownload(context, graph, graph.library.moviePlay(p, m, 0)) }, tag = "movie_download")
+                if (downloads) ActionButton(t("Download"), { action { startDownload(context, graph, graph.library.moviePlay(p, (it as? RemoteVodSelection.Movie)?.row ?: m, 0)) } }, tag = "movie_download")
             }
-            ExtraButtons(playlistId, key, d.trailer, m.name)
+            ExtraButtons(playlistId, key, d.trailer, m.name, remote)
         },
     )
 }
@@ -135,21 +145,29 @@ private fun startDownload(context: android.content.Context, graph: app.tiviate.A
 
 /** A series: backdrop, details, Trailer / My list / Favorite, then its seasons and episodes (with where the viewer stopped). */
 @Composable
-fun SeriesDetailsScreen(playlistId: Long, seriesId: Long) {
+fun SeriesDetailsScreen(playlistId: Long, seriesId: Long, remote: RemoteTitleHandle? = null) {
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
     val playlist by produceState<PlaylistEntity?>(null, playlistId) { value = graph.playlists.get(playlistId) }
-    val series by produceState<SeriesEntity?>(null, playlistId, seriesId) { value = graph.db.vod().seriesItem(playlistId, seriesId) }
-    var info by remember { mutableStateOf<XtreamSeriesInfo?>(null) }
+    val preview = (remote?.selection as? RemoteVodSelection.Series)?.row
+    val series by produceState<SeriesEntity?>(null, playlistId, seriesId, remote) {
+        value = preview ?: graph.db.vod().seriesItem(playlistId, seriesId)
+    }
+    var info by remember(playlistId, seriesId, remote) { mutableStateOf<XtreamSeriesInfo?>(null) }
     var failed by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
-    LaunchedEffect(playlist, attempt) {
+    LaunchedEffect(playlist, seriesId, remote, attempt) {
         val p = playlist ?: return@LaunchedEffect
         failed = false
-        runCatching { graph.library.seriesInfo(p, seriesId) }.onSuccess { info = it }.onFailure { failed = true }
+        try { info = graph.library.seriesInfo(p, seriesId, transient = preview) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { failed = true }
     }
-    // Opening the page counts as having seen what's new ("New episodes" goes away).
-    LaunchedEffect(seriesId) { graph.library.markSeen(playlistId, seriesId) }
+    // Only an already stored series may update its seen flag; a preview must not reserve a new key.
+    LaunchedEffect(playlistId, seriesId, remote) {
+        if (remote == null || graph.db.vod().seriesItem(playlistId, seriesId) != null)
+            graph.library.markSeen(playlistId, seriesId)
+    }
     val episodes = info?.episodes.orEmpty()
     val keys = remember(episodes) { episodes.map { LibraryRepository.episodeKey(it.id) } }
     val progress by remember(playlistId, keys) { graph.library.progressFor(playlistId, keys) }.collectAsStateWithLifecycle(emptyList())
@@ -170,7 +188,7 @@ fun SeriesDetailsScreen(playlistId: Long, seriesId: Long) {
         plot = s.plot ?: d?.plot ?: tmdb?.overview,
         credits = credits(s.director ?: d?.director, s.castNames ?: d?.cast),
         actions = { first ->
-            ExtraButtons(playlistId, LibraryRepository.seriesKey(seriesId), s.trailer ?: d?.trailer, s.name)
+            ExtraButtons(playlistId, LibraryRepository.seriesKey(seriesId), s.trailer ?: d?.trailer, s.name, remote)
             when {
                 failed -> {
                     Text(t("The episodes couldn't be loaded."), style = TextStyle(color = Tokens.Danger, fontSize = Tokens.BodySize))
@@ -179,7 +197,7 @@ fun SeriesDetailsScreen(playlistId: Long, seriesId: Long) {
                 info == null -> Text(t("Loading episodes…"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
             }
         },
-        below = if (info == null) null else ({ first -> Episodes(p, s, episodes, seasons, progress, first) }),
+        below = if (info == null) null else ({ first -> Episodes(p, s, episodes, seasons, progress, first, remote) }),
     )
 }
 
@@ -218,25 +236,50 @@ private fun CastRow(cast: List<TmdbCast>, onPerson: (Long) -> Unit) {
 private fun credits(director: String?, cast: String?) =
     listOfNotNull(director?.let { tf("Director: %s", it) }, cast?.let { tf("Cast: %s", it) }).joinToString("\n")
 
-/** Trailer (when the provider has one), My list and Favorite. */
+/** Only actions requiring durable state materialize a remote title. A trailer remains read-only. */
 @Composable
-private fun ExtraButtons(playlistId: Long, itemKey: String, trailer: String?, title: String) {
+private fun rememberTitleAction(remote: RemoteTitleHandle?): (suspend (RemoteVodSelection?) -> Unit) -> Unit {
     val graph = LocalGraph.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var busy by remember(remote) { mutableStateOf(false) }
+    return { action ->
+        if (!busy) {
+            busy = true
+            scope.launch {
+                try {
+                    val saved = remote?.let { graph.playlists.persistRemoteVod(it) }
+                    if (remote != null && saved == null)
+                        android.widget.Toast.makeText(context, t("Title could not be opened."), android.widget.Toast.LENGTH_SHORT).show()
+                    else action(saved)
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) {
+                    android.widget.Toast.makeText(context, t("Title could not be opened."), android.widget.Toast.LENGTH_SHORT).show()
+                } finally { busy = false }
+            }
+        }
+    }
+}
+
+/** Trailer (when the provider has one), My list and Favorite. */
+@Composable
+private fun ExtraButtons(playlistId: Long, itemKey: String, trailer: String?, title: String, remote: RemoteTitleHandle? = null) {
+    val graph = LocalGraph.current
+    val context = LocalContext.current
+    val action = rememberTitleAction(remote)
     val onList by remember(playlistId, itemKey) { graph.library.isMarked(playlistId, itemKey, LibraryRepository.MY_LIST) }.collectAsStateWithLifecycle(false)
     val favorite by remember(playlistId, itemKey) { graph.library.isMarked(playlistId, itemKey, LibraryRepository.FAVORITE) }.collectAsStateWithLifecycle(false)
     LazyRow(Modifier.roomForFocus(), contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (trailer != null) item { ActionButton(t("Trailer"), { Trailer.open(context, trailer, title) }, tag = "details_trailer", icon = Icons.Rounded.Movie) }
         item {
             ActionButton(
-                if (onList) t("On my list") else t("My list"), { scope.launch { graph.library.toggleMark(playlistId, itemKey, LibraryRepository.MY_LIST) } },
+                if (onList) t("On my list") else t("My list"), { action { graph.library.toggleMark(playlistId, itemKey, LibraryRepository.MY_LIST) } },
                 tag = "details_mylist", icon = if (onList) Icons.Rounded.Check else Icons.Rounded.Add,
             )
         }
         item {
             ActionButton(
-                if (favorite) t("In favorites") else t("Favorite"), { scope.launch { graph.library.toggleMark(playlistId, itemKey, LibraryRepository.FAVORITE) } },
+                if (favorite) t("In favorites") else t("Favorite"), { action { graph.library.toggleMark(playlistId, itemKey, LibraryRepository.FAVORITE) } },
                 tag = "details_favorite", icon = if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
             )
         }
@@ -247,12 +290,14 @@ private fun ExtraButtons(playlistId: Long, itemKey: String, trailer: String?, ti
 @Composable
 private fun Episodes(
     p: PlaylistEntity, s: SeriesEntity, episodes: List<XtreamEpisode>, seasons: List<Int>, progress: List<WatchProgressEntity>, first: Modifier,
+    remote: RemoteTitleHandle? = null,
 ) {
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
     val tv = LocalFormFactor.current == FormFactor.TV
     val context = LocalContext.current
     val downloads by remember { graph.settings.screenSettings.map { it.downloads } }.collectAsStateWithLifecycle(false)
+    val action = rememberTitleAction(remote)
     val byKey = progress.associateBy { it.itemKey }
     var season by remember(seasons) {
         // Open on the season of the episode watched last, otherwise the first.
@@ -275,9 +320,9 @@ private fun Episodes(
                 val prog = byKey[LibraryRepository.episodeKey(e.id)]
                 val at = prog?.takeIf { !it.finished && it.positionMs > 0 }?.positionMs ?: 0
                 // Hold OK (a long press on phones) downloads it, when Settings → Recording allows downloads.
-                val download = if (downloads) { { startDownload(context, graph, graph.library.episodePlay(p, s.seriesId, s.name, e, s.cover, 0)) } } else null
+                val download = if (downloads) { { action { startDownload(context, graph, graph.library.episodePlay(p, s.seriesId, s.name, e, s.cover, 0)) } } } else null
                 EpisodeRow(e, prog, at, (if (i == 0) first else Modifier).focusRequester(requesters[i]).testTag("series_episode_$i"), download) {
-                    nav.push(Screen.VodPlayer(graph.library.episodePlay(p, s.seriesId, s.name, e, s.cover, at)))
+                    action { nav.push(Screen.VodPlayer(graph.library.episodePlay(p, s.seriesId, s.name, e, s.cover, at))) }
                 }
             }
         }
