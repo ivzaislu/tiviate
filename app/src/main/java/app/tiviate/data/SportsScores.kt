@@ -256,8 +256,12 @@ class SportsScores(
         val keys = (picked.flatMap { l -> dayDates.map { "${l.id}|$it" } } + followLeagues.flatMap { l -> allDates.map { "$l|$it" } })
             .distinct().filter { s.sportsMatchTv || !Leagues.matchTvOnly(it.substringBefore('|')) }
         val matchKeys = if (s.sportsMatchTv) keys.filter { MatchTvJson.supports(it.substringBefore('|')) } else emptyList()
-        if (!cachedOnly && matchKeys.isNotEmpty())
-            matchTv.refresh((dayDates + allDates.filter { follows.isNotEmpty() }).distinct(), maxRequests = 2, open = true)
+        if (!cachedOnly && matchKeys.isNotEmpty()) {
+            val mainDate = EspnDays.covering(now + day.offset * 24 * HOUR, now + day.offset * 24 * HOUR + 1).first()
+            val requested = (listOf(mainDate).filter { it in dayDates } + dayDates + allDates.filter { follows.isNotEmpty() }).distinct()
+            // A local TV day can straddle two Eastern days and three Moscow dates. Prioritize its main date.
+            matchTv.refresh(requested, maxRequests = 3, open = true)
+        }
         // Exactly one source per league/day; a missing/empty shared competition uses its original feed.
         // Match TV-only leagues are never sent to ESPN, even on failure.
         val supplied = matchKeys.mapNotNull { key ->

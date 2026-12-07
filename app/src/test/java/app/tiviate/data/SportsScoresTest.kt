@@ -100,6 +100,7 @@ class SportsScoresTest {
 
     @Test
     fun matchTvUsesOneDailyResponseForMultipleLeaguesAndFallsBack() = runBlocking {
+        zone = TimeZone.getTimeZone("America/New_York")
         scoresOn(Leagues.RPL, Leagues.KHL, Leagues.VHL)
         store.update { it.copy(sportsMatchTv = true) }
         matchTvAnswer = { date -> MockResponse().setBody(MatchTvScoresTest.body(date, if (date == "20261129") listOf(

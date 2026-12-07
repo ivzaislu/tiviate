@@ -11,7 +11,7 @@ class LeaguesTest {
 
     @Test
     fun everyLeagueHasAUniqueIdAndAGroup() {
-        val groups = setOf("Football", "US sports", "Cricket", "Motorsport", "Fighting", "Tennis", "Rugby", "Golf", "Hockey")
+        val groups = setOf("Football", "US sports", "Cricket", "Motorsport", "Fighting", "Tennis", "Rugby", "Golf", "Hockey", "Basketball")
         assertEquals(Leagues.ALL.size, Leagues.ALL.map { it.id }.toSet().size)
         for (league in Leagues.ALL) {
             assertTrue(league.id, league.group in groups)
@@ -34,6 +34,7 @@ class LeaguesTest {
         for (country in listOf("RU", "DE", "US", "")) {
             assertFalse(Leagues.RPL in Leagues.defaults(country))
             assertFalse(Leagues.KHL in Leagues.defaults(country))
+            assertTrue(Leagues.defaults(country).none(Leagues::matchTvOnly))
         }
     }
 

@@ -368,7 +368,7 @@ fun SportsScreen() {
         }
     }
     // Rendering of the schedule never waits for artwork. Retain the latest events if a refresh is being decorated.
-    val all = remember(rawEvents, decorated, artworkEnabled, directory, history, guideLeagues) {
+    val all = remember(rawEvents, decorated, artworkEnabled, directory, history, guideLeagues, settings.sportsMatchTv) {
         if (!artworkEnabled) rawEvents else {
             val art = decorated.associateBy { it.key }
             rawEvents.map { event ->
@@ -377,7 +377,9 @@ fun SportsScreen() {
                     val artLeague = d?.guideArt?.league
                     val valid = d?.name == event.name && artLeague != null && artLeague == guideLeagues[event.key] &&
                         (directory.containsKey(artLeague) || history.containsKey(artLeague))
-                    event.copy(guideArt = d?.guideArt?.takeIf { valid }, leagueLogo = guideLeagues[event.key]?.let { directory[it]?.logoUrl })
+                    val guideArt = d?.guideArt?.takeIf { valid && (settings.sportsMatchTv ||
+                        listOf(it.first, it.second).none { side -> side.id?.startsWith("matchtv:") == true || side.logoUrl?.contains("sportbox.ru/") == true }) }
+                    event.copy(guideArt = guideArt, leagueLogo = guideLeagues[event.key]?.let { directory[it]?.logoUrl })
                 }
                 else {
                     val g = event.board.game
