@@ -186,6 +186,24 @@ internal class SportsCardsRepository(
         var lastEarlyDirectoryAt = 0L
         var lastPartialBoardAt = 0L
         val initialized = HashSet<String>()
+        suspend fun earlyChampionat(s: AppSettings, scope: SportsCardsState, network: Boolean) {
+            if (!key.scores || !key.championat) return
+            val now = System.currentTimeMillis()
+            val open = catalog.screenOpen
+            // One provider refresh at most; all three resident dates use its parsed cache.
+            for (offset in listOf(0, -1, 1)) {
+                val page = SportsCalendar.day(scope.date, offset)
+                val old = mutable.value?.takeIf { same(it, scope) }?.pages?.get(page)
+                val board = scores.earlyChampionatBoard(pid, offset, open, refresh = network && offset == 0) ?: continue
+                val guide = withContext(Dispatchers.Default) { dayGuide(now, scope, offset, s) }
+                val data = withContext(Dispatchers.Default) {
+                    builder.build(s, offset, false, guide, board, directory, history, true, false)
+                }
+                // Keep stable finished and future results through incomplete refreshes.
+                // retainPublic excludes old LIVE events and expired scheduled events.
+                publish(scope, page, retainPublic(data, old, now), snapshot.complete, old)
+            }
+        }
         suspend fun earlyArtwork(s: AppSettings, scope: SportsCardsState, network: Boolean) {
             if (!key.artwork) return
             val page = mutable.value?.takeIf { same(it, scope) }?.pages?.get(scope.date) ?: return
@@ -218,7 +236,8 @@ internal class SportsCardsRepository(
                 lastEarlyDirectoryAt = 0L; lastPartialBoardAt = 0L
             }
             if (initial) {
-                val retained = mutable.value?.takeIf { same(it, scope) }
+                val previous = mutable.value?.takeIf { it.key == scope.key && it.date == scope.date }
+                val retained = previous?.takeIf { same(it, scope) }
                 mutable.value = retained ?: scope
                 if (snapshot.complete) {
                     diskLock.withLock { store.prune(scope) }
@@ -232,11 +251,14 @@ internal class SportsCardsRepository(
                 for (offset in listOf(0, -1, 1)) {
                     val page = SportsCalendar.day(scope.date, offset)
                     if (page in initialized) continue
+                    val board = if (key.scores && key.championat)
+                        scores.earlyChampionatBoard(pid, offset, catalog.screenOpen) else null
                     val data = withContext(Dispatchers.Default) {
-                        builder.build(s, offset, false, dayGuide(now, scope, offset, s), null,
+                        builder.build(s, offset, false, dayGuide(now, scope, offset, s), board,
                             emptyMap(), emptyMap(), s.sportsScores, false)
                     }
-                    val saved = if (snapshot.complete && key.scores) read(scope, page, publicFallback = true) else null
+                    val saved = previous?.pages?.get(page) ?: if (snapshot.complete && key.scores)
+                        read(scope, page, publicFallback = true) else null
                     publish(scope, page, retainPublic(data, saved, now), snapshot.complete)
                     initialized += page
                 }
@@ -250,6 +272,10 @@ internal class SportsCardsRepository(
                 }
                 // Today is already visible. Enrich it before touching history, far dates or
                 // broad scoreboards. A partial guide is enough to recognize its competitions.
+                if (key.championat && key.scores && (catalog.screenOpen || !syncBusy())) {
+                    earlyChampionat(s, scope, network = true)
+                    lastPartialBoardAt = System.currentTimeMillis()
+                }
                 if (key.artwork) {
                     earlyArtwork(s, scope, network = false)
                     earlyArtwork(s, scope, network = true)
@@ -268,7 +294,9 @@ internal class SportsCardsRepository(
                 // Prepare the remaining EPG day pages in bounded portions before slow API rotation.
                 // Valid persisted pages are reused, without constructing their cards again.
                 for (offset in offsets.filter { it !in -1..1 }) {
-                    while (syncBusy()) delay(1_000)
+                    // Do not block early score publication on a new playlist sync. The
+                    // regular rotation fills remaining pages once the database is idle.
+                    if (syncBusy()) break
                     val page = SportsCalendar.day(scope.date, offset)
                     if (page !in resident(scope) && diskLock.withLock { store.hasCurrentPage(scope, page) }) {
                         initialized += page
@@ -292,11 +320,16 @@ internal class SportsCardsRepository(
                 val now = System.currentTimeMillis()
                 val open = catalog.screenOpen
                 try {
-                    if (key.artwork && now - lastEarlyDirectoryAt >= (if (open) 5_000L else 30_000L)) {
+                    if (key.championat && key.scores && (open || !syncBusy()) &&
+                        now - lastPartialBoardAt >= (if (open) 30_000L else 60_000L)) {
+                        earlyChampionat(s, scope, network = true)
+                        lastPartialBoardAt = System.currentTimeMillis()
+                    }
+                    if (key.artwork && now - lastEarlyDirectoryAt >= (if (open) 30_000L else 60_000L)) {
                         earlyArtwork(s, scope, network = true)
                         lastEarlyDirectoryAt = System.currentTimeMillis()
                     }
-                    if (!syncBusy() && key.scores && now - lastPartialBoardAt >= (if (open) 30_000L else 60_000L)) {
+                    if (!key.championat && !syncBusy() && key.scores && now - lastPartialBoardAt >= (if (open) 30_000L else 60_000L)) {
                         val guide = withContext(Dispatchers.Default) { dayGuide(now, scope, 0, s) }
                         val old = mutable.value?.pages?.get(scope.date)
                         val priority = old?.let { sportsStartupLeagues(it.events) }.orEmpty()
@@ -314,7 +347,12 @@ internal class SportsCardsRepository(
             }
             if (syncBusy()) {
                 // Even a complete cached index may coexist with a long-running playlist sync.
-                if (catalog.screenOpen && key.artwork && System.currentTimeMillis() - lastEarlyDirectoryAt >= 15_000) {
+                if (catalog.screenOpen && key.championat && key.scores &&
+                    System.currentTimeMillis() - lastPartialBoardAt >= 30_000L) {
+                    earlyChampionat(s, scope, network = true)
+                    lastPartialBoardAt = System.currentTimeMillis()
+                }
+                if (catalog.screenOpen && key.artwork && System.currentTimeMillis() - lastEarlyDirectoryAt >= 30_000L) {
                     earlyArtwork(s, scope, network = true)
                     lastEarlyDirectoryAt = System.currentTimeMillis()
                 }

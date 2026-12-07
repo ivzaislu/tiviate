@@ -62,6 +62,11 @@ class ChampionatScoresTest {
             assertTrue(scores.refresh(listOf(day), true, day))
             assertEquals("/2026-12-07", server.takeRequest().path)
             assertNull(scores.games("soccer/esp.1", day, true))
+            val local = java.util.TimeZone.getTimeZone("Europe/Berlin")
+            val from = SportsCalendar.start(now, 0, local)
+            val to = SportsCalendar.start(now, 1, local)
+            assertEquals(GameState.LIVE, scores.cachedWindow(from, to, true, true).single().state)
+            assertEquals(1, server.requestCount)
             now += 5_000L
             assertTrue(scores.refresh(listOf(day), true, day))
             assertEquals("/2026-12-08", server.takeRequest().path)

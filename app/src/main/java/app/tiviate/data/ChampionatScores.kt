@@ -256,6 +256,29 @@ internal class ChampionatScores(private val http: OkHttpClient, private val cloc
         } }.distinctBy { it.id }
         return out.takeIf { it.isNotEmpty() || allowEmpty }
     }
+    /** Partial local-day view for the early card producer. An absent neighbouring date
+     * must not hide valid already downloaded matches. Never claims full coverage.
+     */
+    fun cachedWindow(from: Long, to: Long, open: Boolean, includeLive: Boolean): List<Game> {
+        val now = clock()
+        val first = SportsCalendar.date(if (includeLive) minOf(from, now - 8 * 3_600_000L) else from, ChampionatJson.moscow)
+        val last = SportsCalendar.date(to - 1, ChampionatJson.moscow)
+        val days = generateSequence(first) { SportsCalendar.day(it, 1) }.take(4).takeWhile { it <= last }
+        val liveLimit = if (open) 2 * 60_000L else 5 * 60_000L
+        return days.mapNotNull(::entry).flatMap { e ->
+            val age = now - e.at
+            e.day.games.asSequence().filter { g ->
+                val live = g.state == GameState.LIVE && active(g, now) && age in 0 until liveLimit
+                (g.startMs in from until to || includeLive && live) &&
+                    when (g.state) {
+                        GameState.LIVE -> live
+                        GameState.PRE -> g.startMs >= now - 2 * 60_000L && age in 0 until 30 * 60_000L
+                        GameState.POST -> age in 0 until 6 * 3_600_000L
+                    }
+            }
+        }.distinctBy { it.id }.toList()
+    }
+
     fun artwork(ids: List<String>): Map<String, LeagueArtwork> {
         val today = SportsCalendar.date(clock(), ChampionatJson.moscow)
         (-1..1).forEach { entry(SportsCalendar.day(today, it)) }

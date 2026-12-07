@@ -445,6 +445,48 @@ class SportsScores(
         )
     }
 
+    /** Lightweight early path: no ESPN requests, no EPG queries or history scan.
+     * The current partial guide is enough to match channels; public fixtures may be shown
+     * without a channel until the complete catalogue is ready.
+     */
+    internal suspend fun earlyChampionatBoard(playlistId: Long, day: Int, open: Boolean, refresh: Boolean = false): SportsBoard? =
+        withContext(Dispatchers.IO) {
+            val s = settings.settings.first()
+            if (!s.sportsScores || !s.sportsChampionat || s.activePlaylistId != playlistId) return@withContext null
+            lock.withLock {
+                val now = clock()
+                val tz = zone()
+                val from = SportsCalendar.start(now, day, tz)
+                val to = SportsCalendar.start(now, day + 1, tz)
+                if (refresh) {
+                    val dates = EspnDays.covering(if (day == 0) minOf(from, now - 8 * HOUR) else from, to)
+                    championat.refresh(dates, open, SportsCalendar.date(from + (to - from) / 2, ChampionatJson.moscow))
+                }
+                val ids = leagues(s, country())
+                val follows = followed(s)
+                val games = championat.cachedWindow(from, to, open, includeLive = day == 0)
+                    .filter { it.league in ids || follows.any { f -> f.league == it.league } }
+                    .sortedWith(ORDER)
+                val channels = matchCatalogue(playlistId, games.filter {
+                    it.timeValid && (it.state == GameState.LIVE || it.state == GameState.PRE)
+                }, now, s.sportsBestQuality)
+                fun card(g: Game): BoardGame {
+                    val followedIds = listOfNotNull(g.home, g.away).filter { side ->
+                        follows.any { followsSide(it, g.league, side) }
+                    }.mapNotNullTo(LinkedHashSet()) { it.id }
+                    val date = SportsCalendar.start(g.startMs, 0, tz) + 12 * HOUR
+                    return BoardGame(g, league(g), channels[g.id].orEmpty(), followedIds, date)
+                }
+                val cards = games.map(::card)
+                val rows = cards.filter { it.game.league in ids }.groupBy { it.league }.map { it.key to it.value }
+                SportsDiagnostics.info("Championat early board day=" + SportsCalendar.date(from, tz) +
+                    " cards=" + cards.size + " linked=" + cards.count { it.channels.isNotEmpty() } + " refresh=$refresh")
+                SportsBoard(cards.filter { it.followed.isNotEmpty() }, rows, false,
+                    channels.values.flatten().filter { it.seen == Seen.SURE }.mapNotNullTo(HashSet()) { it.programme?.id },
+                    pending = true)
+            }
+        }
+
     @Volatile internal var catalogueSnapshot: SportsCatalogSnapshot? = null
     private data class CatalogueMatchKey(val id: String, val league: String, val start: Long, val state: GameState,
         val title: String, val home: List<String>, val away: List<String>, val quality: Boolean, val minute: Long)
