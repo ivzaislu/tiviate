@@ -84,8 +84,13 @@ class SportsTest {
         rule.waitForIdle()
         rule.onNodeWithTag("sports_now_0").assertIsFocused()
         Remote.ok()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("sports_event_page") }
+        rule.onNodeWithTag("sports_detail_watch").activate()
         rule.waitUntil(5_000) { graph.player.current.value?.name == "Beacon Sports" }
         assertTrue("Sports stays open", rule.onAllNodesWithTagExists("sports_screen"))
+        Remote.back()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("sports_grid") && !rule.onAllNodesWithTagExists("sports_event_page") }
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("sports_now_0").assertIsFocused() }.isSuccess }
         Remote.back()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("guide_screen") && !rule.onAllNodesWithTagExists("sports_screen") }
     }
@@ -100,10 +105,12 @@ class SportsTest {
         rule.waitUntil(10_000) { rule.onAllNodesWithTagExists("sports_now_0") && rule.textExists("Beacon Sports Show") }
         rule.waitForIdle()
         Remote.ok()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("sports_event_page") }
+        rule.onNodeWithTag("sports_detail_watch").activate()
         rule.waitUntil(5_000) { graph.player.current.value?.name == "Beacon Sports" }
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("search_video_channel") }
         rule.waitForIdle()
-        Remote.ok()
+        rule.onNodeWithTag("sports_detail_watch").activate()
         rule.waitUntil(5_000) { !rule.onAllNodesWithTagExists("sports_screen") && !rule.onAllNodesWithTagExists("guide_screen") && rule.onAllNodesWithTagExists("player_screen") }
     }
 
@@ -128,12 +135,13 @@ class SportsTest {
         rule.waitForIdle()
         rule.onNodeWithTag("sports_game_9001").assertIsFocused()
         Remote.ok()
-        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("sports_channels") && rule.textExists("MAYBE · Aurora News") }
-        rule.onNodeWithTag("choice_SHOWING IT · Beacon Sports").activate()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("sports_event_page") && rule.textExists("MAYBE · Aurora News") }
+        rule.onNodeWithTag("sports_detail_channel_0").activate()
         rule.waitUntil(5_000) { graph.player.current.value?.name == "Beacon Sports" }
         assertTrue("Sports stays open", rule.onAllNodesWithTagExists("sports_screen"))
-        // Hold OK on the game: following its home side adds it to My teams.
-        rule.waitUntil(3_000) { !rule.onAllNodesWithTagExists("sports_channels") }
+        // Back returns to the original card; Hold OK still opens its actions.
+        Remote.back()
+        rule.waitUntil(3_000) { !rule.onAllNodesWithTagExists("sports_event_page") }
         rule.waitForIdle()
         rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("sports_game_9001").assertIsFocused() }.isSuccess } // back on the card
         Remote.longOk()
@@ -162,6 +170,22 @@ class SportsTest {
         rule.waitUntil(5_000) { rule.textExists("12'") }
     }
 
+    @Test
+    fun filtersDoNotShowOtherSportsAndBackRestoresTheEvent() {
+        runBlocking { graph.settings.update { it.copy(sportsScores = true, sportsLeagues = setOf("soccer/eng.1")) } }
+        openSports()
+        rule.waitUntil(10_000) { rule.onAllNodesWithTagExists("sports_game_9001") }
+        rule.onNodeWithTag("sports_filter_hockey").activate()
+        rule.waitUntil(5_000) { !rule.onAllNodesWithTagExists("sports_game_9001") }
+        rule.onNodeWithTag("sports_filter_soccer").activate()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("sports_game_9001") }
+        rule.onNodeWithTag("sports_game_9001").activate()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("sports_event_page") }
+        Remote.back()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("sports_game_9001") }
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("sports_game_9001").assertIsFocused() }.isSuccess }
+    }
+
     /** 0.7.4 (imd-tv idea): hold OK → Game details shows the line-ups and the league table. */
     @Test
     fun aGamesPageShowsLineUpsAndTheTable() {
@@ -173,6 +197,13 @@ class SportsTest {
         Remote.longOk()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("sports_game_menu") && rule.textExists("Game details") }
         rule.onNodeWithTag("choice_Game details", useUnmergedTree = true).activate()
-        rule.waitUntil(10_000) { rule.textExists("Line-ups") && rule.textExists("David Raya") && rule.textExists("1. Arsenal") }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("sports_event_page") }
+        rule.onNodeWithTag("sports_detail_tab_line-ups").activate()
+        rule.waitUntil(10_000) { rule.textExists("David Raya") }
+        rule.onNodeWithTag("sports_detail_tab_table").activate()
+        rule.waitUntil(10_000) { rule.textExists("1. Arsenal") }
+        Remote.back()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("sports_game_9001") }
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("sports_game_9001").assertIsFocused() }.isSuccess }
     }
 }

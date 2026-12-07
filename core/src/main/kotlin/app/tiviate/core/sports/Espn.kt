@@ -16,7 +16,7 @@ import okio.BufferedSource
 enum class GameState { PRE, LIVE, POST }
 
 /** A team, or a fighter (no [id]). [names] are the ways the feed writes it, for finding it in guides. */
-data class Side(val id: String?, val name: String, val short: String, val names: List<String>, val score: String?, val winner: Boolean)
+data class Side(val id: String?, val name: String, val short: String, val names: List<String>, val score: String?, val winner: Boolean, val logoUrl: String? = null)
 
 /**
  * A game, a race session, a fight card or a tennis tournament. [status] is the feed's own text once started ("34'",
@@ -185,6 +185,7 @@ object EspnJson {
         var display: String? = null
         var short: String? = null
         var nick: String? = null
+        var logo: String? = null
         obj(r) { n ->
             when (n) {
                 "homeAway" -> at = string(r)
@@ -196,6 +197,7 @@ object EspnJson {
                         "displayName" -> display = string(r)
                         "shortDisplayName" -> short = string(r)
                         "name" -> nick = string(r)
+                        "logo" -> logo = string(r)
                         else -> return@obj false
                     }
                     true
@@ -205,7 +207,7 @@ object EspnJson {
             true
         }
         val name = display ?: short ?: nick ?: return null
-        return Side(id, name, short ?: name, listOfNotNull(display, short, nick).distinct(), score, winner) to at
+        return Side(id, name, short ?: name, listOfNotNull(display, short, nick).distinct(), score, winner, logo?.takeIf { it.startsWith("https://") }) to at
     }
 
     /** A string, or an object's `displayValue`. */

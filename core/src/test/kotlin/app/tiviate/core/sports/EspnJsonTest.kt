@@ -49,6 +49,17 @@ class EspnJsonTest {
     }
 
     @Test
+    fun teamArtworkUsesOnlyHttpsUrlsFromTheScoreboard() {
+        val json = """{"events":[{"id":"logo","date":"2026-11-29T16:30Z","name":"A v B",
+            "competitions":[{"status":{"type":{"state":"pre"}},"competitors":[
+            {"homeAway":"home","team":{"id":"a","displayName":"A","logo":"https://a.espncdn.com/team.png"}},
+            {"homeAway":"away","team":{"id":"b","displayName":"B","logo":"http://example.test/team.png"}}]}]}]}"""
+        val g = EspnJson.games(Buffer().writeUtf8(json), "soccer/eng.1", ms("2026-11-29T14:00:00Z")).single()
+        assertEquals("https://a.espncdn.com/team.png", g.home?.logoUrl)
+        assertNull(g.away?.logoUrl)
+    }
+
+    @Test
     fun aLiveGameKeepsTheFeedsClockAndAFinishedOneItsWinner() {
         val (live, final) = games("nfl_live", "football/nfl", now = "2026-11-29T18:50:00Z")
         assertEquals(GameState.LIVE, live.state)

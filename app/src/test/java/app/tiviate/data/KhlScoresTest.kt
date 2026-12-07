@@ -31,7 +31,7 @@ class KhlScoresTest {
 
     private fun event(state: String = "in_progress", score: String = "2:1", start: Long = now) =
         JSONObject("""{"id":42,"khl_id":123,"type_id":24,"stage_id":370,"start_at":$start,"game_state_key":"$state",
-            "team_a":{"id":1,"khl_id":100,"name":"СКА","location":"Санкт-Петербург"},
+            "team_a":{"id":1,"khl_id":100,"name":"СКА","location":"Санкт-Петербург","image":"https://example.test/ska.png"},
             "team_b":{"id":2,"khl_id":200,"name":"ЦСКА","location":"Москва"},"score":"$score"}""")
 
     @Test fun stageAndBoundedDayAreRequestedOnceAndScoresAreRead() {
@@ -44,6 +44,7 @@ class KhlScoresTest {
         assertEquals("khl:123", first.id)
         assertEquals(GameState.LIVE, first.state)
         assertEquals("2", first.home!!.score)
+        assertEquals("https://example.test/ska.png", first.home?.logoUrl)
         assertEquals("1", first.away!!.score)
         val second = client.fetch("20261129", now + 60_000).single()
         assertEquals(first.id, second.id)

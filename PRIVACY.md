@@ -10,6 +10,10 @@ the current stage and date-bounded game metadata from `khl.api.webcaster.pro`. T
 requested dates. No playlist, channel, account, device identifier, video access or betting information is sent to it.
 These integrations are for evaluation only; public availability is not a license to redistribute the provider's data.
 
+When internet sports scores are enabled, the Sports screen may load team emblems from HTTPS image URLs supplied by
+the selected sports service. Those image hosts see the IP address and requested image; playlist details are not sent.
+Sports artwork is loaded for visible cards only, with memory caching and disk image caching disabled.
+
 ## Reports to the developer
 
 To help fix bugs, you can send a report from **Settings → About → Send a report to the developer**, or after Tiviate

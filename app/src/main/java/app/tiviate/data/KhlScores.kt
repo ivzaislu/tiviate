@@ -109,7 +109,8 @@ internal class KhlScores(private val http: OkHttpClient) {
                 val names = listOfNotNull(qualified, city?.takeIf { !qualified.contains(it, true) }?.let { "$qualified $it" }).distinct()
                 val a = value?.toIntOrNull()
                 val b = opponent?.toIntOrNull()
-                return Side(id, qualified, qualified, names, value, state == GameState.POST && a != null && b != null && a > b)
+                return Side(id, qualified, qualified, names, value, state == GameState.POST && a != null && b != null && a > b,
+                    team.optString("image").takeIf { it.startsWith("https://") })
             }
             val home = side(event.getJSONObject("team_a"), homeScore, awayScore)
             val away = side(event.getJSONObject("team_b"), awayScore, homeScore)

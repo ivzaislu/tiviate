@@ -252,7 +252,7 @@ fun AppRoot() {
                 Screen.Player -> if (phoneLayout && portrait) app.tiviate.ui.phone.PhoneHome() else PlayerScreen()
                 Screen.Guide -> if (phoneLayout) app.tiviate.ui.phone.PhoneGuide() else GuideScreen()
                 Screen.Search -> screenState.SaveableStateProvider(nav.currentEntry.id) { SearchScreen() }
-                Screen.Sports -> SearchScreen(sports = true)
+                Screen.Sports -> screenState.SaveableStateProvider(nav.currentEntry.id) { app.tiviate.ui.search.SportsScreen() }
                 is Screen.ManageChannels -> app.tiviate.ui.organise.ManageChannelsScreen(screen.playlistId, screen.category, screen.reorder)
                 is Screen.ManageGroups -> app.tiviate.ui.organise.ManageGroupsScreen(screen.playlistId)
                 is Screen.ManageLibraryGroups -> app.tiviate.ui.organise.ManageLibraryGroupsScreen(screen.playlistId, screen.series)
