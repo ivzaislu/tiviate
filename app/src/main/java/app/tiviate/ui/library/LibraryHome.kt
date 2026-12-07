@@ -200,7 +200,7 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
                     // TV already has All in the left-hand category drawer. Keep the touch-device shortcut.
                     if (!tv) Chip(t(if (home) "All" else "Home"), !home, "library_view_all") { home = !home }
                     if (!phone) {
-                        Box(Modifier.width(240.dp)) { SearchField(query) { query = it } }
+                        Box(Modifier.width(if (tv) 150.dp else 240.dp)) { SearchField(query) { query = it } }
                     }
                 }
                 if (phone) SearchField(query) { query = it }
