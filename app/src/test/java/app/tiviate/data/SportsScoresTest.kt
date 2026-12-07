@@ -123,6 +123,39 @@ class SportsScoresTest {
     }
 
     @Test
+    fun aggregateSoccerReusesOneDayAcrossLeagueRows() = runBlocking {
+        zone = TimeZone.getTimeZone("America/New_York")
+        val ids = listOf("soccer/eng.1", "soccer/esp.1", "soccer/ger.1", "soccer/ita.1", "soccer/fra.1",
+            "soccer/ned.1", "soccer/bel.1", "soccer/por.1", "soccer/eng.2", "soccer/ger.2", "soccer/esp.2", "soccer/ita.2")
+        scoresOn(*ids.toTypedArray())
+        fun withLeague(json: String, slug: String): String = org.json.JSONObject(json)
+            .put("links", org.json.JSONArray().put(org.json.JSONObject().put("href", "https://www.espn.com/soccer/team-stats/_/gameId/1/league/$slug"))).toString()
+        answers["soccer/all|20261129"] = day(
+            withLeague(event("a", now - 15 * MIN, ARSENAL, CHELSEA, state = "in"), "eng.1"),
+            withLeague(event("b", now - 15 * MIN, Team("11", "Real Madrid"), Team("12", "Barcelona"), state = "in"), "esp.1"))
+        val board = scores.board(null, SportsDay.TODAY, progressive = true)!!
+        assertEquals(1, asked.count { it == "soccer/all|20261129" })
+        assertFalse(asked.contains("soccer/eng.1|20261129"))
+        assertFalse(asked.contains("soccer/esp.1|20261129"))
+        assertTrue(board.leagues.any { it.first.id == "soccer/eng.1" })
+        assertTrue(board.leagues.any { it.first.id == "soccer/esp.1" })
+        assertEquals(2, board.leagues.flatMap { it.second }.count { it.game.id in setOf("a", "b") })
+    }
+
+    @Test
+    fun allLeaguesSelectionDoesNotChangeExistingManualChoice() = runBlocking {
+        store.update { it.copy(sportsLeagues = setOf("soccer/eng.1"), sportsAllLeagues = true) }
+        val s = store.settings.first()
+        val picked = SportsScores.leagues(s, "GB")
+        assertTrue("volleyball/mens-college-volleyball" in picked)
+        assertTrue("basketball/wnba" in picked)
+        assertFalse(Leagues.VHL in picked)
+        assertEquals(setOf("soccer/eng.1"), SportsScores.leagues(s.copy(sportsAllLeagues = false), "GB"))
+        assertNull(scores.board(null, SportsDay.TODAY))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
     fun nothingIsAskedWhileScoresAreOff() = runBlocking {
         store.update { it.copy(sportsLeagues = setOf("soccer/eng.1"), sportsTeams = setOf("soccer/eng.1\u001F359\u001FArsenal")) }
         assertNull(scores.board(null, SportsDay.TODAY))

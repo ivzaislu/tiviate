@@ -103,8 +103,14 @@ object GameMatcher {
         "hockey" to words("hockey", "nhl", "khl", "хоккей", "кхл"),
         "baseball" to words("baseball", "beisbol", "mlb"),
         "cricket" to words("cricket"),
-        "rugby" to words("rugby"),
-        "handball" to words("handball", "balonmano"),
+        "rugby" to words("rugby", "регби"),
+        "rugby-league" to words("rugby", "rugby league", "регби"),
+        "australian-football" to words("australian football", "afl", "австралийский футбол"),
+        "field-hockey" to words("field hockey", "хоккей на траве"),
+        "volleyball" to words("volleyball", "волейбол"),
+        "water-polo" to words("water polo", "водное поло"),
+        "lacrosse" to words("lacrosse", "лакросс"),
+        "handball" to words("handball", "balonmano", "гандбол"),
     )
     /** Not part of an event's own name ("Etihad Airways Abu Dhabi Grand Prix" → etihad, dhabi). */
     private val GENERIC = setOf(

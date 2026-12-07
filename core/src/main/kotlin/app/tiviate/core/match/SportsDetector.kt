@@ -18,10 +18,14 @@ object SportsDetector {
         "deporte", "deportes", "esporte", "esportes", "desporto", "spor", "спорт", "футбол", "хоккей", "رياضة",
         "cricket", "tennis", "rugby", "hockey", "basketball", "baseball", "nfl", "nba", "nhl", "mlb", "motorsport", "motorsports",
         "f1", "motogp", "boxing", "mma", "ufc", "wrestling", "golf", "cycling", "darts", "snooker",
+        "volleyball", "water polo", "field hockey", "lacrosse", "australian football", "handball", "biathlon", "skiing",
+        "волейбол", "водное поло", "хоккей на траве", "лакросс", "регби", "баскетбол", "теннис", "бейсбол",
+        "гандбол", "биатлон", "лыжи", "велоспорт", "бокс", "автоспорт", "гольф", "крикет",
     )
     private val LEAGUES = words(
         "nfl", "nba", "nhl", "mlb", "ufc", "f1", "formula 1", "motogp", "darts", "premier league", "laliga", "la liga",
         "serie a", "bundesliga", "ligue 1", "champions league", "ipl", "кхл", "khl", "рпл", "российская премьер лига",
+        "вхл", "мхл", "жхл", "wnba", "pwhl", "cfl", "afl", "nll", "pll", "bellator", "pfl", "indycar", "nascar",
     )
     private val FILMS = words("film", "films", "movie", "movies", "cinema", "serie", "series", "фильм", "сериал")
     private val SERIE_A = fold("serie a")

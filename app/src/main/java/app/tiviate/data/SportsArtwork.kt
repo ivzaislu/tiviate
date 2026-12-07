@@ -54,9 +54,17 @@ internal object SportsArtwork {
         "soccer/usa.1" to listOf("млс"),
         "hockey/nhl" to listOf("нхл"),
     )
-    private val hints = Leagues.ALL.filter { !it.event && it.id != Leagues.CRICKET_INTL }.flatMap { league ->
+    @Volatile private var hintSource: List<app.tiviate.core.sports.League>? = null
+    @Volatile private var hintsCache = emptyList<Pair<String, String>>()
+    @Synchronized private fun hints(): List<Pair<String, String>> {
+        val source = Leagues.ALL
+        if (hintSource === source) return hintsCache
+        hintsCache = source.filter { !it.event && it.id != Leagues.CRICKET_INTL }.flatMap { league ->
         (league.words + extraHints[league.id].orEmpty()).map(::fold).filter { it.length >= 3 }.distinct()
             .map { league.id to " $it " }
+        }
+        hintSource = source
+        return hintsCache
     }
     private val prefixBoundary = Regex("[.:]\\s+")
     private val suffixBoundary = Regex("[.,;:]\\s+|\\s+\\(")
@@ -77,7 +85,7 @@ internal object SportsArtwork {
 
     fun league(title: String, category: String?): String? {
         val text = " " + fold(title + " " + category.orEmpty()) + " "
-        val matches = hints.filter { it.second in text }
+        val matches = hints().filter { it.second in text }
         // Do not mistake "2. Bundesliga" for Bundesliga or a nested name for another league.
         val specific = matches.filter { m -> matches.none { n -> n.first != m.first && m.second in n.second && n.second.length > m.second.length } }
         return specific.map { it.first }.distinct().singleOrNull()
@@ -231,13 +239,13 @@ internal class SportsArtworkDirectory(private val http: OkHttpClient, private va
     private var endpointKey = ""
     @Volatile private var published = emptyMap<String, LeagueArtwork>()
     suspend fun load(ids: List<String>, cachedOnly: Boolean = false): Map<String, LeagueArtwork> = withContext(Dispatchers.IO) {
-        if (cachedOnly) return@withContext ids.distinct().take(24).mapNotNull { id ->
+        if (cachedOnly) return@withContext ids.distinct().take(96).mapNotNull { id ->
             (published[id] ?: disk?.readDirectory(id)?.second)?.let { id to it }
         }.toMap()
         lock.withLock {
             val endpoints = SportsEndpoints.espn + "|" + SportsEndpoints.khl
             if (endpointKey != endpoints) { cache.clear(); published = emptyMap(); endpointKey = endpoints }
-            val requested = ids.distinct().take(24)
+            val requested = ids.distinct().take(96)
             val now = clock()
             for (id in requested) if (cache[id] == null) disk?.readDirectory(id)?.let { (at, value) ->
                 cache[id] = Entry(at, value, true)
@@ -258,7 +266,7 @@ internal class SportsArtworkDirectory(private val http: OkHttpClient, private va
                     }
                 }
             }
-            while (cache.size > 24) cache.remove(cache.keys.first())
+            while (cache.size > 96) cache.remove(cache.keys.first())
             published = cache.mapNotNull { (id, entry) -> entry.value?.let { id to it } }.toMap()
             requested.mapNotNull { id -> cache[id]?.value?.let { id to it } }.toMap()
         }

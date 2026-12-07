@@ -62,3 +62,10 @@ while the app is in the foreground even when the Sports page is closed, only wit
 The archive uses the existing playlist and player, never a sports-data provider's video links.
 
 An optional experimental Match TV / Sportbox source (off by default) requests only Moscow-calendar dates from its public match centre. Its parsed match data, Russian team names and public CDN artwork share the bounded seven-day sports cache. No video or betting links, TV guide names, channel data, or playlist credentials are requested or saved. The viewer can disable this source separately. ESPN and KHL remain fallbacks for shared competitions; Match TV-only leagues are never requested from ESPN.
+
+The extended ESPN competition catalogue uses a bundled offline seed of public per-sport league identifiers
+and refreshes the public catalogue in small batches when sports internet data is enabled. In all-leagues mode,
+aggregate scoreboards are used only for events with a confirmed league identifier. Remaining league/date requests
+are bounded and prioritized by local guide relevance. Only public IDs and dates are sent. Parsed results are stored
+in the existing bounded sports cache; the guide remains local. This option is off by default and existing
+individual league choices are preserved.

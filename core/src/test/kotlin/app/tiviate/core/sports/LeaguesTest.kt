@@ -11,7 +11,7 @@ class LeaguesTest {
 
     @Test
     fun everyLeagueHasAUniqueIdAndAGroup() {
-        val groups = setOf("Football", "US sports", "Cricket", "Motorsport", "Fighting", "Tennis", "Rugby", "Golf", "Hockey", "Basketball")
+        val groups = setOf("Football", "US sports", "Cricket", "Motorsport", "Fighting", "Tennis", "Rugby", "Golf", "Hockey", "Basketball", "Baseball", "American football", "Australian football", "Field hockey", "Lacrosse", "Volleyball", "Water polo", "Rugby league")
         assertEquals(Leagues.ALL.size, Leagues.ALL.map { it.id }.toSet().size)
         for (league in Leagues.ALL) {
             assertTrue(league.id, league.group in groups)
@@ -25,6 +25,19 @@ class LeaguesTest {
         assertEquals(300, Leagues.byId("mma/ufc")!!.lateMin)
         assertEquals("&groups=80", Leagues.byId("football/college-football")!!.query)
         assertEquals(Leagues.CRICKET_INTL, Leagues.byId(Leagues.CRICKET_INTL)?.id)
+    }
+
+    @Test
+    fun verifiedCatalogueHasAllDiscoveredSportsAndIds() {
+        assertEquals(17, EspnCatalogue.sports.size)
+        assertEquals(360, EspnCatalogue.seed.size)
+        assertTrue(EspnCatalogue.seed.all { Leagues.byId(it) != null })
+        assertTrue(Leagues.byId("basketball/wnba") != null)
+        assertTrue(Leagues.byId("volleyball/womens-college-volleyball") != null)
+        assertTrue(Leagues.byId("water-polo/mens-college-water-polo") != null)
+        assertNull(EspnCatalogue.league("soccer/../../foo"))
+        assertNull(EspnCatalogue.league("soccer/all"))
+        assertTrue(EspnCatalogue.seed.filterNot { it in Leagues.originalIds }.none { it in Leagues.defaults("DE") })
     }
 
     @Test

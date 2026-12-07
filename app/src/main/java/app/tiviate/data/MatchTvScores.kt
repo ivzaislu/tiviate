@@ -66,8 +66,8 @@ internal object MatchTvJson {
             "HOCKEY" -> when (n) {
                 "фонбет чемпионат кхл", "чемпионат кхл", "кхл" -> Leagues.KHL
                 "нхл" -> "hockey/nhl"
-                "вхл", "олимпбет чемпионат вхл" -> Leagues.VHL
-                "олимпбет чемпионат мхл", "мхл" -> Leagues.MHL
+                "вхл", "олимпбет чемпионат вхл", "olimpbet чемпионат вхл" -> Leagues.VHL
+                "олимпбет чемпионат мхл", "olimpbet чемпионат мхл", "мхл" -> Leagues.MHL
                 "жхл" -> Leagues.WHL
                 else -> null
             }

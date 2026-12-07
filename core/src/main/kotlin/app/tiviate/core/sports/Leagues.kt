@@ -39,7 +39,7 @@ object Leagues {
         "Sri Lanka", "West Indies", "Zimbabwe",
     )
 
-    val ALL: List<League> = listOf(
+    private val BUILTIN: List<League> = listOf(
         football("soccer/eng.1", "Premier League", null, "premier league", "epl"),
         football("soccer/uefa.champions", "Champions League", null, "champions league", "ucl"),
         football("soccer/uefa.europa", "Europa League", setOf("GB", "IE", "ES", "IT", "DE", "FR", "PT", "NL"), "europa league"),
@@ -136,9 +136,24 @@ object Leagues {
         golf("golf/liv", "LIV Golf", listOf("liv golf"), emptyList()),
     )
 
-    private val BY_ID = ALL.associateBy { it.id }
+    private data class Catalogue(val all: List<League>, val byId: Map<String, League>)
+    private fun catalogue(extra: Collection<League>): Catalogue {
+        val all = (BUILTIN + extra).distinctBy { it.id }
+        return Catalogue(all, all.associateBy { it.id })
+    }
+    @Volatile private var catalogue = catalogue(EspnCatalogue.seed.mapNotNull(EspnCatalogue::league))
+    val ALL: List<League> get() = catalogue.all
+    val originalIds: Set<String> = BUILTIN.mapTo(HashSet()) { it.id }
+    fun byId(id: String): League? = catalogue.byId[id]
 
-    fun byId(id: String): League? = BY_ID[id]
+    /** Discovery is additive; never remove a saved choice because a catalogue request is incomplete. */
+    @Synchronized fun registerEspn(ids: Collection<String>): Boolean {
+        val added = ids.asSequence().filter { it !in catalogue.byId }.mapNotNull(EspnCatalogue::league)
+            .take((1000 - catalogue.all.size).coerceAtLeast(0)).toList()
+        if (added.isEmpty()) return false
+        catalogue = catalogue(catalogue.all + added)
+        return true
+    }
 
     /** The leagues on by default for [country], an ISO code as `Locale.getDefault().country` gives it ("" when unknown). */
     fun defaults(country: String): Set<String> = ALL.filter { it.onIn == null || country in it.onIn }.mapTo(LinkedHashSet()) { it.id }

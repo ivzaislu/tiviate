@@ -1206,13 +1206,42 @@ private fun SportsSection() {
         }
         if (settings.sportsScores || artwork) {
             Heading(t("Leagues"))
+            val revision by graph.scores.catalogueRevision.collectAsStateWithLifecycle()
             val picked = app.tiviate.data.SportsScores.leagues(settings, country)
-            app.tiviate.core.sports.Leagues.ALL.filter { settings.sportsMatchTv || !app.tiviate.core.sports.Leagues.matchTvOnly(it.id) }.groupBy { it.group }.forEach { (group, leagues) ->
-                Caption(t(group))
-                leagues.forEach { l ->
-                    ToggleRow(t(l.name), l.id in picked, {
-                        update { s -> app.tiviate.data.SportsScores.leagues(s, country).let { now -> s.copy(sportsLeagues = if (l.id in now) now - l.id else now + l.id) } }
-                    }, tag = "setting_league_${l.id}")
+            val catalogue = remember(revision, settings.sportsMatchTv) {
+                app.tiviate.core.sports.Leagues.ALL.filter { settings.sportsMatchTv || !app.tiviate.core.sports.Leagues.matchTvOnly(it.id) }
+            }
+            ToggleRow(t("All available leagues"), settings.sportsAllLeagues,
+                { update { it.copy(sportsAllLeagues = !it.sportsAllLeagues) } }, tag = "setting_all_sports_leagues")
+            Caption(t("The extended catalogue includes experimental feeds. Data loads gradually, with TV guide competitions first. Not every listed league has a working scoreboard."))
+            Caption("${picked.size} / ${catalogue.size}")
+            var expanded by remember { mutableStateOf<String?>(null) }
+            var page by remember { mutableIntStateOf(0) }
+            catalogue.groupBy { it.group }.forEach { (group, leagues) ->
+                val ids = leagues.mapTo(LinkedHashSet()) { it.id }
+                val all = picked.containsAll(ids)
+                ValueRow(t(group), "${ids.count { it in picked }} / ${ids.size}", "setting_leagues_group_$group") {
+                    expanded = if (expanded == group) null else group
+                    page = 0
+                }
+                if (expanded == group) {
+                    ToggleRow(t("All leagues in this sport"), all, {
+                        update { s ->
+                            val current = app.tiviate.data.SportsScores.leagues(s, country)
+                            s.copy(sportsAllLeagues = false, sportsLeagues = if (current.containsAll(ids)) current - ids else current + ids)
+                        }
+                    }, tag = "setting_leagues_group_all_$group")
+                    val sorted = leagues.sortedWith(compareBy({ it.id !in app.tiviate.core.sports.Leagues.originalIds }, { it.name }))
+                    val pages = (sorted.size + 39) / 40
+                    val p = page.coerceIn(0, pages - 1)
+                    if (pages > 1) ValueRow(t("League list page"), "${p + 1} / $pages", "setting_leagues_page") { page = (p + 1) % pages }
+                    sorted.drop(p * 40).take(40).forEach { l ->
+                        ToggleRow(t(l.name), l.id in picked, {
+                            update { s -> app.tiviate.data.SportsScores.leagues(s, country).let { now ->
+                                s.copy(sportsAllLeagues = false, sportsLeagues = if (l.id in now) now - l.id else now + l.id)
+                            } }
+                        }, tag = "setting_league_${l.id}")
+                    }
                 }
             }
             Heading(t("Teams you follow"))

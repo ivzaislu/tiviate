@@ -45,6 +45,10 @@ internal class SportsCatalog(
     private val finder = SportsFinder(db, System::currentTimeMillis, guideVersion)
     private val file = AtomicFile(dir.resolve("guide-index.json"))
     private val _state = MutableStateFlow<SportsCatalogSnapshot?>(null)
+    private fun publish(snapshot: SportsCatalogSnapshot?) {
+        scores.catalogueSnapshot = snapshot
+        _state.value = snapshot
+    }
     val state: StateFlow<SportsCatalogSnapshot?> = _state.asStateFlow()
     private var job: Job? = null
     private var warmJob: Job? = null
@@ -97,18 +101,18 @@ internal class SportsCatalog(
 
     private suspend fun update(key: Key) {
         val pid = key.pid
-        if (pid == null || db.playlists().get(pid)?.enabled != true) { _state.value = null; return }
+        if (pid == null || db.playlists().get(pid)?.enabled != true) { publish(null); return }
         val before = _state.value
-        if (before == null || before.playlistId != pid || before.profileId != key.profile) _state.value = null
+        if (before == null || before.playlistId != pid || before.profileId != key.profile) publish(null)
         val rows = db.channels().sportsStamps(pid)
         val visibility = hash(rows.map { it.toString() } + listOf(key.profile.toString()))
-        val stamp = hash(listOf(pid.toString(), visibility, guideVersion().toString()) + key.offsets.sorted())
+        val stamp = hash(listOf("sports-catalog-v3", pid.toString(), visibility, guideVersion().toString()) + key.offsets.sorted())
         val now = System.currentTimeMillis()
         if (before != null && before.stamp == stamp && before.complete && now - before.builtAt in 0 until SPORTS_WEEK) return
-        if (before?.visibility != visibility) _state.value = null
+        if (before?.visibility != visibility) publish(null)
         val restored = restore(pid, key.profile, stamp, visibility, now)
         if (restored != null) {
-            _state.value = restored
+            publish(restored)
             SportsDiagnostics.info("catalogue disk games=${restored.games.size}")
             return
         }
@@ -129,11 +133,11 @@ internal class SportsCatalog(
             currentCoroutineContext().ensureActive()
         }, publish = { partial ->
             val old = _state.value?.takeIf { it.playlistId == pid && it.visibility == visibility }
-            if (old?.complete != true) _state.value = SportsCatalogSnapshot(pid, key.profile, stamp, visibility, prepare(partial), false, now)
+            if (old?.complete != true) publish(SportsCatalogSnapshot(pid, key.profile, stamp, visibility, prepare(partial), false, now))
         })
         currentCoroutineContext().ensureActive()
         val final = SportsCatalogSnapshot(pid, key.profile, stamp, visibility, prepare(games), true, now)
-        _state.value = final
+        publish(final)
         persist(final)
         SportsDiagnostics.info("catalogue ready games=${games.size} elapsedMs=${android.os.SystemClock.elapsedRealtime() - start}")
     }
@@ -182,7 +186,9 @@ internal class SportsCatalog(
 
     /** While the activity is foreground, keep a small rolling public-data cache warm, independently of SportsScreen. */
     private suspend fun warm() {
-        if (syncBusy() || screenOpen) return
+        if (syncBusy()) return
+        scores.refreshCatalogue()
+        if (screenOpen) return
         val s = settings.settings.first()
         val art = s.sportsArtwork ?: s.sportsScores
         if (!art && !s.sportsScores) return
@@ -192,7 +198,7 @@ internal class SportsCatalog(
         val guide = (current.onNow + current.later + current.archive.take(80)).distinctBy { it.programme.id }
         val ids = guide.mapNotNull { it.leagueId }.distinct()
         val preferred = listOf(Leagues.KHL, Leagues.RPL).filter { it in ids }
-        val requested = (preferred + ids + SportsScores.followed(s).map { it.league }).distinct().take(24)
+        val requested = (preferred + ids + SportsScores.followed(s).map { it.league }).distinct().take(96)
         if (art && requested.isNotEmpty()) {
             val directory = scores.teamArtwork(requested, open = false)
             // Preload only recognizable near-term pairs, at card size, not every club in every league.
@@ -211,7 +217,7 @@ internal class SportsCatalog(
                 }
                 delay(100)
             }
-            if (!screenOpen && !syncBusy()) scores.guideHistory(requested.take(8), open = false)
+            if (!screenOpen && !syncBusy()) scores.guideHistory(requested, open = false)
         }
         if (!syncBusy() && !screenOpen && (s.sportsScores || (art && s.sportsMatchTv))) scores.warmWindow(requested)
     }

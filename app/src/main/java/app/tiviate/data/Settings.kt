@@ -326,6 +326,7 @@ data class AppSettings(
     val sportsMatchTv: Boolean = false,
     /** The leagues picked (ids from [app.tiviate.core.sports.Leagues]); null = the device country's, empty = none. */
     val sportsLeagues: Set<String>? = null,
+    val sportsAllLeagues: Boolean = false,
     /** Followed teams, each "league␟teamId␟name" (␟ = \u001F). */
     val sportsTeams: Set<String> = emptySet(),
     /** A game's channels list 4K first, then FHD, HD, the untagged and SD, as their names say. */
@@ -555,6 +556,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p.setOrRemove(SPORTS_ARTWORK, next.sportsArtwork)
             p[SPORTS_MATCH_TV] = next.sportsMatchTv
             p.setOrRemove(SPORTS_LEAGUES, next.sportsLeagues)
+            p[SPORTS_ALL_LEAGUES] = next.sportsAllLeagues
             p[SPORTS_TEAMS] = next.sportsTeams
             p[SPORTS_BEST_QUALITY] = next.sportsBestQuality
             p[SPORTS_HIDE_SCORES] = next.sportsHideScores.name
@@ -714,6 +716,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         sportsArtwork = p[SPORTS_ARTWORK],
         sportsMatchTv = p[SPORTS_MATCH_TV] ?: false,
         sportsLeagues = p[SPORTS_LEAGUES],
+        sportsAllLeagues = p[SPORTS_ALL_LEAGUES] ?: false,
         sportsTeams = p[SPORTS_TEAMS] ?: emptySet(),
         sportsBestQuality = p[SPORTS_BEST_QUALITY] ?: true,
         sportsHideScores = enumOr(p[SPORTS_HIDE_SCORES], ScoreSpoilers.OFF),
@@ -875,6 +878,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val SPORTS_ARTWORK = booleanPreferencesKey("sports_artwork")
         private val SPORTS_MATCH_TV = booleanPreferencesKey("sports_match_tv")
         private val SPORTS_LEAGUES = stringSetPreferencesKey("sports_leagues")
+        private val SPORTS_ALL_LEAGUES = booleanPreferencesKey("sports_all_leagues")
         private val SPORTS_TEAMS = stringSetPreferencesKey("sports_teams")
         private val SPORTS_BEST_QUALITY = booleanPreferencesKey("sports_best_quality")
         private val SPORTS_HIDE_SCORES = stringPreferencesKey("sports_hide_scores")

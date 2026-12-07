@@ -950,5 +950,17 @@
 "MHL (Match TV)": "МХЛ (Матч ТВ)",
 "Women's Hockey League (Match TV)": "ЖХЛ (Матч ТВ)",
 "VTB United League (Match TV)": "Единая лига ВТБ (Матч ТВ)",
-"Ekstraklasa (Match TV)": "Экстракласа (Матч ТВ)"
+"Ekstraklasa (Match TV)": "Экстракласа (Матч ТВ)",
+"All available leagues": "Все доступные лиги",
+"All leagues in this sport": "Все лиги этого вида спорта",
+"The extended catalogue includes experimental feeds. Data loads gradually, with TV guide competitions first. Not every listed league has a working scoreboard.": "Расширенный каталог включает экспериментальные источники. Данные загружаются постепенно, сначала соревнования из телегида. Не у каждой лиги доступно расписание.",
+"League list page": "Страница списка лиг",
+"Australian football": "Австралийский футбол",
+"Field hockey": "Хоккей на траве",
+"Lacrosse": "Лакросс",
+"Volleyball": "Волейбол",
+"Water polo": "Водное поло",
+"Handball": "Гандбол",
+"Winter sports": "Зимние виды спорта",
+"Cycling": "Велоспорт"
 }

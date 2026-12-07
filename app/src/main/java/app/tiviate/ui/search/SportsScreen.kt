@@ -103,9 +103,24 @@ private fun boardTile(game: BoardGame, section: String) = EventTile(
 )
 
 private fun guideSport(game: SportsGame): String {
+    game.leagueId?.let { return it.substringBefore('/') }
     val name = (game.programme.title + " " + game.programme.category.orEmpty()).lowercase()
     if (game.channels.any { it.name.split(' ', '|', ':', '-').any { word -> word.equals("KHL", true) || word.equals("КХЛ", true) } }) return "hockey"
     return when {
+        listOf("хоккей на траве", "field hockey", "feldhockey").any { it in name } -> "field-hockey"
+        listOf("australian football", "австралийский футбол", "aussie rules").any { it in name } -> "australian-football"
+        listOf("американский футбол", "american football", "nfl", "ncaaf").any { it in name } -> "football"
+        listOf("регбилиг", "rugby league").any { it in name } -> "rugby-league"
+        listOf("водное поло", "water polo", "wasserball").any { it in name } -> "water-polo"
+        listOf("волейбол", "volleyball", "siatkówka").any { it in name } -> "volleyball"
+        listOf("лакросс", "lacrosse").any { it in name } -> "lacrosse"
+        listOf("бейсбол", "baseball", "mlb").any { it in name } -> "baseball"
+        listOf("регби", "rugby").any { it in name } -> "rugby"
+        listOf("крикет", "cricket").any { it in name } -> "cricket"
+        listOf("гольф", "golf").any { it in name } -> "golf"
+        listOf("гандбол", "handball").any { it in name } -> "handball"
+        listOf("биатлон", "biathlon", "skiing", "лыжи", "лыжные").any { it in name } -> "winter"
+        listOf("велоспорт", "cycling", "radsport").any { it in name } -> "cycling"
         listOf("хоккей", "кхл", "hockey", "hokej", "eishockey", "nhl", "khl").any { it in name } -> "hockey"
         listOf("баскетбол", "basketball", "koszykówka", "nba").any { it in name } -> "basketball"
         listOf("формула", "formula 1", "f1", "nascar").any { it in name } -> "racing"
@@ -183,7 +198,10 @@ private fun events(board: SportsBoard?, guide: SportsNow?, day: SportsDay, archi
 
 private val sportFilters = listOf("" to "All", "soccer" to "Football", "hockey" to "Hockey", "basketball" to "Basketball",
     "racing" to "Motorsport", "tennis" to "Tennis", "mma" to "Fighting", "football" to "American football",
-    "baseball" to "Baseball", "cricket" to "Cricket", "rugby" to "Rugby", "rugby-league" to "Rugby league", "golf" to "Golf")
+    "baseball" to "Baseball", "cricket" to "Cricket", "rugby" to "Rugby", "rugby-league" to "Rugby league", "golf" to "Golf",
+    "australian-football" to "Australian football", "field-hockey" to "Field hockey", "lacrosse" to "Lacrosse",
+    "volleyball" to "Volleyball", "water-polo" to "Water polo", "handball" to "Handball",
+    "winter" to "Winter sports", "cycling" to "Cycling")
 
 private fun sportIcon(sport: String): ImageVector = when (sport) {
     "" -> Icons.Rounded.Apps
@@ -232,7 +250,7 @@ fun SportsScreen() {
     var revealedKeys by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val revealed = revealedKeys.toSet()
     var reload by remember { mutableIntStateOf(0) }
-    var board by remember(pid, day, settings.activeProfileId, settings.sportsScores, settings.sportsLeagues, settings.sportsMatchTv) { mutableStateOf<SportsBoard?>(null) }
+    var board by remember(pid, day, settings.activeProfileId, settings.sportsScores, settings.sportsLeagues, settings.sportsMatchTv, settings.sportsAllLeagues) { mutableStateOf<SportsBoard?>(null) }
     val catalogue by graph.sportsCatalog.state.collectAsStateWithLifecycle()
     val snapshot = catalogue?.takeIf { it.playlistId == pid && it.profileId == settings.activeProfileId }
     DisposableEffect(screenActive) {
@@ -254,7 +272,7 @@ fun SportsScreen() {
     var toast by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(toast) { if (toast != null) { delay(2500); toast = null } }
     // The application maintains the catalogue; opening Sports never scans the full guide.
-    LifecycleStartEffect(day, listOf(pid, settings.activeProfileId, settings.sportsScores, settings.sportsLeagues, settings.sportsMatchTv), reload) {
+    LifecycleStartEffect(day, listOf(pid, settings.activeProfileId, settings.sportsScores, settings.sportsLeagues, settings.sportsMatchTv, settings.sportsAllLeagues), reload) {
         val job = scope.launch {
             if (settings.sportsScores) {
                 try { board = graph.scores.board(pid, day, progressive = true, cachedOnly = true) }
@@ -262,7 +280,9 @@ fun SportsScreen() {
                 catch (e: Exception) { SportsDiagnostics.failure("board", "cache", e) }
                 while (true) {
                     try {
-                        board = graph.scores.board(pid, day, progressive = true); boardProblem = false
+                        board = graph.scores.board(pid, day, progressive = true,
+                            priority = graph.sportsCatalog.state.value?.takeIf { it.playlistId == pid && it.profileId == settings.activeProfileId }
+                                ?.games?.mapNotNull { it.leagueId }?.distinct().orEmpty()); boardProblem = false
                     }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (_: Exception) { boardProblem = true }
@@ -289,13 +309,14 @@ fun SportsScreen() {
             }.toMap()
         }
     }
-    val requestedArtwork = remember(guideLeagues, rawEvents, settings.sportsTeams) {
+    val requestedArtwork = remember(guideLeagues, rawEvents, settings.sportsTeams, sport) {
         val preferred = listOf(Leagues.KHL, Leagues.RPL).filter { it in guideLeagues.values }
-        (preferred + guideLeagues.values + SportsScores.followed(settings).map { it.league } +
-            rawEvents.mapNotNull { it.board?.game?.league }.distinct().sorted()).distinct().take(24)
+        val chosen = guideLeagues.values.filter { sport.isEmpty() || it.substringBefore('/') == sport }
+        (chosen + preferred + guideLeagues.values + SportsScores.followed(settings).map { it.league } +
+            rawEvents.filter { sport.isEmpty() || it.sport == sport }.mapNotNull { it.board?.game?.league }.distinct().sorted()).distinct().take(96)
     }
-    var directory by remember(artworkEnabled, settings.sportsLeagues, settings.sportsMatchTv) { mutableStateOf<Map<String, LeagueArtwork>>(emptyMap()) }
-    LifecycleStartEffect(artworkEnabled, settings.sportsLeagues to settings.sportsMatchTv, requestedArtwork) {
+    var directory by remember(artworkEnabled, settings.sportsLeagues, settings.sportsMatchTv, settings.sportsAllLeagues) { mutableStateOf<Map<String, LeagueArtwork>>(emptyMap()) }
+    LifecycleStartEffect(artworkEnabled, Triple(settings.sportsLeagues, settings.sportsMatchTv, settings.sportsAllLeagues), requestedArtwork) {
         val job = scope.launch {
             if (artworkEnabled && requestedArtwork.isNotEmpty()) {
                 try { directory = graph.scores.teamArtwork(requestedArtwork, cachedOnly = true) }
@@ -311,13 +332,14 @@ fun SportsScreen() {
         }
         onStopOrDispose { job.cancel() }
     }
-    val historyLeagues = remember(guideLeagues) {
-        (listOf(Leagues.KHL, Leagues.RPL).filter { it in guideLeagues.values } + guideLeagues.values).distinct()
+    val historyLeagues = remember(guideLeagues, sport) {
+        (guideLeagues.values.filter { sport.isEmpty() || it.substringBefore('/') == sport } +
+            listOf(Leagues.KHL, Leagues.RPL).filter { it in guideLeagues.values } + guideLeagues.values).distinct()
     }
-    var history by remember(artworkEnabled, settings.sportsLeagues, settings.sportsMatchTv, historyLeagues) {
+    var history by remember(artworkEnabled, settings.sportsLeagues, settings.sportsMatchTv, settings.sportsAllLeagues, historyLeagues) {
         mutableStateOf<Map<String, List<app.tiviate.core.sports.Game>>>(emptyMap())
     }
-    LifecycleStartEffect(artworkEnabled, settings.sportsLeagues to settings.sportsMatchTv, historyLeagues) {
+    LifecycleStartEffect(artworkEnabled, Triple(settings.sportsLeagues, settings.sportsMatchTv, settings.sportsAllLeagues), historyLeagues) {
         val job = scope.launch {
             if (artworkEnabled && historyLeagues.isNotEmpty()) {
                 try { history = graph.scores.guideHistory(historyLeagues, cachedOnly = true) }

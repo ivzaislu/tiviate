@@ -51,6 +51,64 @@ object EspnJson {
         return runCatching { read(body, league, nowMs, classes) }.getOrDefault(emptyList())
     }
 
+    /** Aggregate scoreboards don't have a real root league. Resolve only explicit event league links
+     * or an independently known numeric UID mapping; never infer a league from the teams or season.
+     * Unmapped events are counted for diagnostics and left to the original league endpoint.
+     */
+    data class Aggregate(val games: List<Game>, val unmapped: Int, val events: Int)
+    fun aggregate(src: BufferedSource, sport: String, nowMs: Long, numericIds: Map<String, String> = emptyMap()): Aggregate {
+        val r = reader(src)
+        val out = ArrayList<Game>()
+        var count = 0
+        var unmapped = 0
+        var found = false
+        obj(r) { name ->
+            if (name != "events") return@obj false
+            found = true
+            array(r) {
+                check(++count <= 2000) { "Aggregate scoreboard too many events" }
+                val e = event(r)
+                val candidates = (e.leagueSlugs.map { "$sport/$it" } +
+                    listOfNotNull(e.uid?.let { uid -> UID_LEAGUE.find(uid)?.groupValues?.get(1) }?.let(numericIds::get)))
+                    .distinct()
+                val league = candidates.singleOrNull()?.takeIf { it.substringBefore('/') == sport && Leagues.byId(it) != null &&
+                    !Leagues.matchTvOnly(it) && it != Leagues.KHL }
+                if (league == null) unmapped++ else out += games(e, league, nowMs, null)
+            }
+            true
+        }
+        check(found) { "Aggregate scoreboard has no events array" }
+        return Aggregate(out.distinctBy { it.league to it.id }, unmapped, count)
+    }
+
+    /** Read a numeric league ID only from a single-league response identifying itself by the expected slug. */
+    fun leagueIdentity(src: BufferedSource, expected: String): String? = runCatching {
+        val r = reader(src)
+        var matched: String? = null
+        var rows = 0
+        obj(r) { name ->
+            if (name != "leagues") return@obj false
+            array(r) {
+                rows++
+                var id: String? = null
+                var slug: String? = null
+                obj(r) { key ->
+                    when (key) {
+                        "id" -> id = string(r)
+                        "slug" -> slug = string(r)
+                        else -> return@obj false
+                    }
+                    true
+                }
+                if (slug == expected.substringAfter('/') && id?.all(Char::isDigit) == true) matched = id
+            }
+            true
+        }
+        matched.takeIf { rows == 1 }
+    }.getOrNull()
+
+    private val UID_LEAGUE = Regex("""(?:^|~)l:([0-9]+)(?:~|$)""")
+    private val LEAGUE_LINK = Regex("""/league/([a-z0-9._-]+)(?:[/?#]|$)""")
     private const val HOUR = 3_600_000L
     private val VERSUS = Regex("""\s+vs?\.?\s+""", RegexOption.IGNORE_CASE)
     private val NAME_WORD = Regex("""\p{L}{3,}""")
@@ -62,7 +120,8 @@ object EspnJson {
         val home: Side?, val away: Side?, val networks: List<String>, val classCard: String?,
     )
 
-    private class Event(val id: String?, val date: String?, val endDate: String?, val name: String?, val status: Status?, val competitions: List<Competition>)
+    private class Event(val id: String?, val date: String?, val endDate: String?, val name: String?, val status: Status?, val competitions: List<Competition>,
+        val uid: String?, val leagueSlugs: Set<String>)
 
     private fun read(src: BufferedSource, league: String, nowMs: Long, classes: Set<String>?): List<Game> {
         val r = reader(src)
@@ -132,11 +191,22 @@ object EspnJson {
         var name: String? = null
         var status: Status? = null
         val competitions = ArrayList<Competition>()
+        var uid: String? = null
+        val leagueSlugs = LinkedHashSet<String>()
         obj(r) { n ->
             when (n) {
                 "id" -> id = string(r)
                 "date" -> date = string(r)
                 "endDate" -> endDate = string(r)
+                "uid" -> uid = string(r)
+                "links" -> array(r) { obj(r) { key ->
+                    if (key == "href") {
+                        val href = string(r).orEmpty()
+                        // The link is a label, never followed as a network URL.
+                        if (href.startsWith("https://www.espn.com/")) LEAGUE_LINK.find(href)?.groupValues?.get(1)?.let(leagueSlugs::add)
+                        true
+                    } else false
+                } }
                 "name" -> name = string(r)
                 "status" -> status = readStatus(r)
                 "competitions" -> array(r) { competitions += competition(r) }
@@ -144,7 +214,7 @@ object EspnJson {
             }
             true
         }
-        return Event(id, date, endDate, name, status, competitions)
+        return Event(id, date, endDate, name, status, competitions, uid, leagueSlugs)
     }
 
     private fun competition(r: JsonReader): Competition {
