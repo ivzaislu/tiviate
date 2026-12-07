@@ -70,6 +70,27 @@ class AddPlaylistFlowTest {
     }
 
     @Test
+    fun vportalSentFromThePhoneOpensTheOnlineLibraryWithoutImportingTitles() {
+        rule.waitUntil(10_000) { rule.onAllNodesWithTagExists("welcome_screen") }
+        rule.onNodeWithTag("welcome_vportal").activate()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("phone_code") }
+        val endpoint = fixtures.url("/vportal/")
+        val status = rule.sendFromPhone("type" to "vportal", "vportal_url" to "portal::[key:fixture-key]$endpoint",
+            "name" to "VPortal from the phone")
+        org.junit.Assert.assertEquals(200, status)
+        val graph = (rule.activity.application as TiviateApp).graph
+        rule.waitUntil(30_000) { rule.onAllNodesWithTagExists("library_screen") }
+        val p = runBlocking { graph.playlists.playlists.first().single { it.name == "VPortal from the phone" } }
+        org.junit.Assert.assertEquals(app.tiviate.data.db.PlaylistType.VPORTAL, p.type)
+        org.junit.Assert.assertEquals(endpoint, p.url)
+        org.junit.Assert.assertEquals("fixture-key", p.xtreamPass)
+        org.junit.Assert.assertFalse(p.loadLive)
+        org.junit.Assert.assertTrue(runBlocking { graph.playlists.portalOnDemand(p.id).first() })
+        rule.waitUntil(15_000) { rule.textExists("Fixture VPortal Film") }
+        org.junit.Assert.assertEquals(0, runBlocking { graph.db.vod().libraryCount(p.id).first() })
+    }
+
+    @Test
     fun dpadMovesBetweenFieldsWithoutTheKeyboardPoppingUp() {
         rule.waitUntil(10_000) { rule.onAllNodesWithTagExists("welcome_screen") }
         rule.waitForIdle()

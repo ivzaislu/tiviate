@@ -39,6 +39,15 @@ class FixtureServer {
                 val seriesId = request.requestUrl?.queryParameter("series_id")?.toLongOrNull()
                 return when {
                     path == "/portal.php" -> stalker(request)
+                    path == "/vportal/" && request.method == "POST" -> {
+                        val body = org.json.JSONObject(request.body.readUtf8())
+                        if (body.optString("key") != "fixture-key") MockResponse().setResponseCode(403)
+                        else when (body.optString("cmd")) {
+                            "" -> MockResponse().setBody("""{"type":"videoportal","items":[{"type":"category","title":"Films","request":{"cmd":"films"}}]}""")
+                            "films" -> MockResponse().setBody("""{"type":"category","count":1,"items":[{"type":"stream","fid":"film-1","title":"Fixture VPortal Film","request":{"cmd":"play","fid":"film-1"}}]}""")
+                            else -> MockResponse().setResponseCode(400)
+                        }
+                    }
                     // The report relay (report-relay/): it files the report and answers with its number.
                     path == "/report" && request.method == "POST" -> { reports += request.body.readUtf8(); MockResponse().setBody("""{"number":7}""") }
                     path == "/player_api.php" && query == "get_live_categories" ->

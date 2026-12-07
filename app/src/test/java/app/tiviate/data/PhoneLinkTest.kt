@@ -46,6 +46,22 @@ class PhoneLinkTest {
     }
 
     @Test
+    fun thePhonePageTakesVPortalCabinetLinksAndSeparateKeys() {
+        assertTrue(link.start())
+        val page = http.newCall(Request.Builder().url(base() + "/").build()).execute().use { it.body.string() }
+        assertTrue(page.contains("value=\"vportal\""))
+        assertTrue(page.contains("name=\"vportal_url\"") && page.contains("name=\"vportal_key\""))
+        assertTrue(page.contains("'vportal'"))
+        val cabinet = "portal::[key:fixture+key]https://example.test/"
+        assertEquals(200, send("code" to link.code.value, "type" to "vportal", "vportal_url" to cabinet))
+        assertEquals(mapOf("type" to "vportal", "vportal_url" to cabinet), received.poll(5, TimeUnit.SECONDS))
+        assertEquals(200, send("code" to link.code.value, "type" to "vportal",
+            "vportal_url" to "https://example.test/", "vportal_key" to "fixture+key"))
+        assertEquals(mapOf("type" to "vportal", "vportal_url" to "https://example.test/",
+            "vportal_key" to "fixture+key"), received.poll(5, TimeUnit.SECONDS))
+    }
+
+    @Test
     fun onlyTheRightCodeIsAccepted() {
         assertTrue(link.start())
         assertEquals(403, send("code" to ("0000".takeIf { it != link.code.value } ?: "1111"), "type" to "xtream"))

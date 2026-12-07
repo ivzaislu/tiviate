@@ -168,11 +168,16 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                 val mac = StalkerUrls.mac(f["mac"].orEmpty()) ?: run { error = t("Enter the MAC address, for example 00:1A:79:12:34:56"); return }
                 repo.addStalker(given.ifBlank { defaultName(portal) }, portal, mac)
             }
+            "vportal" -> {
+                val connection = vportalConnection(f["vportal_url"].orEmpty(), f["vportal_key"].orEmpty().trim())
+                    ?: run { error = t("Invalid VPortal link or key"); return }
+                repo.addVPortal(given.ifBlank { defaultName(connection.endpoint) }, connection)
+            }
             else -> return
         }
         nav.push(Screen.Syncing(id))
     }
-    val phoneHelp = editId == null && type != PlaylistType.VPORTAL && LocalFormFactor.current == FormFactor.TV
+    val phoneHelp = editId == null && LocalFormFactor.current == FormFactor.TV
 
     val header = @Composable {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
