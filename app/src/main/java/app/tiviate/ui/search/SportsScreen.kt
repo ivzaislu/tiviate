@@ -80,7 +80,9 @@ import kotlinx.coroutines.launch
 private data class EventTile(
     val key: String, val section: String, val sport: String, val state: GameState,
     val board: BoardGame? = null, val guide: SportsGame? = null, val guideIndex: Int = 0,
+    val guideArt: GuideArtwork? = null, val leagueLogo: String? = null,
 ) {
+    val displayTeams: List<Side> get() = board?.let(::sides) ?: guideArt?.let { listOf(it.first, it.second) }.orEmpty()
     val channels: List<ChannelEntity> get() = board?.channels?.map { it.channel } ?: guide?.channels.orEmpty()
     val startMs: Long get() = board?.game?.startMs ?: guide!!.programme.startMs
     val timeValid: Boolean get() = board?.game?.timeValid ?: true
@@ -242,8 +244,75 @@ fun SportsScreen() {
         }
         onStopOrDispose { job.cancel() }
     }
-    val all = remember(board, guide, day) { events(board, guide, day) }
-    val favorites = remember(settings.sportsScores, settings.sportsTeams, all) {
+    val rawEvents = remember(board, guide, day) { events(board, guide, day) }
+    // A repeat may not be in today's scoreboard. Look up only competition directories, not programme titles.
+    val guideLeagues by produceState<Map<String, String>>(emptyMap(), rawEvents, settings.sportsScores) {
+        value = if (!settings.sportsScores) emptyMap() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            rawEvents.mapNotNull { event -> event.guide?.programme?.let { p ->
+                SportsArtwork.league(p.title, p.category)?.let { event.key to it }
+            } }.toMap()
+        }
+    }
+    val requestedArtwork = remember(guideLeagues, rawEvents, settings.sportsTeams) {
+        (guideLeagues.values + SportsScores.followed(settings).map { it.league } +
+            rawEvents.mapNotNull { it.board?.game?.league }).distinct().take(24)
+    }
+    var directory by remember(settings.sportsScores, settings.sportsLeagues) { mutableStateOf<Map<String, LeagueArtwork>>(emptyMap()) }
+    LifecycleStartEffect(settings.sportsScores, settings.sportsLeagues, requestedArtwork) {
+        val job = scope.launch {
+            if (settings.sportsScores && requestedArtwork.isNotEmpty()) {
+                while (true) {
+                    directory = graph.scores.teamArtwork(requestedArtwork)
+                    delay(30_000)
+                }
+            }
+        }
+        onStopOrDispose { job.cancel() }
+    }
+    val decorated by produceState(emptyList<EventTile>(), rawEvents, guideLeagues, directory) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val matchers = directory.mapValues { (id, art) -> SportsArtwork.guideMatcher(id, art.teams) }
+            val byId = directory.mapValues { (_, art) -> art.teams.associateBy { it.id } }
+            rawEvents.map { event ->
+                val board = event.board
+                if (board != null) {
+                    val game = board.game
+                    fun decorate(s: Side?): Side? = s?.let {
+                        if (it.logoUrl != null) it else it.copy(logoUrl = byId[game.league]?.get(it.id)?.logoUrl)
+                    }
+                    event.copy(board = board.copy(game = game.copy(home = decorate(game.home), away = decorate(game.away))),
+                        leagueLogo = directory[game.league]?.logoUrl)
+                } else {
+                    val league = guideLeagues[event.key]
+                    val art = league?.let { matchers[it]?.invoke(event.name) }
+                    event.copy(guideArt = art, leagueLogo = league?.let { directory[it]?.logoUrl })
+                }
+            }
+        }
+    }
+    // Rendering of the schedule never waits for artwork. Retain the latest events if a refresh is being decorated.
+    val all = remember(rawEvents, decorated, settings.sportsScores, directory, guideLeagues) {
+        if (!settings.sportsScores) rawEvents else {
+            val art = decorated.associateBy { it.key }
+            rawEvents.map { event ->
+                val d = art[event.key]
+                if (event.board == null) {
+                    val artLeague = d?.guideArt?.league
+                    val valid = d?.name == event.name && artLeague != null && artLeague == guideLeagues[event.key] &&
+                        directory.containsKey(artLeague)
+                    event.copy(guideArt = d?.guideArt?.takeIf { valid }, leagueLogo = guideLeagues[event.key]?.let { directory[it]?.logoUrl })
+                }
+                else {
+                    val g = event.board.game
+                    val sides = listOfNotNull(d?.board?.game?.home, d?.board?.game?.away).associateBy { it.id }
+                    fun decorate(s: Side?): Side? = s?.let { if (it.logoUrl != null) it else it.copy(logoUrl = sides[it.id]?.logoUrl) }
+                    event.copy(board = event.board.copy(game = g.copy(home = decorate(g.home), away = decorate(g.away))),
+                        leagueLogo = d?.leagueLogo)
+                }
+            }
+        }
+    }
+    val favorites = remember(settings.sportsScores, settings.sportsTeams, all, directory) {
         if (!settings.sportsScores) emptyList() else {
             val artwork = all.flatMap { event ->
                 val game = event.board?.game
@@ -252,7 +321,9 @@ fun SportsScreen() {
                 }
             }.toMap()
             SportsScores.followed(settings).map { team ->
-                FavoriteTile(team, artwork["${Leagues.family(team.league)}:${team.teamId}"])
+                val side = artwork["${Leagues.family(team.league)}:${team.teamId}"]
+                val fromDirectory = directory[team.league]?.teams?.firstOrNull { it.id == team.teamId }
+                FavoriteTile(team, if (side?.logoUrl != null) side else fromDirectory ?: side)
             }.distinctBy { it.key }
         }
     }
@@ -511,17 +582,34 @@ private fun eventStatus(event: EventTile, hidden: Boolean): String {
 @Composable
 private fun TeamBadge(side: Side, size: androidx.compose.ui.unit.Dp) {
     val context = LocalContext.current
-    Box(Modifier.size(size).background(Tokens.Raised, Tokens.SmallShape), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         val url = side.logoUrl
-        if (url == null) Text(side.short.take(3).uppercase(), style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Bold))
-        else {
-            var failed by remember(url) { mutableStateOf(false) }
-            if (failed) Text(side.short.take(3).uppercase(), style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Bold))
-            else AsyncImage(
-                model = remember(url, context) { ImageRequest.Builder(context).data(url).diskCachePolicy(CachePolicy.DISABLED).build() },
-                contentDescription = null, modifier = Modifier.fillMaxSize().padding(3.dp), contentScale = ContentScale.Fit,
-                onError = { failed = true })
+        var failed by remember(url) { mutableStateOf(false) }
+        var loaded by remember(url) { mutableStateOf(false) }
+        if (!loaded || failed || url == null) {
+            Box(Modifier.fillMaxSize().background(Tokens.Raised, Tokens.SmallShape), contentAlignment = Alignment.Center) {
+                Text(side.short.take(3).uppercase(), style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Bold))
+            }
         }
+        if (url != null && !failed) AsyncImage(
+            model = remember(url, context) { ImageRequest.Builder(context).data(url).diskCachePolicy(CachePolicy.DISABLED).build() },
+            contentDescription = null, modifier = Modifier.fillMaxSize().padding(1.dp), contentScale = ContentScale.Fit,
+            onSuccess = { loaded = true }, onError = { failed = true })
+    }
+}
+
+@Composable
+private fun LeagueBadge(url: String?, sport: String, size: androidx.compose.ui.unit.Dp) {
+    val context = LocalContext.current
+    var failed by remember(url) { mutableStateOf(false) }
+    var loaded by remember(url) { mutableStateOf(false) }
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        if (!loaded || failed || url == null)
+            Icon(sportIcon(sport.ifEmpty { "other" }), null, tint = Tokens.TextSecondary, modifier = Modifier.fillMaxSize())
+        if (url != null && !failed) AsyncImage(
+            model = remember(url, context) { ImageRequest.Builder(context).data(url).diskCachePolicy(CachePolicy.DISABLED).build() },
+            contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
+            onSuccess = { loaded = true }, onError = { failed = true })
     }
 }
 
@@ -537,15 +625,16 @@ private fun TeamBlock(side: Side, large: Boolean, modifier: Modifier) {
 @Composable
 private fun MatchHeader(event: EventTile, hidden: Boolean, large: Boolean = false) {
     val board = event.board
-    val sides = board?.let(::sides).orEmpty()
+    val sides = event.displayTeams
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(listOfNotNull(board?.league?.name?.let(::t), eventStatus(event, hidden)).joinToString(" · "),
+        Text(listOfNotNull((board?.league?.name ?: event.guideArt?.league?.let { Leagues.byId(it)?.name })?.let(::t),
+            if (board == null && event.state == GameState.LIVE) t("On air") else eventStatus(event, hidden)).joinToString(" · "),
             maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = TextStyle(color = if (event.state == GameState.LIVE) Tokens.Live else Tokens.Cyan, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold))
         if (sides.size == 2) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TeamBlock(sides[0], large, Modifier.weight(1f))
-                val score = if (hidden || event.state == GameState.PRE) "VS" else
+                val score = if (hidden || event.state == GameState.PRE || board == null) "VS" else
                     listOf(sides[0].score ?: "–", sides[1].score ?: "–").joinToString(" : ")
                 Text(score, style = TextStyle(color = Tokens.Text, fontSize = if (large) 32.sp else 20.sp, fontWeight = FontWeight.Bold))
                 TeamBlock(sides[1], large, Modifier.weight(1f))
@@ -650,10 +739,10 @@ private fun FavoriteTeamCard(favorite: FavoriteTile, selected: Boolean, click: (
 @Composable
 private fun HomeMatchCard(event: EventTile, hidden: Boolean, featured: Boolean, modifier: Modifier, onOk: () -> Unit, onHold: () -> Unit) {
     val g = event.board
-    val teams = g?.let(::sides).orEmpty()
+    val teams = event.displayTeams
     val live = event.state == GameState.LIVE && g != null
     val status = eventStatus(event, hidden)
-    val league = g?.league?.name?.let(::t) ?: t(sportFilters.firstOrNull { it.first == event.sport && it.first.isNotEmpty() }?.second ?: "TV guide")
+    val league = (g?.league?.name ?: event.guideArt?.league?.let { Leagues.byId(it)?.name })?.let(::t) ?: t(sportFilters.firstOrNull { it.first == event.sport && it.first.isNotEmpty() }?.second ?: "TV guide")
     val channel = g?.channels?.firstOrNull()
     val broadcaster = when {
         channel != null -> channelLabel(channel) + if (event.channels.size > 1) " +${event.channels.size - 1}" else ""
@@ -665,7 +754,7 @@ private fun HomeMatchCard(event: EventTile, hidden: Boolean, featured: Boolean, 
             .border(1.dp, Tokens.Outline, Tokens.Shape).sportsAtmosphere(event.sport).padding(horizontal = 10.dp, vertical = 7.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(sportIcon(event.sport.ifEmpty { "other" }), null, tint = Tokens.TextSecondary, modifier = Modifier.size(14.dp))
+                LeagueBadge(event.leagueLogo, event.sport, if (featured) 20.dp else 15.dp)
                 Text(league, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Medium))
                 if (live) {
@@ -679,7 +768,7 @@ private fun HomeMatchCard(event: EventTile, hidden: Boolean, featured: Boolean, 
             if (teams.size == 2 && featured) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     FeaturedTeam(teams[0], Modifier.weight(1f), false)
-                    val score = if (hidden) "– : –" else if (event.state == GameState.PRE) "VS"
+                    val score = if (hidden) "– : –" else if (event.state == GameState.PRE || g == null) "VS"
                         else listOf(teams[0].score ?: "–", teams[1].score ?: "–").joinToString(" : ")
                     Text(score, Modifier.background(Tokens.Raised, Tokens.SmallShape).padding(horizontal = 9.dp, vertical = 5.dp),
                         style = TextStyle(color = Tokens.Text, fontSize = 23.sp, fontWeight = FontWeight.Bold))
@@ -714,11 +803,11 @@ private fun HomeMatchCard(event: EventTile, hidden: Boolean, featured: Boolean, 
 @Composable
 private fun FeaturedTeam(side: Side, modifier: Modifier, reverse: Boolean) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (!reverse) TeamBadge(side, 43.dp)
+        if (!reverse) TeamBadge(side, 54.dp)
         Text(side.short, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
             textAlign = if (reverse) TextAlign.End else TextAlign.Start,
             style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.Bold))
-        if (reverse) TeamBadge(side, 43.dp)
+        if (reverse) TeamBadge(side, 54.dp)
     }
 }
 

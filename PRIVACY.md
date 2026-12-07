@@ -13,6 +13,9 @@ These integrations are for evaluation only; public availability is not a license
 When internet sports scores are enabled, the Sports screen may load team emblems from HTTPS image URLs supplied by
 the selected sports service. Those image hosts see the IP address and requested image; playlist details are not sent.
 Sports artwork is loaded for visible cards only, with memory caching and disk image caching disabled.
+For club crests on TV guide cards, the app may also request a bounded club directory from ESPN or (if the experimental
+KHL league is enabled) the KHL mobile service. Only competition/stage identifiers are sent; team matching is local.
+Directories are held in memory. An EPG repeat is not treated as a live score event.
 
 ## Reports to the developer
 

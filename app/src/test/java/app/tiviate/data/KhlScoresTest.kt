@@ -59,6 +59,24 @@ class KhlScoresTest {
         assertNotNull(request.queryParameter("q[start_at_lt_time_from_unixtime]"))
     }
 
+    @Test fun teamDirectoryUsesCurrentStageAndReturnsCrestsWithoutFetchingMatches() {
+        server.enqueue(MockResponse().setBody("""{"current_stage_id":370}"""))
+        server.enqueue(MockResponse().setBody("""[{"team":{"id":1,"khl_id":100,"name":"Салават Юлаев","image":"//example.test/salavat.png"}},
+            {"team":{"id":2,"khl_id":200,"name":"Северсталь","image":"https://example.test/severstal.png"}}]"""))
+        val teams = KhlScores(OkHttpClient()).teams(now)
+        assertEquals(2, teams.size)
+        assertEquals("khl:club:100", teams.first().id)
+        assertEquals("https://example.test/salavat.png", teams.first().logoUrl)
+        val match = SportsArtwork.guide("КХЛ. Салават Юлаев — Северсталь", Leagues.KHL, teams)!!
+        assertEquals("Северсталь", match.second.name)
+        assertNull(match.first.score)
+        server.takeRequest()
+        val request = server.takeRequest().requestUrl!!
+        assertEquals("/khl/teams_v2.json", request.encodedPath)
+        assertEquals("370", request.queryParameter("stage_id"))
+        assertEquals(2, server.requestCount)
+    }
+
     @Test fun scheduledGamesDoNotInventScoresAndUnknownStatesFail() {
         val pre = KhlScores.parseGame(event("not_yet_started","0:0"), now)
         assertEquals(GameState.PRE, pre.state)

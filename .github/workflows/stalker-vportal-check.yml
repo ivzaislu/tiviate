@@ -35,5 +35,5 @@ jobs:
         if: github.ref_name == 'feature/sports-expansion'
         run: |
           bash gradlew :core:test --tests 'app.tiviate.core.sports.*' --tests 'app.tiviate.core.match.*' --no-daemon --stacktrace
-          bash gradlew :app:testDebugUnitTest --tests 'app.tiviate.data.SportsScoresTest' --tests 'app.tiviate.data.KhlScoresTest' --no-daemon --stacktrace
+          bash gradlew :app:testDebugUnitTest --tests 'app.tiviate.data.SportsScoresTest' --tests 'app.tiviate.data.KhlScoresTest' --tests 'app.tiviate.data.SportsArtworkTest' --no-daemon --stacktrace
           bash gradlew :app:compileDebugAndroidTestKotlin :app:assemblePerformance --no-daemon --stacktrace

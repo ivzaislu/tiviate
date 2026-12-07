@@ -169,6 +169,9 @@ object GameMatcher {
     private fun aliasGroups(vararg groups: List<String>): Map<String, List<String>> =
         groups.flatMap { group -> group.map { fold(it) to group } }.toMap()
 
+    /** Exact artwork aliases, used only inside an identified competition, not to infer a game or score. */
+    fun artworkNames(side: Side, league: League): List<String> = (names(side, league) + side.names).distinct()
+
     /** Additional channel-index terms for these two opt-in leagues only. */
     fun russianChannelTerms(side: Side, league: League): List<String> =
         if (league.id == Leagues.RPL || league.id == Leagues.KHL) {

@@ -34,6 +34,18 @@ internal class KhlScores(private val http: OkHttpClient) {
         return id
     }
 
+    /** Current stage club metadata, independent of the dates of games shown in a TV guide. */
+    fun teams(now: Long): List<Side> {
+        val endpoint = SportsEndpoints.khl.trimEnd('/')
+        val stageId = stage(endpoint, now)
+        val rows = JSONArray(get("$endpoint/teams_v2.json", listOf("locale" to "ru", "stage_id" to stageId.toString())))
+        check(rows.length() in 1..100) { "Unexpected KHL team directory" }
+        return (0 until rows.length()).mapNotNull { i ->
+            val t = rows.optJSONObject(i)?.optJSONObject("team") ?: return@mapNotNull null
+            teamSide(t, null, false)
+        }.distinctBy { it.id }.also { check(it.isNotEmpty()) }
+    }
+
     fun fetch(date: String, now: Long): List<Game> {
         val format = SimpleDateFormat("yyyyMMdd", Locale.US).apply {
             isLenient = false
@@ -86,6 +98,17 @@ internal class KhlScores(private val http: OkHttpClient) {
     }
 
     companion object {
+        internal fun teamSide(team: JSONObject, score: String?, winner: Boolean): Side {
+            val name = team.getString("name").trim()
+            check(name.isNotEmpty()) { "Missing KHL team name" }
+            val clubId = team.optLong("khl_id", -1).takeIf { it > 0 }
+            val id = clubId?.let { "khl:club:$it" } ?: team.getLong("id").let { "khl:team:$it" }
+            val city = team.optString("location").takeIf { it.isNotBlank() && it != "null" }
+            val qualified = if (name.equals("Динамо", true) && city != null) "$name $city" else name
+            val names = listOfNotNull(qualified, city?.takeIf { !qualified.contains(it, true) }?.let { "$qualified $it" }).distinct()
+            return Side(id, qualified, qualified, names, score, winner, SportsArtwork.httpsImage(team.optString("image")))
+        }
+
         internal fun parseGame(event: JSONObject, start: Long): Game {
             val gameId = event.optLong("khl_id", -1).takeIf { it > 0 } ?: event.getLong("id")
             val state = when (event.getString("game_state_key")) {
@@ -99,18 +122,9 @@ internal class KhlScores(private val http: OkHttpClient) {
             val homeScore = score?.get(0)
             val awayScore = score?.get(1)
             fun side(team: JSONObject, value: String?, opponent: String?): Side {
-                val name = team.getString("name").trim()
-                check(name.isNotEmpty()) { "Missing KHL team name" }
-                val clubId = team.optLong("khl_id", -1).takeIf { it > 0 }
-                val id = clubId?.let { "khl:club:$it" } ?: team.getLong("id").let { "khl:team:$it" }
-                val city = team.optString("location").takeIf { it.isNotBlank() && it != "null" }
-                // Dynamo is not unique in this league. Only match the club's qualified name.
-                val qualified = if (name.equals("Динамо", true) && city != null) "$name $city" else name
-                val names = listOfNotNull(qualified, city?.takeIf { !qualified.contains(it, true) }?.let { "$qualified $it" }).distinct()
                 val a = value?.toIntOrNull()
                 val b = opponent?.toIntOrNull()
-                return Side(id, qualified, qualified, names, value, state == GameState.POST && a != null && b != null && a > b,
-                    team.optString("image").takeIf { it.startsWith("https://") })
+                return teamSide(team, value, state == GameState.POST && a != null && b != null && a > b)
             }
             val home = side(event.getJSONObject("team_a"), homeScore, awayScore)
             val away = side(event.getJSONObject("team_b"), awayScore, homeScore)

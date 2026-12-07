@@ -85,6 +85,7 @@ class SportsScores(
     // An unreachable ESPN must not keep Sports on "Loading…" for long.
     private val http = http.newBuilder().callTimeout(10, TimeUnit.SECONDS).build()
     private val khl = KhlScores(this.http)
+    private val artwork = SportsArtworkDirectory(this.http, khl, clock)
 
     private class Fetched(val atMs: Long, val games: List<Game>, val ok: Boolean)
     private class Matched(val atMs: Long, val channels: List<GameChannel>)
@@ -102,6 +103,19 @@ class SportsScores(
         val s = settings.settings.first()
         if (!s.sportsScores) return@withContext null
         lock.withLock { build(s, playlistId, day) }
+    }
+
+    /** Opt-in artwork is separate from scores: no channel names, titles or playlists leave the device.
+     * KHL and RPL remain experimental opt-ins; no lookups of those leagues unless explicitly selected.
+     */
+    suspend fun teamArtwork(leagueIds: List<String>): Map<String, LeagueArtwork> {
+        val s = settings.settings.first()
+        if (!s.sportsScores) return emptyMap()
+        val picked = leagues(s, country())
+        return artwork.load(leagueIds.filter {
+            Leagues.byId(it)?.event == false && it != Leagues.CRICKET_INTL &&
+                (it !in setOf(Leagues.KHL, Leagues.RPL) || it in picked)
+        })
     }
 
     /** A game's page (hold OK → Game details, an imd-tv idea): ESPN's summary, asked only now; null while scores are off or when it can't be had. */
