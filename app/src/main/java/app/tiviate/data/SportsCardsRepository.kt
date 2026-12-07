@@ -127,17 +127,18 @@ internal class SportsCardsRepository(
     /** Old EPG generations may contribute only public results; never guide titles or old playback links. */
     private fun retainPublic(data: PreparedSportsPage, old: PreparedSportsPage?, now: Long): PreparedSportsPage {
         val keys = data.events.mapTo(HashSet()) { it.key }
-        // Native and fallback providers use different IDs for the same NHL fixture.
-        // Never keep a second copy of an NHL event when a fresh provider supplied that matchup.
-        val hockey = data.events.mapNotNull { it.board?.game }.filter { it.league == NhlJson.LEAGUE }
-        fun sameNhl(a: Game, b: Game): Boolean {
-            if (a.league != NhlJson.LEAGUE || kotlin.math.abs(a.startMs - b.startMs) > 2 * 3_600_000L) return false
+        // A provider switch must not retain a second copy of the same fixture.
+        val freshByLeague = data.events.mapNotNull { it.board?.game }.groupBy { it.league }
+        fun sameFixture(a: Game, b: Game): Boolean {
+            if (a.league != b.league || kotlin.math.abs(a.startMs - b.startMs) > 2 * 3_600_000L) return false
+            fun source(id: String) = id.substringBefore(':').takeIf { ':' in id } ?: "espn"
+            if (source(a.id) == source(b.id)) return false
             fun sameSide(x: app.tiviate.core.sports.Side?, y: app.tiviate.core.sports.Side?) =
                 x != null && y != null && SportsArtwork.aliasKeys(x, a.league).any { it in SportsArtwork.aliasKeys(y, a.league) }
             return sameSide(a.home, b.home) && sameSide(a.away, b.away)
         }
         val retained = old?.events.orEmpty().filter {
-            it.board != null && it.key !in keys && hockey.none { fresh -> sameNhl(it.board.game, fresh) } && (it.state == app.tiviate.core.sports.GameState.POST ||
+            it.board != null && it.key !in keys && freshByLeague[it.board.game.league].orEmpty().none { fresh -> sameFixture(it.board.game, fresh) } && (it.state == app.tiviate.core.sports.GameState.POST ||
                 it.state == app.tiviate.core.sports.GameState.PRE && (!it.timeValid || it.startMs >= now))
         }.map { it.copy(board = it.board!!.copy(channels = emptyList())) }
         return data.copy(events = data.events + retained)

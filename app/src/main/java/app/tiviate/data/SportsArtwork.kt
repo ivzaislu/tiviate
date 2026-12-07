@@ -219,14 +219,11 @@ internal object SportsArtwork {
                     score = null, winner = false, logoUrl = sides.firstNotNullOfOrNull { it.logoUrl })
             }
         if (leagueId == null) return teams
-        if (leagueId == NhlJson.LEAGUE && teams.any { it.id?.startsWith("nhl:") == true }) {
-            val (native, others) = teams.partition { it.id?.startsWith("nhl:") == true }
-            val (matchTv, espn) = others.partition { it.id?.startsWith("matchtv:") == true }
-            return mergeTeams(leagueId, mergeTeams(leagueId, native, espn), matchTv)
-        }
-        if (teams.none { it.id?.startsWith("matchtv:") == true }) return teams
-        val (extra, original) = teams.partition { it.id?.startsWith("matchtv:") == true }
-        return mergeTeams(leagueId, original, extra)
+        val (champ, rest) = teams.partition { it.id?.startsWith("championat:") == true }
+        val (native, others) = rest.partition { it.id?.startsWith("nhl:") == true }
+        val (matchTv, espn) = others.partition { it.id?.startsWith("matchtv:") == true }
+        val primary = if (native.isEmpty()) espn else mergeTeams(leagueId, native, espn)
+        return mergeTeams(leagueId, mergeTeams(leagueId, primary, matchTv), champ)
     }
 
     /** Only one completed matchup with these identities in the seven-day window may be linked.
@@ -235,7 +232,8 @@ internal object SportsArtwork {
     fun pastMatch(art: GuideArtwork, history: List<Game>, programmeStart: Long): GuideArtwork {
         val ids = setOf(art.first.id, art.second.id)
         fun same(a: Side, b: Side?): Boolean = b != null && (a.id == b.id ||
-            ((a.id?.startsWith("matchtv:") == true) != (b.id?.startsWith("matchtv:") == true) &&
+            (a.id?.substringBefore(':') != b.id?.substringBefore(':') &&
+                listOf(a.id, b.id).any { id -> id?.startsWith("championat:") == true || id?.startsWith("matchtv:") == true || id?.startsWith("nhl:") == true } &&
                 aliasKeys(a, art.league).any { it in aliasKeys(b, art.league) }))
         val matches = history.filter { it.league == art.league && it.state == GameState.POST &&
             it.startMs <= programmeStart - 3 * 3_600_000L &&

@@ -43,6 +43,7 @@ object SportsEndpoints {
     @Volatile var khl = "https://khl.api.webcaster.pro/api/khl_mobile"
     @Volatile var nhl = "https://api-web.nhle.com/v1"
     @Volatile var matchTv = "https://matchtv.ru/api/v1/games/match-center"
+    @Volatile var championat = "https://www.championat.com/stat/data"
     @Volatile var espnCore = "https://sports.core.api.espn.com/v2/sports"
 }
 
@@ -95,6 +96,7 @@ class SportsScores(
     private val nhl = NhlScores(this.http, clock, disk)
     private val artwork = SportsArtworkDirectory(this.http, khl, clock, disk)
     private val matchTv = MatchTvScores(this.http, clock, disk)
+    private val championat = ChampionatScores(this.http, clock, disk)
     private val discovery = EspnDiscovery(this.http, clock, cacheDir)
     private val aggregate = EspnAggregateScores(this.http, clock, disk)
     val catalogueRevision = discovery.revision
@@ -142,24 +144,36 @@ class SportsScores(
         val picked = leagues(s, country())
         val allowed = leagueIds.filter {
             Leagues.byId(it)?.event == false && it != Leagues.CRICKET_INTL &&
-                (!Leagues.matchTvOnly(it) || s.sportsMatchTv) &&
+                providerLeagueEnabled(s, it) &&
                 (it !in setOf(Leagues.KHL, Leagues.RPL) || it in picked)
         }.distinct().take(96)
         SportsDiagnostics.info("artwork requested=${leagueIds.size} allowed=${allowed.size} KHL=${Leagues.KHL in allowed} RPL=${Leagues.RPL in allowed}")
         val nativeResult = if (s.sportsNhl && NhlJson.LEAGUE in allowed) nhl.clubs(cachedOnly || maxDirectoryRequests <= 0) else null
         val native = nativeResult?.artwork
         val other = allowed.filterNot { it == NhlJson.LEAGUE && native != null }
-        val budget = if (nativeResult?.requested == true) (maxDirectoryRequests - 1).coerceAtLeast(0) else maxDirectoryRequests
+        var budget = if (nativeResult?.requested == true) (maxDirectoryRequests - 1).coerceAtLeast(0) else maxDirectoryRequests
         val nativeMap = if (native != null) mapOf(NhlJson.LEAGUE to native) else emptyMap()
-        // Fast cold-start path: team directories are small and do not wait for scoreboards/history.
-        if (directoryOnly) return artwork.load(other.filterNot(Leagues::matchTvOnly), cachedOnly, budget) + nativeMap
+        if (s.sportsChampionat && !cachedOnly && budget > 0 && allowed.any(ChampionatJson::supports) &&
+            championat.refresh(EspnDays.covering(clock(), clock() + 1), open)) budget--
+        val russian = if (s.sportsChampionat) withContext(Dispatchers.IO) { championat.artwork(allowed) } else emptyMap()
+        fun mergeRussian(base: Map<String, LeagueArtwork>): Map<String, LeagueArtwork> =
+            (base.keys + russian.keys).associateWith { id ->
+                val a = base[id]; val b = russian[id]
+                when {
+                    a == null -> b!!
+                    b == null -> a
+                    else -> LeagueArtwork(SportsArtwork.mergeTeams(id, a.teams, b.teams), a.logoUrl ?: b.logoUrl)
+                }
+            }
+        // Fast cold-start path: team directories and the current daily cache, no history.
+        if (directoryOnly) return mergeRussian(artwork.load(other.filterNot(Leagues::matchTvOnly), cachedOnly, budget) + nativeMap)
         if (s.sportsMatchTv && !cachedOnly && allowed.any(MatchTvJson::supports)) {
             matchTv.refresh(EspnDays.covering(clock(), clock() + 1), maxRequests = 1, open = open)
         }
         val original = artwork.load(other.filterNot(Leagues::matchTvOnly), cachedOnly, budget) + nativeMap
         val aggregateTeams = withContext(Dispatchers.IO) { aggregate.artwork(allowed) }
         val extra = if (s.sportsMatchTv) withContext(Dispatchers.IO) { matchTv.artwork(allowed) } else emptyMap()
-        return allowed.mapNotNull { id ->
+        return mergeRussian(allowed.mapNotNull { id ->
             if (id == NhlJson.LEAGUE && native != null) return@mapNotNull id to native
             val base = original[id]
             val fromGames = aggregateTeams[id]
@@ -175,7 +189,7 @@ class SportsScores(
                 else -> LeagueArtwork(SportsArtwork.mergeTeams(id, a.teams, b.teams), b.logoUrl ?: a.logoUrl)
             }
             value?.let { id to it }
-        }.toMap()
+        }.toMap())
     }
 
     /** Recent results used only to enrich guide artwork; never promoted to live playback events.
@@ -187,7 +201,7 @@ class SportsScores(
         val picked = leagues(s, country())
         val ids = leagueIds.distinct().filter {
             Leagues.byId(it)?.event == false && it != Leagues.CRICKET_INTL &&
-                (!Leagues.matchTvOnly(it) || s.sportsMatchTv) &&
+                providerLeagueEnabled(s, it) &&
                 (it !in setOf(Leagues.KHL, Leagues.RPL) || it in picked)
         }.take(64)
         val now = clock()
@@ -199,8 +213,14 @@ class SportsScores(
         val publicGames = if (s.sportsMatchTv) ids.associateWith { id ->
             if (MatchTvJson.supports(id)) dates.mapNotNull { date -> matchTv.games(id, date)?.let { date to it } }.toMap() else emptyMap()
         } else emptyMap()
-        val preferredGames = if (nhlHistory.isEmpty()) publicGames else publicGames +
-            (NhlJson.LEAGUE to (publicGames[NhlJson.LEAGUE].orEmpty() + nhlHistory))
+        if (s.sportsChampionat && !cachedOnly && ids.any(ChampionatJson::supports))
+            championat.refresh(dates, open)
+        val preferredGames = ids.associateWith { id ->
+            val extra = if (s.sportsChampionat && ChampionatJson.supports(id)) dates.mapNotNull { date ->
+                championat.games(id, date, open)?.let { date to it }
+            }.toMap() else emptyMap()
+            publicGames[id].orEmpty() + extra + (if (id == NhlJson.LEAGUE) nhlHistory else emptyMap())
+        }
         val aggregateSports = aggregateSports(s, ids.toSet())
         if (!cachedOnly && aggregateSports.isNotEmpty())
             aggregate.refresh(aggregateSports, dates, maxRequests = 1, open = open)
@@ -262,7 +282,7 @@ class SportsScores(
     /** A game's page (hold OK → Game details, an imd-tv idea): ESPN's summary, asked only now; null while scores are off or when it can't be had. */
     suspend fun details(game: Game): GameDetails? = withContext(Dispatchers.IO) {
         if (!settings.settings.first().sportsScores || game.league == Leagues.CRICKET_INTL || game.league == Leagues.KHL ||
-            game.id.startsWith("matchtv:") || Leagues.matchTvOnly(game.league)) return@withContext null
+            (game.id.startsWith("matchtv:") || game.id.startsWith("championat:") || game.id.startsWith("nhl:")) || Leagues.matchTvOnly(game.league)) return@withContext null
         runCatching {
             http.newCall(Request.Builder().url("${SportsEndpoints.espn}/${game.league}/summary?event=${game.id}").build()).execute().use { r ->
                 check(r.isSuccessful) { "HTTP ${r.code}" }
@@ -288,7 +308,7 @@ class SportsScores(
         val now = clock()
         val tz = zone()
         val picked = leagues(s, country()).let { ids -> Leagues.ALL.filter { it.id in ids } }
-        val follows = followed(s).filter { s.sportsMatchTv || !Leagues.matchTvOnly(it.league) }
+        val follows = followed(s).filter { providerLeagueEnabled(s, it.league) }
         fun midnight(days: Int) = Calendar.getInstance(tz).run {
             timeInMillis = now
             set(Calendar.HOUR_OF_DAY, 0)
@@ -302,13 +322,20 @@ class SportsScores(
         val allDates = if (day in -1..1) EspnDays.covering(midnight(-1), midnight(2)) else dayDates
         val followLeagues = followLeagues(follows)
         val keys = (picked.flatMap { l -> dayDates.map { "${l.id}|$it" } } + followLeagues.flatMap { l -> allDates.map { "$l|$it" } })
-            .distinct().filter { s.sportsMatchTv || !Leagues.matchTvOnly(it.substringBefore('|')) }
+            .distinct().filter { providerLeagueEnabled(s, it.substringBefore('|')) }
         val nhlDates = if (s.sportsNhl) keys.filter { it.substringBefore('|') == NhlJson.LEAGUE }
             .map { it.substringAfter('|') } else emptyList()
         val native = if (nhlDates.isEmpty()) emptyMap() else nhl.days(
             (dayDates.filter { it in nhlDates } + nhlDates).distinct(), cachedOnly, open)
             .mapKeys { (date, _) -> "${NhlJson.LEAGUE}|$date" }
-        val matchKeys = if (s.sportsMatchTv) keys.filter { it !in native && MatchTvJson.supports(it.substringBefore('|')) } else emptyList()
+        val champKeys = if (s.sportsChampionat) keys.filter { it !in native && ChampionatJson.supports(it.substringBefore('|')) } else emptyList()
+        if (!cachedOnly && champKeys.isNotEmpty()) championat.refresh((dayDates + allDates).distinct(), open)
+        val champ = champKeys.mapNotNull { key ->
+            val id = key.substringBefore('|')
+            championat.games(id, key.substringAfter('|'), open, allowEmpty = Leagues.matchTvOnly(id) && !s.sportsMatchTv)
+                ?.let { key to it }
+        }.toMap()
+        val matchKeys = if (s.sportsMatchTv) keys.filter { it !in native && it !in champ && MatchTvJson.supports(it.substringBefore('|')) } else emptyList()
         if (!cachedOnly && matchKeys.isNotEmpty()) {
             val center = midnight(day) + (midnight(day + 1) - midnight(day)) / 2
             val mainDate = EspnDays.covering(center, center + 1).first()
@@ -321,6 +348,7 @@ class SportsScores(
         val supplied = matchKeys.mapNotNull { key ->
             matchTv.games(key.substringBefore('|'), key.substringAfter('|'))?.let { key to it }
         }.toMap().toMutableMap()
+        supplied.putAll(champ)
         supplied.putAll(native)
         val groups = aggregateSports(s, picked.mapTo(HashSet()) { it.id } + followLeagues)
         if (!cachedOnly && groups.isNotEmpty()) aggregate.refresh(groups, dayDates, maxRequests = 2, open = open)
@@ -349,11 +377,14 @@ class SportsScores(
         val batch = firstBatch + extraBatch
         if (!cachedOnly) refresh(batch, now)
         val missingMatchTv = keys.filter { Leagues.matchTvOnly(it.substringBefore('|')) && it !in supplied }
+        fun extraFailed(key: String): Boolean =
+            (!s.sportsMatchTv || matchTv.failed(key.substringAfter('|'))) &&
+                (!s.sportsChampionat || !ChampionatJson.supports(key.substringBefore('|')) || championat.failed(key.substringAfter('|')))
         val pending = progressive && (originalKeys.any { fetched[it] == null } ||
             groups.any { sport -> dayDates.any { date -> aggregate.pending(sport, date) } } ||
-            missingMatchTv.any { !matchTv.failed(it.substringAfter('|')) })
+            missingMatchTv.any { !extraFailed(it) })
         val failed = originalKeys.any { fetched[it]?.ok == false } ||
-            missingMatchTv.any { matchTv.failed(it.substringAfter('|')) } ||
+            missingMatchTv.any(::extraFailed) ||
             (!progressive && !cachedOnly && originalKeys.any { fetched[it] == null })
 
         val local = SimpleDateFormat("yyyyMMdd", Locale.US).apply { timeZone = tz }
@@ -472,11 +503,12 @@ class SportsScores(
     suspend fun warmWindow(priority: List<String>) = withContext(Dispatchers.IO) {
         val s = settings.settings.first()
         val art = s.sportsArtwork ?: s.sportsScores
-        if (!s.sportsScores && !(art && s.sportsMatchTv)) return@withContext
+        if (!s.sportsScores && !(art && (s.sportsMatchTv || s.sportsChampionat))) return@withContext
         val picked = leagues(s, country())
         val ids = (listOf(Leagues.KHL, Leagues.RPL) + priority + picked.sorted()).distinct()
             .filter { it in picked && Leagues.byId(it) != null }
-        if (ids.isEmpty() && !(s.sportsMatchTv && priority.any(MatchTvJson::supports))) return@withContext
+        if (ids.isEmpty() && !(s.sportsMatchTv && priority.any(MatchTvJson::supports)) &&
+            !(s.sportsChampionat && priority.any(ChampionatJson::supports))) return@withContext
         lock.withLock {
             val now = clock()
             val today = EspnDays.covering(now, now + 1).first()
@@ -485,6 +517,8 @@ class SportsScores(
             val near = EspnDays.covering(now - 86_400_000L, now + 2 * 86_400_000L).toSet()
             val orderedDates = listOf(today) + dates.filter { it in near && it != today }.sortedDescending() +
                 dates.filter { it !in near }.sortedBy { kotlin.math.abs(dates.indexOf(it) - dates.indexOf(today)) }
+            if (s.sportsChampionat && (ids + priority).any(ChampionatJson::supports))
+                championat.refresh(orderedDates, open = false)
             if (s.sportsMatchTv && (ids + priority).any(MatchTvJson::supports))
                 matchTv.refresh(orderedDates, maxRequests = 2, open = false)
             if (!s.sportsScores) return@withLock
@@ -500,6 +534,7 @@ class SportsScores(
             fun eligible(k: String): Boolean {
                 val id = k.substringBefore('|'); val date = k.substringAfter('|')
                 if (Leagues.matchTvOnly(id) || id == NhlJson.LEAGUE && date in nativeDates) return false
+                if (s.sportsChampionat && ChampionatJson.supports(id) && championat.games(id, date, false) != null) return false
                 if (s.sportsMatchTv && MatchTvJson.supports(id) && matchTv.games(id, date) != null) return false
                 if (id.substringBefore('/') in groups && aggregate.games(id, date) != null) return false
                 restoreScore(k)
@@ -710,11 +745,14 @@ class SportsScores(
 
         fun followed(s: AppSettings): List<FollowedTeam> = s.sportsTeams.mapNotNull { e ->
             e.split(SEP).takeIf { it.size == 3 }?.let { (league, id, name) -> FollowedTeam(league, id, name) }
-        }.filter { s.sportsMatchTv || !Leagues.matchTvOnly(it.league) }.sortedBy { it.name }
+        }.filter { providerLeagueEnabled(s, it.league) }.sortedBy { it.name }
+
+        fun providerLeagueEnabled(s: AppSettings, id: String): Boolean =
+            !Leagues.matchTvOnly(id) || s.sportsMatchTv || s.sportsChampionat && ChampionatJson.supports(id)
 
         fun leagues(s: AppSettings, country: String): Set<String> =
             (if (s.sportsAllLeagues) Leagues.ALL.map { it.id } else s.sportsLeagues ?: Leagues.defaults(country))
-                .filterTo(LinkedHashSet()) { s.sportsMatchTv || !Leagues.matchTvOnly(it) }
+                .filterTo(LinkedHashSet()) { providerLeagueEnabled(s, it) }
 
         /** IDs are exact within a source. Across sources, only a same-league exact alias may bridge a follow. */
         fun followsSide(team: FollowedTeam, leagueId: String, side: Side): Boolean {
@@ -724,6 +762,7 @@ class SportsScores(
             fun source(id: String) = when {
                 id.startsWith("nhl:") -> "nhl"
                 id.startsWith("matchtv:") -> "matchtv"
+                id.startsWith("championat:") -> "championat"
                 else -> "default"
             }
             if (team.league != leagueId || source(team.teamId) == source(id)) return false

@@ -1201,6 +1201,9 @@ private fun SportsSection() {
         ToggleRow(t("NHL official data (experimental)"), settings.sportsNhl,
             { update { it.copy(sportsNhl = !it.sportsNhl) } }, tag = "setting_sports_nhl")
         Caption(t("Use only with permission to access NHL data. Disabled by default. NHL receives your IP address and requested dates, not your playlist."))
+        ToggleRow(t("Championat data (experimental)"), settings.sportsChampionat,
+            { update { it.copy(sportsChampionat = !it.sportsChampionat) } }, tag = "setting_sports_championat")
+        Caption(t("Optional Russian-language daily calendar. Use only where authorized. Championat receives your IP address and requested dates, not your playlist."))
         val artwork = settings.sportsArtwork ?: settings.sportsScores
         ToggleRow(t("Club and league emblems"), artwork, { update { it.copy(sportsArtwork = !(it.sportsArtwork ?: it.sportsScores)) } }, tag = "setting_sports_artwork")
         Caption(t("Loads club directories and recent match metadata for TV guide artwork independently of scores. Only league identifiers and dates are sent."))
@@ -1218,8 +1221,8 @@ private fun SportsSection() {
             Heading(t("Leagues"))
             val revision by graph.scores.catalogueRevision.collectAsStateWithLifecycle()
             val picked = app.tiviate.data.SportsScores.leagues(settings, country)
-            val catalogue = remember(revision, settings.sportsMatchTv) {
-                app.tiviate.core.sports.Leagues.ALL.filter { settings.sportsMatchTv || !app.tiviate.core.sports.Leagues.matchTvOnly(it.id) }
+            val catalogue = remember(revision, settings.sportsMatchTv, settings.sportsChampionat) {
+                app.tiviate.core.sports.Leagues.ALL.filter { app.tiviate.data.SportsScores.providerLeagueEnabled(settings, it.id) }
             }
             ToggleRow(t("All available leagues"), settings.sportsAllLeagues,
                 { update { it.copy(sportsAllLeagues = !it.sportsAllLeagues) } }, tag = "setting_all_sports_leagues")

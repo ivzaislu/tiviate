@@ -742,7 +742,7 @@ private fun SportsEventPage(event: EventTile, hidden: Boolean, modifier: Modifie
             } }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val tabs = if (game == null || game.game.id.startsWith("matchtv:")) listOf("Channels") else listOf("Channels", "Moments", "Line-ups", "Recent form", "Table")
+            val tabs = if (game == null || (game.game.id.startsWith("matchtv:") || game.game.id.startsWith("championat:") || game.game.id.startsWith("nhl:"))) listOf("Channels") else listOf("Channels", "Moments", "Line-ups", "Recent form", "Table")
             tabs.forEach { item -> SportChip(t(item), item == tab, "sports_detail_tab_${item.lowercase().replace(' ', '_')}") { tab = item } }
         }
         if (tab == "Channels") {
