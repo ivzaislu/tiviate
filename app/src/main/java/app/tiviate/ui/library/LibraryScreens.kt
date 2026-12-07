@@ -10,7 +10,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.runtime.key
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.paging.cachedIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -138,25 +148,70 @@ fun LibraryAllScreen(series: Boolean, category: String?, all: Boolean, newestFir
 internal fun LibraryGrid(
     pid: Long, series: Boolean, all: Boolean, category: String?, search: String, sort: Int, genre: String? = null, modifier: Modifier = Modifier,
     remoteData: OnlineLibraryData? = null,
+    focus: FocusRequester? = null,
+    onLeft: (() -> Unit)? = null,
 ) {
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
     val tv = LocalFormFactor.current == FormFactor.TV
     val phone = LocalFormFactor.current == FormFactor.PHONE
+    val entry = nav.currentEntry
+    val playlists by graph.playlists.playlists.collectAsStateWithLifecycle(emptyList())
+    val source = playlists.firstOrNull { it.id == pid }
+    val mode by remember(pid) { graph.playlists.portalOnDemand(pid) }.collectAsStateWithLifecycle(null)
+    val waiting = mode == null || (mode == true && remoteData?.ready != true)
     // A hidden group cannot safely be enforced against unscoped remote search results.
     val useRemote = remoteData != null && (search.isBlank() || remoteData.hidden.isEmpty())
-    var debouncedSearch by remember(search) { mutableStateOf(if (search.isBlank()) search else "") }
-    LaunchedEffect(search) { if (search.isNotBlank()) { delay(350); debouncedSearch = search } }
+    val viewKey = listOf(pid, series, all, category, search, sort, genre)
+    // Connection fields invalidate the RAM-only pager, never saveable state.
+    val sourceKey = listOf(source?.type, source?.url, source?.xtreamUser, source?.xtreamPass,
+        source?.userAgent, source?.enabled, source?.loadMovies, source?.loadSeries, mode)
+    var debouncedSearch by rememberSaveable(search) { mutableStateOf(if (search.isBlank()) search else "") }
+    LaunchedEffect(search) { if (debouncedSearch != search) { delay(350); debouncedSearch = search } }
     val feed = rememberOnlineFeed(remoteData.takeIf { useRemote && debouncedSearch == search }, all, category, debouncedSearch, sort, genre)
-    val online = rememberOnlinePages(feed, series, remoteData?.hidden.orEmpty())
+    var retryGeneration by rememberSaveable { mutableStateOf(0) }
+    val remoteKey = listOf(viewKey, sourceKey, remoteData?.hidden, retryGeneration)
+    val retained = if (feed != null && source != null && !waiting) remember(entry, remoteKey) {
+        entry.retain("remote-grid", remoteKey) { scope -> OnlinePagesMemory(feed, scope) }
+    } else null
+    val online = rememberOnlinePages(retained?.initialFeed, series, remoteData?.hidden.orEmpty(), retained)
     val remotePages = online?.pages
     val openOnline = rememberOpenOnlineTitle()
-    val movies = if (!useRemote && !series) remember(pid, all, category, search, sort) {
-        Pager(PagingConfig(pageSize = 60)) { graph.db.vod().movies(pid, all, category, search, sort) }.flow
+    val local = !waiting && !useRemote && source != null
+    val movies = if (local && !series) remember(entry, viewKey, sourceKey) {
+        entry.retain("local-movies", listOf(viewKey, sourceKey)) { scope ->
+            Pager(PagingConfig(pageSize = 60, maxSize = 300)) { graph.db.vod().movies(pid, all, category, search, sort) }.flow.cachedIn(scope)
+        }
     }.collectAsLazyPagingItems() else null
-    val shows = if (!useRemote && series) remember(pid, all, category, search, sort, genre) {
-        Pager(PagingConfig(pageSize = 60)) { graph.db.vod().series(pid, all, category, search, sort, genre) }.flow
+    val shows = if (local && series) remember(entry, viewKey, sourceKey) {
+        entry.retain("local-series", listOf(viewKey, sourceKey)) { scope ->
+            Pager(PagingConfig(pageSize = 60, maxSize = 300)) { graph.db.vod().series(pid, all, category, search, sort, genre) }.flow.cachedIn(scope)
+        }
     }.collectAsLazyPagingItems() else null
+    val gridState = key(pid, series, all, category, search, sort, genre) { rememberLazyGridState() }
+    var selectedKey by key(pid, series, all, category, search, sort, genre) { rememberSaveable { mutableStateOf<String?>(null) } }
+    var restoring by remember(viewKey) { mutableStateOf(selectedKey != null) }
+    val selectedFocus = remember { FocusRequester() }
+    var focusedIndex by remember(viewKey) { mutableStateOf(-1) }
+    val targetIndex = when {
+        selectedKey == null -> -1
+        useRemote -> remotePages?.itemSnapshotList?.let { snapshot ->
+            snapshot.items.indexOfFirst { it.key == selectedKey }.takeIf { it >= 0 }?.plus(snapshot.placeholdersBefore)
+        } ?: -1
+        series -> shows?.itemSnapshotList?.let { snapshot ->
+            snapshot.items.indexOfFirst { "s${it.seriesId}" == selectedKey }.takeIf { it >= 0 }?.plus(snapshot.placeholdersBefore)
+        } ?: -1
+        else -> movies?.itemSnapshotList?.let { snapshot ->
+            snapshot.items.indexOfFirst { "m${it.streamId}" == selectedKey }.takeIf { it >= 0 }?.plus(snapshot.placeholdersBefore)
+        } ?: -1
+    }
+    LaunchedEffect(restoring, targetIndex) {
+        if (restoring && targetIndex >= 0) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (gridState.layoutInfo.visibleItemsInfo.none { it.index == targetIndex })
+                gridState.scrollToItem(targetIndex)
+        }
+    }
     val newEpisodes by remember(pid) { graph.db.vod().seriesWithNewEpisodes(pid) }.collectAsStateWithLifecycle(emptyList())
     // The highlighted poster (a film or a series) and the films' details, fetched once each.
     var highlighted by remember(pid, series, all, category, search, useRemote) { mutableStateOf<Any?>(null) }
@@ -169,10 +224,16 @@ internal fun LibraryGrid(
         val playlist = graph.playlists.get(pid) ?: return@LaunchedEffect
         filmDetails[id] = graph.library.movieDetails(playlist, id)
     }
-    fun focusOn(item: Any?) = { focused: Boolean -> if (focused) highlighted = item else if (highlighted == item) highlighted = null }
+    fun focusOn(item: Any?, index: Int) = { focused: Boolean ->
+        if (focused) { highlighted = item; focusedIndex = index }
+        else if (highlighted == item) highlighted = null
+    }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val count = if (useRemote) remotePages?.itemCount ?: 0 else if (series) shows?.itemCount ?: 0 else movies?.itemCount ?: 0
-        if (useRemote && remoteData?.failed == true) app.tiviate.ui.components.ActionButton(t("Try again"), remoteData.retry)
+        if (useRemote && remoteData?.failed == true) app.tiviate.ui.components.ActionButton(t("Try again"), {
+            retryGeneration++
+            remoteData.retry()
+        })
         if (online?.canBack == true) app.tiviate.ui.components.ActionButton(t("Back"), online.back)
         val genreSupported = genre == null || (all && remoteData?.genreRoutes?.containsKey(genre) == true)
         if (useRemote && (remoteData?.supportsSort(sort, all, category) == false || !genreSupported || (genre != null && sort != VodSort.PROVIDER))) {
@@ -184,26 +245,44 @@ internal fun LibraryGrid(
             app.tiviate.ui.components.ActionButton(t("Try again"), { remotePages.retry() })
         }
         if (count == 0) {
-            val loading = useRemote && (remoteData?.loading == true || debouncedSearch != search ||
-                remotePages?.loadState?.refresh is androidx.paging.LoadState.Loading)
+            val loading = waiting || (useRemote && (remoteData?.loading == true || debouncedSearch != search ||
+                remotePages?.loadState?.refresh is androidx.paging.LoadState.Loading)) ||
+                movies?.loadState?.refresh is androidx.paging.LoadState.Loading ||
+                shows?.loadState?.refresh is androidx.paging.LoadState.Loading
             val empty = if (loading) t("Loading…") else if (search.isNotEmpty()) t("No titles match this search.") else t("Nothing here yet. Movies and series load after the channels; check again in a minute.")
             Text(empty, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
         }
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            LazyVerticalGrid(
-                // Posters stay shorter than the grid, so a highlighted one never needs to scroll itself into view.
-                columns = GridCells.Adaptive(if (phone) 104.dp else 130.dp),
-                modifier = Modifier.weight(1f).testTag("library_grid"),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+        LazyVerticalGrid(
+                columns = if (tv) GridCells.Fixed(8) else GridCells.Adaptive(if (phone) 104.dp else 130.dp),
+                state = gridState,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+                    .then(if (focus != null) Modifier.focusRequester(focus).focusGroup() else Modifier)
+                    .onPreviewKeyEvent { e ->
+                        if (tv && onLeft != null && e.type == KeyEventType.KeyDown &&
+                            e.key == Key.DirectionLeft && focusedIndex >= 0 &&
+                            gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == focusedIndex }?.column == 0) {
+                            onLeft(); true
+                        } else false
+                    }.testTag("library_grid"),
+                contentPadding = FocusRoom,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (useRemote) {
-                    if (remotePages != null) items(remotePages.itemCount, key = remotePages.itemKey { it.key }) { i ->
+                    if (remotePages != null) items(remotePages.itemCount, key = remotePages.itemKey { it.key },
+                        span = { index ->
+                            if (remotePages.peek(index)?.entry is app.tiviate.data.catalog.VodCatalogEntry.Title) GridItemSpan(1)
+                            else GridItemSpan(maxLineSpan)
+                        }) { i ->
                         val item = remotePages[i] ?: return@items
                         when (val entry = item.entry) {
                             is app.tiviate.data.catalog.VodCatalogEntry.Title -> online?.feed?.sessionFor(entry)?.let { session ->
                                 val card = OnlineTitle(session, entry)
-                                PosterCard(entry.title, entry.poster, "library_item_$i", focusOn(card)) { openOnline(card, false) }
+                                PosterCard(entry.title, entry.poster, "library_item_$i", focusOn(card, i),
+                                    modifier = RestorePosterFocus(tv && restoring && selectedKey == item.key, selectedFocus) { restoring = false }) {
+                                    selectedKey = item.key
+                                    openOnline(card, false)
+                                }
                             }
                             is app.tiviate.data.catalog.VodCatalogEntry.Category ->
                                 app.tiviate.ui.components.ActionButton(entry.title, { online?.folder?.invoke(entry) })
@@ -214,20 +293,34 @@ internal fun LibraryGrid(
                 } else if (series && shows != null) {
                     items(shows.itemCount, key = shows.itemKey { "s${it.seriesId}" }) { i ->
                         val s = shows[i]
-                        PosterCard(s?.name.orEmpty(), s?.cover, "library_item_$i", focusOn(s), newTag = s?.seriesId?.takeIf { it in newEpisodes }?.let { "library_new_$it" }) {
-                            s?.let { nav.push(Screen.SeriesDetails(pid, it.seriesId)) }
+                        PosterCard(s?.name.orEmpty(), s?.cover, "library_item_$i", focusOn(s, i), newTag = s?.seriesId?.takeIf { it in newEpisodes }?.let { "library_new_$it" },
+                            modifier = RestorePosterFocus(tv && restoring && s != null && selectedKey == "s${s.seriesId}", selectedFocus) { restoring = false }) {
+                            s?.let { selectedKey = "s${it.seriesId}"; nav.push(Screen.SeriesDetails(pid, it.seriesId)) }
                         }
                     }
                 } else if (movies != null) {
                     items(movies.itemCount, key = movies.itemKey { "m${it.streamId}" }) { i ->
                         val m = movies[i]
-                        PosterCard(m?.name.orEmpty(), m?.poster, "library_item_$i", focusOn(m)) { m?.let { nav.push(Screen.MovieDetails(pid, it.streamId)) } }
+                        PosterCard(m?.name.orEmpty(), m?.poster, "library_item_$i", focusOn(m, i),
+                            modifier = RestorePosterFocus(tv && restoring && m != null && selectedKey == "m${m.streamId}", selectedFocus) { restoring = false }) {
+                            m?.let { selectedKey = "m${it.streamId}"; nav.push(Screen.MovieDetails(pid, it.streamId)) }
+                        }
                     }
                 }
             }
-            if (tv) InfoPanel(highlighted, (highlighted as? MovieEntity)?.let { filmDetails[it.streamId] })
-        }
+        if (tv) InfoPanel(highlighted, (highlighted as? MovieEntity)?.let { filmDetails[it.streamId] })
     }
+}
+
+/** Restore only after the selected poster has actually been composed. */
+@Composable
+private fun RestorePosterFocus(active: Boolean, requester: FocusRequester, onRestored: () -> Unit): Modifier {
+    if (!active) return Modifier
+    LaunchedEffect(requester) {
+        focusSoon(requester)
+        onRestored()
+    }
+    return Modifier.focusRequester(requester)
 }
 
 @Composable
@@ -238,11 +331,11 @@ internal fun SearchField(query: String, onChange: (String) -> Unit) =
 /** What the highlighted film or series is about (TV): name, year, genre, rating and the description. */
 @Composable
 private fun InfoPanel(item: Any?, film: XtreamDetails?) {
-    Column(Modifier.width(300.dp).fillMaxHeight().testTag("library_info"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().height(104.dp).testTag("library_info"), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         when (item) {
-            is MovieEntity -> TitleInfo(item.name, filmParts(film ?: XtreamDetails()), film?.rating ?: item.rating, film?.plot, 12)
-            is SeriesEntity -> TitleInfo(item.name, seriesParts(item), item.rating, item.plot, 12)
-            is OnlineTitle -> TitleInfo(item.title.title, listOfNotNull(item.title.metadata["year"], item.title.metadata["genre"]), item.title.metadata["rating"], item.title.plot, 12)
+            is MovieEntity -> TitleInfo(item.name, filmParts(film ?: XtreamDetails()), film?.rating ?: item.rating, film?.plot, 2)
+            is SeriesEntity -> TitleInfo(item.name, seriesParts(item), item.rating, item.plot, 2)
+            is OnlineTitle -> TitleInfo(item.title.title, listOfNotNull(item.title.metadata["year"], item.title.metadata["genre"]), item.title.metadata["rating"], item.title.plot, 2)
         }
     }
 }
@@ -299,10 +392,11 @@ internal fun Chip(label: String, selected: Boolean, tag: String, modifier: Modif
 @Composable
 internal fun PosterCard(
     title: String, poster: String?, tag: String, onFocus: (Boolean) -> Unit = {}, newTag: String? = null, width: Dp? = null, rank: Int? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     FocusSurface(
-        onClick = onClick, modifier = (if (width != null) Modifier.width(width) else Modifier).testTag(tag).onFocusChanged { onFocus(it.hasFocus) },
+        onClick = onClick, modifier = (if (width != null) modifier.width(width) else modifier).testTag(tag).onFocusChanged { onFocus(it.hasFocus) },
         shape = Tokens.SmallShape, scale = 1.05f,
     ) {
         Column {

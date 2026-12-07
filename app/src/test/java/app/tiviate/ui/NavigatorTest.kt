@@ -17,6 +17,20 @@ class NavigatorTest {
         assertFalse(nav.canGoBack)
     }
 
+    @Test fun backRestoresSameEntryAndNewVisitGetsDifferentId() {
+        val nav = Navigator(Screen.Guide)
+        nav.openLibrary(false)
+        val entry = nav.currentEntry
+        nav.push(Screen.MovieDetails(1, 2))
+        assertNotEquals(entry.id, nav.currentEntry.id)
+        assertTrue(nav.back())
+        assertSame(entry, nav.currentEntry)
+        assertTrue(nav.back())
+        nav.openLibrary(false)
+        assertNotEquals(entry.id, nav.currentEntry.id)
+        nav.close()
+    }
+
     @Test fun sameLibrarySectionDoesNotAddHistory() {
         val nav = Navigator(Screen.SeriesLibrary)
         nav.openLibrary(true)

@@ -3,6 +3,13 @@ package app.tiviate.ui.library
 import androidx.compose.runtime.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.Pager
+import androidx.paging.PagingData
+import androidx.paging.cachedIn
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import androidx.paging.PagingConfig
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
@@ -244,33 +251,55 @@ internal class OnlinePageView(
     val resume: (VodCatalogCursor) -> Unit,
 )
 
-@Composable
-internal fun rememberOnlinePages(feed: LibraryFeed?, series: Boolean, hidden: Set<String>): OnlinePageView? {
-    if (feed == null) return null
-    var active by remember(feed) { mutableStateOf(feed) }
-    var cursor by remember(feed) { mutableStateOf(feed.start()) }
-    var stack by remember(feed) { mutableStateOf<List<Pair<LibraryFeed, VodCatalogCursor?>>>(emptyList()) }
-    val start = cursor ?: return null
-    val current = active
-    val kind = if (series) VodCatalogKind.SERIES else VodCatalogKind.MOVIE
-    val pages = remember(current, start, kind, hidden) {
-        Pager(PagingConfig(pageSize = 50, initialLoadSize = 50, prefetchDistance = 8,
+/** Bounded paging window retained only while this navigation entry remains on the back stack. */
+internal class OnlinePagesMemory(val initialFeed: LibraryFeed, private val scope: CoroutineScope? = null) {
+    var active by mutableStateOf(initialFeed)
+    var cursor by mutableStateOf(initialFeed.start())
+    var stack by mutableStateOf<List<Pair<LibraryFeed, VodCatalogCursor?>>>(emptyList())
+    private var flowKey: List<Any?>? = null
+    private var retainedFlow: Flow<PagingData<RemoteVodRowItem>>? = null
+    private var pagerScope: CoroutineScope? = null
+
+    fun flow(current: LibraryFeed, start: VodCatalogCursor, kind: VodCatalogKind, hidden: Set<String>): Flow<PagingData<RemoteVodRowItem>> {
+        val key = listOf(current, start, kind, hidden)
+        if (flowKey == key) retainedFlow?.let { return it }
+        pagerScope?.cancel()
+        val pages = Pager(PagingConfig(pageSize = 50, initialLoadSize = 50, prefetchDistance = 8,
             enablePlaceholders = false, maxSize = 300)) {
             RemoteVodPagingSource(current, start, null, kind, hidden)
         }.flow
+        val child = scope?.let { CoroutineScope(it.coroutineContext + SupervisorJob(it.coroutineContext[Job])) }
+        pagerScope = child
+        val result = if (child != null) pages.cachedIn(child) else pages
+        retainedFlow = result
+        flowKey = key
+        return result
+    }
+}
+
+@Composable
+internal fun rememberOnlinePages(feed: LibraryFeed?, series: Boolean, hidden: Set<String>,
+                                 retained: OnlinePagesMemory? = null): OnlinePageView? {
+    if (feed == null) return null
+    val memory = retained ?: remember(feed) { OnlinePagesMemory(feed) }
+    val start = memory.cursor ?: return null
+    val current = memory.active
+    val kind = if (series) VodCatalogKind.SERIES else VodCatalogKind.MOVIE
+    val pages = remember(memory, current, start, kind, hidden) {
+        memory.flow(current, start, kind, hidden)
     }.collectAsLazyPagingItems()
-    return OnlinePageView(current, pages, stack.isNotEmpty(), {
-        stack.lastOrNull()?.let { (previous, previousCursor) ->
-            active = previous; cursor = previousCursor; stack = stack.dropLast(1)
+    return OnlinePageView(current, pages, memory.stack.isNotEmpty(), {
+        memory.stack.lastOrNull()?.let { (previous, previousCursor) ->
+            memory.active = previous; memory.cursor = previousCursor; memory.stack = memory.stack.dropLast(1)
         }
     }, { category ->
-        if (stack.size < 16) current.sessionFor(category.cursor)?.let { session ->
-            stack = stack + (current to start)
+        if (memory.stack.size < 16) current.sessionFor(category.cursor)?.let { session ->
+            memory.stack = memory.stack + (current to start)
             val nested = LibraryFeed(listOf(LibraryFeedRoute(session, initial = category.cursor)))
-            active = nested
-            cursor = nested.start()
+            memory.active = nested
+            memory.cursor = nested.start()
         }
-    }, { next -> cursor = next })
+    }, { next -> memory.cursor = next })
 }
 
 

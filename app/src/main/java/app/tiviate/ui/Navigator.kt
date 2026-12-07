@@ -4,6 +4,11 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import app.tiviate.AppGraph
 import app.tiviate.data.db.PlaylistType
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import java.util.UUID
 
 sealed interface Screen {
     data object Loading : Screen
@@ -40,37 +45,65 @@ sealed interface Screen {
     data object MultiView : Screen
 }
 
-/** A tiny back stack; screens are cheap to recreate and state that must survive lives in view models/DB. */
-class Navigator(initial: Screen) {
-    private val stack = mutableStateListOf(initial)
+/** In-memory state for a single visit; provider routes are never serialized. */
+internal class NavigationEntry(val screen: Screen) {
+    val id = UUID.randomUUID().toString()
+    private class Retained(val key: Any, val scope: CoroutineScope, val value: Any)
+    private val retained = mutableMapOf<String, Retained>()
 
-    val current: Screen get() = stack.last()
+    @Suppress("UNCHECKED_CAST")
+    fun <T : Any> retain(slot: String, key: Any, create: (CoroutineScope) -> T): T {
+        retained[slot]?.let { if (it.key == key) return it.value as T }
+        retained.remove(slot)?.scope?.cancel()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val value = create(scope)
+        retained[slot] = Retained(key, scope, value)
+        return value
+    }
+
+    fun close() {
+        retained.values.forEach { it.scope.cancel() }
+        retained.clear()
+    }
+}
+
+/** Back stack with a unique, disposable state owner for each visit. */
+class Navigator(initial: Screen) {
+    private val stack = mutableStateListOf(NavigationEntry(initial))
+    internal val currentEntry: NavigationEntry get() = stack.last()
+    internal val entryIds: List<String> get() = stack.map { it.id }
+
+    val current: Screen get() = currentEntry.screen
     val canGoBack: Boolean get() = stack.size > 1
-    /** The screen under the current one, if any. */
-    val previous: Screen? get() = stack.getOrNull(stack.lastIndex - 1)
+    val previous: Screen? get() = stack.getOrNull(stack.lastIndex - 1)?.screen
 
     fun push(screen: Screen) {
-        if (stack.last() != screen) stack.add(screen)
+        if (current != screen) stack.add(NavigationEntry(screen))
     }
 
     /** Switch between the two library sections without stacking each switch on Back. */
     fun openLibrary(series: Boolean) {
         val target = if (series) Screen.SeriesLibrary else Screen.Library
         if (current == target) return
-        if (current == Screen.Library || current == Screen.SeriesLibrary) stack[stack.lastIndex] = target
-        else push(target)
+        if (current == Screen.Library || current == Screen.SeriesLibrary) {
+            currentEntry.close()
+            stack[stack.lastIndex] = NavigationEntry(target)
+        } else push(target)
     }
 
     fun replaceAll(screen: Screen) {
+        stack.forEach { it.close() }
         stack.clear()
-        stack.add(screen)
+        stack.add(NavigationEntry(screen))
     }
 
     fun back(): Boolean {
         if (stack.size <= 1) return false
-        stack.removeAt(stack.lastIndex)
+        stack.removeAt(stack.lastIndex).close()
         return true
     }
+
+    internal fun close() = stack.forEach { it.close() }
 }
 
 val LocalGraph = staticCompositionLocalOf<AppGraph> { error("AppGraph not provided") }

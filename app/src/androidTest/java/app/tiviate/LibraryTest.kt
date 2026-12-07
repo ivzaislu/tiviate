@@ -62,7 +62,7 @@ class LibraryTest {
         fixtures.shutdown()
     }
 
-    private fun openLibrary(series: Boolean = false) {
+    private fun openLibrary(series: Boolean = false, home: Boolean = true) {
         Remote.right()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("guide_screen") }
         rule.waitForIdle()
@@ -74,7 +74,11 @@ class LibraryTest {
         rule.waitForIdle()
         rule.downToRail(if (series) "rail_series" else "rail_library") // past Sports when the playlist has a guide
         Remote.ok()
-        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("library_screen") && rule.onAllNodesWithTagExists("library_rows") }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("library_screen") && rule.onAllNodesWithTagExists("library_grid") }
+        if (home) {
+            rule.onNodeWithTag("library_view_home").activate()
+            rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("library_rows") }
+        }
     }
 
     /** The home's rows come into view as they are scrolled to: scroll to the row with [key] ("c:<group>", "mylist"…). */
@@ -116,6 +120,19 @@ class LibraryTest {
     private fun shows(tag: String, text: String): Boolean {
         val t: SemanticsMatcher = hasText(text, substring = true)
         return rule.onAllNodes(hasTestTag(tag) and (t or hasAnyDescendant(t)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @Test
+    fun backFromMovieDetailsRestoresSearchAndPosterFocus() {
+        openLibrary(home = false)
+        rule.onNodeWithTag("library_search_input").performTextInput("FILM")
+        rule.waitUntil(5_000) { shows("library_item_0", "Test Film") }
+        rule.onNodeWithTag("library_item_0").activate()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("library_details") }
+        Remote.back()
+        rule.waitUntil(5_000) { shows("library_item_0", "Test Film") && rule.onAllNodesWithTagExists("library_search_input") }
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag("library_item_0").assertIsFocused() }.isSuccess }
+        assertTrue(shows("library_search_input", "FILM"))
     }
 
     /** Sam: search Movies & Series by name. */

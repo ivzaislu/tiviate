@@ -44,6 +44,15 @@ fun AppRoot() {
     val graph = LocalGraph.current
     val context = LocalContext.current
     val nav = remember { Navigator(Screen.Loading) }
+    val screenState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val activeEntryIds = nav.entryIds
+    val previousEntryIds = remember { mutableSetOf<String>() }
+    LaunchedEffect(activeEntryIds) {
+        (previousEntryIds - activeEntryIds.toSet()).forEach { screenState.removeState(it) }
+        previousEntryIds.clear()
+        previousEntryIds.addAll(activeEntryIds)
+    }
+    androidx.compose.runtime.DisposableEffect(nav) { onDispose { nav.close() } }
     // Which layouts to use: TV, or the touch layouts on phones and upright tablets.
     val config = androidx.compose.ui.platform.LocalConfiguration.current
     val formFactor = forcedFormFactor ?: remember(config.smallestScreenWidthDp) { formFactorOf(isTvDevice(context), config.smallestScreenWidthDp) }
@@ -236,7 +245,7 @@ fun AppRoot() {
                 is Screen.Syncing -> SyncingScreen(screen.playlistId, screen.isEdit)
                 Screen.Player -> if (phoneLayout && portrait) app.tiviate.ui.phone.PhoneHome() else PlayerScreen()
                 Screen.Guide -> if (phoneLayout) app.tiviate.ui.phone.PhoneGuide() else GuideScreen()
-                Screen.Search -> SearchScreen()
+                Screen.Search -> screenState.SaveableStateProvider(nav.currentEntry.id) { SearchScreen() }
                 Screen.Sports -> SearchScreen(sports = true)
                 is Screen.ManageChannels -> app.tiviate.ui.organise.ManageChannelsScreen(screen.playlistId, screen.category, screen.reorder)
                 is Screen.ManageGroups -> app.tiviate.ui.organise.ManageGroupsScreen(screen.playlistId)
@@ -244,10 +253,12 @@ fun AppRoot() {
                 Screen.OptionCards -> app.tiviate.ui.organise.OptionCardsScreen()
                 Screen.RemoteButtonSettings -> app.tiviate.ui.organise.RemoteButtonsScreen()
                 Screen.Settings -> SettingsScreen()
-                Screen.Library -> androidx.compose.runtime.key(false) { app.tiviate.ui.library.LibraryScreen(seriesTab = false) }
-                Screen.SeriesLibrary -> androidx.compose.runtime.key(true) { app.tiviate.ui.library.LibraryScreen(seriesTab = true) }
+                Screen.Library -> screenState.SaveableStateProvider(nav.currentEntry.id) { app.tiviate.ui.library.LibraryScreen(seriesTab = false) }
+                Screen.SeriesLibrary -> screenState.SaveableStateProvider(nav.currentEntry.id) { app.tiviate.ui.library.LibraryScreen(seriesTab = true) }
                 is Screen.Person -> app.tiviate.ui.library.PersonScreen(screen.playlistId, screen.personId)
-                is Screen.LibraryAll -> app.tiviate.ui.library.LibraryAllScreen(screen.series, screen.category, screen.all, screen.newest, screen.playlistId)
+                is Screen.LibraryAll -> screenState.SaveableStateProvider(nav.currentEntry.id) {
+                    app.tiviate.ui.library.LibraryAllScreen(screen.series, screen.category, screen.all, screen.newest, screen.playlistId)
+                }
                 is Screen.MovieDetails -> app.tiviate.ui.library.MovieDetailsScreen(screen.playlistId, screen.streamId, screen.remote)
                 is Screen.SeriesDetails -> app.tiviate.ui.library.SeriesDetailsScreen(screen.playlistId, screen.seriesId, screen.remote)
                 is Screen.VodPlayer -> app.tiviate.ui.library.VodPlayerScreen(screen.item)

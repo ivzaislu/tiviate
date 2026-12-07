@@ -6,6 +6,7 @@ import app.tiviate.data.LibraryRepository
 import app.tiviate.data.catalog.*
 import app.tiviate.data.sync.SyncException
 import app.tiviate.ui.LocalGraph
+import app.tiviate.ui.LocalNavigator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -76,50 +77,63 @@ private fun rememberLane(target: GlobalVodTarget, query: String, permits: Semaph
     return key(kinds) { rememberLanePages(target, query, kinds, permits) }
 }
 
+private class SearchLaneMemory(val session: RemoteVodSession?) {
+    var hits by mutableStateOf<List<OnlineSearchHit>>(emptyList())
+    var page by mutableStateOf<VodCatalogPage?>(null)
+    var cursor by mutableStateOf<VodCatalogCursor?>(null)
+    var visited by mutableStateOf<Set<String>>(emptySet())
+    var retry by mutableIntStateOf(0)
+    var step by mutableIntStateOf(0)
+    var loading by mutableStateOf(true)
+    var failed by mutableStateOf(false)
+    var completed by mutableStateOf(false)
+}
+
 @Composable
 private fun rememberLanePages(
     target: GlobalVodTarget, query: String, kinds: Set<VodCatalogKind>, permits: Semaphore,
 ): SearchLane {
     val graph = LocalGraph.current
-    val session = remember { runCatching { target.open(graph.library) }.getOrNull() }
-    var hits by remember { mutableStateOf<List<OnlineSearchHit>>(emptyList()) }
-    var page by remember { mutableStateOf<VodCatalogPage?>(null) }
-    var cursor by remember { mutableStateOf<VodCatalogCursor?>(null) }
-    var visited by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var retry by remember { mutableIntStateOf(0) }
-    var step by remember { mutableIntStateOf(0) }
-    var loading by remember { mutableStateOf(true) }
-    var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(cursor, retry) {
-        loading = true
-        failed = false
+    val owner = LocalNavigator.current.currentEntry
+    val memoryKey = listOf(query, kinds, target.playlist.url, target.playlist.xtreamUser,
+        target.playlist.xtreamPass, target.playlist.userAgent, target.playlist.enabled)
+    val state = remember(owner, memoryKey) {
+        owner.retain("search-lane:" + target.key, memoryKey) {
+            SearchLaneMemory(runCatching { target.open(graph.library) }.getOrNull())
+        }
+    }
+    LaunchedEffect(state.cursor, state.retry) {
+        if (state.completed) return@LaunchedEffect
+        state.loading = true
+        state.failed = false
         try {
-            val source = session ?: throw SyncException("Provider unavailable")
+            val source = state.session ?: throw SyncException("Provider unavailable")
             val result = permits.withPermit {
                 withTimeoutOrNull(15_000L) {
-                    cursor?.let { source.page(it) } ?: source.search(query)
+                    state.cursor?.let { source.page(it) } ?: source.search(query)
                 } ?: throw SyncException("Search timed out")
             }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            if (page?.let { GlobalVodSearch.samePage(it, result) } == true && cursor != null)
+            if (state.page?.let { GlobalVodSearch.samePage(it, result) } == true && state.cursor != null)
                 throw SyncException("Provider repeated a search page")
             val rows = GlobalVodSearch.visible(result, kinds, query)
-            val added = rows.mapIndexed { i, entry -> OnlineSearchHit(target, source, entry, "${target.key}:$step:$i") }
-            hits = if (cursor == null) added else hits + added
-            cursor?.route?.let { visited = visited + it }
-            step++
-            page = result
+            val added = rows.mapIndexed { i, entry -> OnlineSearchHit(target, source, entry, "${target.key}:${state.step}:$i") }
+            state.hits = if (state.cursor == null) added else state.hits + added
+            state.cursor?.route?.let { state.visited = state.visited + it }
+            state.step++
+            state.page = result
+            state.completed = true
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { failed = true }
-        finally { loading = false }
+        catch (_: Exception) { state.failed = true; state.completed = true }
+        finally { state.loading = false }
     }
-    val next = page?.next
-    val canAdvance = !loading && !failed && next != null && next.route !in visited &&
-        next.route != cursor?.route && step < 32 && hits.size < 300
+    val next = state.page?.next
+    val canAdvance = !state.loading && !state.failed && next != null && next.route !in state.visited &&
+        next.route != state.cursor?.route && state.step < 32 && state.hits.size < 300
     return SearchLane(
-        hits, loading,
-        failed || kinds != target.kinds || page?.let { !it.endKnown || it.next != null } == true,
-        if (canAdvance) ({ cursor = next }) else null,
-        if (failed && !loading) ({ retry++ }) else null,
+        state.hits, state.loading,
+        state.failed || kinds != target.kinds || state.page?.let { !it.endKnown || it.next != null } == true,
+        if (canAdvance) ({ state.completed = false; state.cursor = next }) else null,
+        if (state.failed && !state.loading) ({ state.completed = false; state.retry++ }) else null,
     )
 }

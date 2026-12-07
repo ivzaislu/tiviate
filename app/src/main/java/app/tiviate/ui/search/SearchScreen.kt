@@ -26,6 +26,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,10 +89,14 @@ import app.tiviate.ui.tf
 fun SearchScreen(sports: Boolean = false) {
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
-    var text by remember { mutableStateOf("") }
+    var text by rememberSaveable { mutableStateOf("") }
     var result by remember { mutableStateOf(SearchResult(emptyList(), emptyList())) }
     var userAgent by remember { mutableStateOf<String?>(null) }
     val field = remember { FocusRequester() }
+    var selectedTitle by androidx.compose.runtime.key(text.trim()) { rememberSaveable { mutableStateOf<String?>(null) } }
+    var restoreTitle by remember(text.trim()) { mutableStateOf(selectedTitle != null) }
+    val titleFocus = remember { FocusRequester() }
+    val titleRowState = androidx.compose.runtime.key(text.trim()) { rememberLazyListState() }
     val context = androidx.compose.ui.platform.LocalContext.current
     var toast by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(toast) { if (toast != null) { delay(2_500); toast = null } }
@@ -185,6 +191,16 @@ fun SearchScreen(sports: Boolean = false) {
         Triple(hit.title, t(if (series) "Series" else "Movies") + " · " + source?.name.orEmpty(),
             if (series) Screen.SeriesDetails(hit.playlistId, hit.localId) as Screen
             else Screen.MovieDetails(hit.playlistId, hit.localId) as Screen)
+    }
+    val localTitleKeys = localHits.map { "local:${it.playlistId}:${it.kind}:${it.localId}" }
+    val titleKeys = localTitleKeys + onlineResults.hits.map { "remote:" + it.key }
+    val titleIndex = titleKeys.indexOf(selectedTitle)
+    LaunchedEffect(restoreTitle, titleIndex) {
+        if (restoreTitle && titleIndex >= 0) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (titleRowState.layoutInfo.visibleItemsInfo.none { it.index == titleIndex })
+                titleRowState.scrollToItem(titleIndex)
+        }
     }
     var selectingRemote by remember { mutableStateOf(false) }
     val latestQuery by androidx.compose.runtime.rememberUpdatedState(query)
@@ -468,10 +484,12 @@ fun SearchScreen(sports: Boolean = false) {
                             when (selected) {
                                 is app.tiviate.data.catalog.RemoteVodSelection.Movie -> {
                                     if (searchSettings.searchHistoryOn) graph.settings.update { it.copy(recentSearches = app.tiviate.data.rememberSearch(it.recentSearches, query)) }
+                                    selectedTitle = "remote:" + hit.key
                                     nav.push(Screen.MovieDetails(selected.row.playlistId, selected.row.streamId, handle))
                                 }
                                 is app.tiviate.data.catalog.RemoteVodSelection.Series -> {
                                     if (searchSettings.searchHistoryOn) graph.settings.update { it.copy(recentSearches = app.tiviate.data.rememberSearch(it.recentSearches, query)) }
+                                    selectedTitle = "remote:" + hit.key
                                     nav.push(Screen.SeriesDetails(selected.row.playlistId, selected.row.seriesId, handle))
                                 }
                                 else -> toast = "Title identity could not be matched safely. Open it in its category or local library."
@@ -483,9 +501,12 @@ fun SearchScreen(sports: Boolean = false) {
                 }
             }
             Section(t("Movies & Series")) {
-                LazyRow(Modifier.roomForFocus(), contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    itemsIndexed(titles, key = { i, _ -> "local:$i" }) { i, (name, kind, screen) ->
-                        SearchTitleResult(name, kind, "search_title_$i") {
+                LazyRow(Modifier.roomForFocus(), state = titleRowState, contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    itemsIndexed(titles, key = { i, _ -> localTitleKeys[i] }) { i, (name, kind, screen) ->
+                        val restore = restoreTitle && selectedTitle == localTitleKeys[i]
+                        SearchTitleResult(name, kind, "search_title_$i",
+                            modifier = SearchRestoreFocus(restore, titleFocus) { restoreTitle = false }) {
+                            selectedTitle = localTitleKeys[i]
                             if (searchSettings.searchHistoryOn) { val q = text; graph.appScope.launch { graph.settings.update { it.copy(recentSearches = app.tiviate.data.rememberSearch(it.recentSearches, q)) } } }
                             nav.push(screen)
                         }
@@ -493,7 +514,8 @@ fun SearchScreen(sports: Boolean = false) {
                     itemsIndexed(onlineResults.hits, key = { _, hit -> "remote:" + hit.key }) { i, hit ->
                         SearchTitleResult(hit.entry.title,
                             t(if (hit.entry.kind == app.tiviate.data.catalog.VodCatalogKind.SERIES) "Series" else "Movies") + " · " + hit.target.playlist.name,
-                            "search_online_title_$i") { openOnline(hit) }
+                            "search_online_title_$i",
+                            modifier = SearchRestoreFocus(restoreTitle && selectedTitle == "remote:" + hit.key, titleFocus) { restoreTitle = false }) { openOnline(hit) }
                     }
                     onlineResults.advance?.let { advance ->
                         item(key = "more_titles") { ActionButton(t("More results"), advance) }
@@ -590,8 +612,15 @@ private fun ProgrammeSection(
 }
 
 @Composable
-private fun SearchTitleResult(name: String, kind: String, tag: String, open: () -> Unit) {
-    FocusSurface(onClick = open, modifier = Modifier.width(220.dp).testTag(tag)) {
+private fun SearchRestoreFocus(active: Boolean, requester: FocusRequester, onRestored: () -> Unit): Modifier {
+    if (!active) return Modifier
+    LaunchedEffect(requester) { focusSoon(requester); onRestored() }
+    return Modifier.focusRequester(requester)
+}
+
+@Composable
+private fun SearchTitleResult(name: String, kind: String, tag: String, modifier: Modifier = Modifier, open: () -> Unit) {
+    FocusSurface(onClick = open, modifier = modifier.width(220.dp).testTag(tag)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.Medium))
             Text(kind, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
