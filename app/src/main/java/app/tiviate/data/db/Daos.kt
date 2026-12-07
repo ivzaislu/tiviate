@@ -451,9 +451,12 @@ interface EpgDao {
 
     /** Sports, step 1: the categories of what starts in [fromMs, toMs) on the playlist's visible channels and runs past [nowMs]. */
     @Query(
-        """SELECT DISTINCT p.category FROM programme p JOIN epg_source s ON s.id = p.sourceId AND p.generation = s.activeGeneration
-           WHERE p.category IS NOT NULL AND p.startMs >= :fromMs AND p.startMs < :toMs AND p.stopMs > :nowMs
-             AND p.epgRef IN (SELECT c.epgRef FROM channel c WHERE c.playlistId = :playlistId AND ${ChannelQuery.VISIBLE})""",
+        """SELECT DISTINCT p.category FROM
+           (SELECT DISTINCT c.epgRef FROM channel c WHERE c.playlistId = :playlistId AND c.epgRef IS NOT NULL AND ${ChannelQuery.VISIBLE}) refs
+           CROSS JOIN programme p INDEXED BY index_programme_epgRef_startMs
+           JOIN epg_source s ON s.id = p.sourceId AND p.generation = s.activeGeneration
+           WHERE p.epgRef = refs.epgRef AND p.category IS NOT NULL
+             AND p.startMs >= :fromMs AND p.startMs < :toMs AND p.stopMs > :nowMs""",
     )
     suspend fun categoriesBetween(playlistId: Long, fromMs: Long, toMs: Long, nowMs: Long): List<String>
 

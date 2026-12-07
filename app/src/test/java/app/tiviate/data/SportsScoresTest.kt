@@ -97,6 +97,39 @@ class SportsScoresTest {
     }
 
     @Test
+    fun progressiveBoardReturnsBeforeAllLeaguesAndCompletesWithoutLosingResults() = runBlocking {
+        scoresOn("soccer/eng.1", "soccer/esp.1", "soccer/ger.1", "soccer/ita.1", "soccer/fra.1", Leagues.RPL)
+        answers["${Leagues.RPL}|20261129"] = day(event("rpl1", now - 15 * MIN, Team("1", "Zenit St Petersburg"),
+            Team("2", "Spartak Moscow"), state = "in"))
+        val first = scores.board(null, SportsDay.TODAY, progressive = true)!!
+        assertTrue(first.pending)
+        assertFalse(first.failed)
+        assertTrue(asked.size <= 8)
+        assertTrue(first.leagues.any { it.first.id == Leagues.RPL })
+        val second = scores.board(null, SportsDay.TODAY, progressive = true)!!
+        assertFalse(second.pending)
+        assertFalse(second.failed)
+        assertTrue(second.leagues.any { it.first.id == Leagues.RPL })
+    }
+
+    @Test
+    fun guidePublishesOnAirBeforeLaterAndReusesCompleteCache() = runBlocking {
+        val (pid, source) = playlist()
+        channels(pid, "Beacon Sports" to "$source:a")
+        db.epg().insertProgrammes(listOf(
+            programme("$source:a", "Arsenal v Chelsea", now - 30 * MIN),
+            programme("$source:a", "Bayern Munich v Borussia Dortmund", now + HOUR)))
+        val finder = SportsFinder(db, { now }, { 1L })
+        val partials = mutableListOf<SportsNow>()
+        val full = finder.find(pid) { partials += it }
+        assertEquals(1, partials.size)
+        assertEquals(1, partials.single().onNow.size)
+        assertTrue(partials.single().later.isEmpty())
+        assertEquals(1, full.later.size)
+        assertEquals(full, finder.find(pid) { error("Full cache should be reused") })
+    }
+
+    @Test
     fun artworkOptInIsIndependentAndHistoryIsBounded() = runBlocking {
         store.update { it.copy(sportsScores = false, sportsArtwork = true, sportsLeagues = setOf(Leagues.RPL)) }
         assertNull(scores.board(null, SportsDay.TODAY))

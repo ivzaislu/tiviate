@@ -28,20 +28,27 @@ internal class SportsFinder(private val db: TiviateDatabase, private val clock: 
     @Volatile private var cache: Found? = null
 
     // Callers are screens: the reading and sorting below would hold up the main thread on big lists.
-    suspend fun find(playlistId: Long): SportsNow = withContext(Dispatchers.Default) {
+    suspend fun find(playlistId: Long, onPartial: (suspend (SportsNow) -> Unit)? = null): SportsNow = withContext(Dispatchers.Default) {
         val now = clock()
         val version = guideVersion()
-        val games = cache?.takeIf { it.playlistId == playlistId && it.version == version && now - it.atMs < KEEP_MS }?.games
-            ?: load(playlistId, now).also { cache = Found(playlistId, version, now, it) }
+        val cached = cache?.takeIf { it.playlistId == playlistId && it.version == version && now - it.atMs < KEEP_MS }?.games
+        val started = android.os.SystemClock.elapsedRealtime()
+        val games = cached ?: if (onPartial == null) load(playlistId, now, now - WINDOW_MS, now + WINDOW_MS)
+        else {
+            val current = load(playlistId, now, now - WINDOW_MS, now + 1)
+            SportsDiagnostics.info("guide onAir=${current.size} elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
+            onPartial(SportsNow(current, emptyList()))
+            current + load(playlistId, now, now + 1, now + WINDOW_MS)
+        }
+        if (cached == null && guideVersion() == version) cache = Found(playlistId, version, now, games)
+        SportsDiagnostics.info("guide total=${games.size} cached=${cached != null} elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
         SportsNow(
             onNow = games.filter { it.programme.startMs <= now && it.programme.stopMs > now },
             later = games.filter { it.programme.startMs > now && it.programme.startMs < now + WINDOW_MS },
         )
     }
 
-    private suspend fun load(playlistId: Long, now: Long): List<SportsGame> {
-        val from = now - WINDOW_MS
-        val to = now + WINDOW_MS
+    private suspend fun load(playlistId: Long, now: Long, from: Long, to: Long): List<SportsGame> {
         // Categories are told apart here: SQL can't fold accents ("Fútbol") or split a programme's several categories.
         val sportCategories = db.epg().categoriesBetween(playlistId, from, to, now).filter { SportsDetector.isSportCategory(it.split(SEP)) }
         // 800 categories leave room for the expanded multilingual query under SQLite's 999 (Fire OS 7).
@@ -76,14 +83,16 @@ internal class SportsFinder(private val db: TiviateDatabase, private val clock: 
      * SportsDetector decides, channel by channel: these words only narrow the rows down.
      */
     private fun candidates(playlistId: Long, categories: List<String>, from: Long, to: Long, now: Long) = SimpleSQLiteQuery(
-        """SELECT p.* FROM programme p JOIN epg_source s ON s.id = p.sourceId AND p.generation = s.activeGeneration
-           WHERE p.startMs >= ? AND p.startMs < ? AND p.stopMs > ?
-             AND p.epgRef IN (SELECT c.epgRef FROM channel c WHERE c.playlistId = ? AND ${ChannelQuery.VISIBLE})
+        """SELECT p.* FROM
+           (SELECT DISTINCT c.epgRef FROM channel c WHERE c.playlistId = ? AND c.epgRef IS NOT NULL AND ${ChannelQuery.VISIBLE}) refs
+           CROSS JOIN programme p INDEXED BY index_programme_epgRef_startMs
+           JOIN epg_source s ON s.id = p.sourceId AND p.generation = s.activeGeneration
+           WHERE p.epgRef = refs.epgRef AND p.startMs >= ? AND p.startMs < ? AND p.stopMs > ?
              AND (p.category IN (${categories.joinToString { "?" }}) OR (
                p.epgRef IN (SELECT c.epgRef FROM channel c WHERE c.playlistId = ? AND (${CHANNEL_LIKE.joinToString(" OR ") { "c.name LIKE ? OR c.groupName LIKE ?" }}))
                AND (${TITLE_LIKE.joinToString(" OR ") { "p.title LIKE ?" }})))
            ORDER BY p.startMs""",
-        (listOf<Any>(from, to, now, playlistId) + categories + playlistId + CHANNEL_LIKE.flatMap { listOf("%$it%", "%$it%") } + TITLE_LIKE.map { "%$it%" })
+        (listOf<Any>(playlistId, from, to, now) + categories + playlistId + CHANNEL_LIKE.flatMap { listOf("%$it%", "%$it%") } + TITLE_LIKE.map { "%$it%" })
             .toTypedArray(),
     )
 

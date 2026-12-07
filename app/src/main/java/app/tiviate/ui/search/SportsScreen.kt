@@ -102,6 +102,7 @@ private fun boardTile(game: BoardGame, section: String) = EventTile(
 
 private fun guideSport(game: SportsGame): String {
     val name = (game.programme.title + " " + game.programme.category.orEmpty()).lowercase()
+    if (game.channels.any { it.name.split(' ', '|', ':', '-').any { word -> word.equals("KHL", true) || word.equals("КХЛ", true) } }) return "hockey"
     return when {
         listOf("хоккей", "кхл", "hockey", "hokej", "eishockey", "nhl", "khl").any { it in name } -> "hockey"
         listOf("баскетбол", "basketball", "koszykówka", "nba").any { it in name } -> "basketball"
@@ -219,15 +220,22 @@ fun SportsScreen() {
     var guide by remember(pid) { mutableStateOf<SportsNow?>(null) }
     var boardProblem by remember(pid, day) { mutableStateOf(false) }
     var guideProblem by remember(pid) { mutableStateOf(false) }
+    var guideLoading by remember(pid) { mutableStateOf(true) }
     var toast by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(toast) { if (toast != null) { delay(2500); toast = null } }
     // Guide and internet scores load independently. A slow external service cannot delay local EPG cards.
     LifecycleStartEffect(pid, reload) {
         val job = scope.launch {
             while (true) {
-                try { guide = pid?.let { graph.channels.sports(it) } ?: SportsNow(emptyList(), emptyList()); guideProblem = false }
+                try {
+                    guide = pid?.let { graph.channels.sports(it, onPartial = if (guide == null) { partial ->
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) { guide = partial }
+                    } else null) } ?: SportsNow(emptyList(), emptyList())
+                    guideProblem = false
+                    guideLoading = false
+                }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (_: Exception) { guideProblem = true }
+                catch (e: Exception) { guideProblem = true; guideLoading = false; SportsDiagnostics.failure("guide", "load", e) }
                 delay(30_000)
             }
         }
@@ -236,10 +244,12 @@ fun SportsScreen() {
     LifecycleStartEffect(day, Triple(pid, settings.sportsScores, settings.sportsLeagues), reload) {
         val job = scope.launch {
             if (settings.sportsScores) while (true) {
-                try { board = graph.scores.board(pid, day); boardProblem = false }
+                try {
+                    board = graph.scores.board(pid, day, progressive = true); boardProblem = false
+                }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (_: Exception) { boardProblem = true }
-                delay(30_000)
+                delay(if (board?.pending == true) 1_500 else 30_000)
             }
         }
         onStopOrDispose { job.cancel() }
@@ -253,16 +263,18 @@ fun SportsScreen() {
         }
     }
     // A repeat may not be in today's scoreboard. Look up only competition directories, not programme titles.
-    val guideLeagues by produceState<Map<String, String>>(emptyMap(), rawEvents, artworkEnabled) {
-        value = if (!artworkEnabled) emptyMap() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            rawEvents.mapNotNull { event -> event.guide?.programme?.let { p ->
-                SportsArtwork.guideLeague(p.title, p.subtitle, p.category, event.channels.map { it.name })?.let { event.key to it }
-            } }.toMap()
+    val guideLeagues by produceState<Map<String, String>>(emptyMap(), guide, day, artworkEnabled) {
+        value = if (!artworkEnabled || day != SportsDay.TODAY) emptyMap() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            (guide?.onNow.orEmpty() + guide?.later.orEmpty()).mapNotNull { event ->
+                val p = event.programme
+                SportsArtwork.guideLeague(p.title, p.subtitle, p.category, event.channels.map { it.name })?.let { "guide:${p.id}" to it }
+            }.toMap()
         }
     }
     val requestedArtwork = remember(guideLeagues, rawEvents, settings.sportsTeams) {
-        (guideLeagues.values + SportsScores.followed(settings).map { it.league } +
-            rawEvents.mapNotNull { it.board?.game?.league }).distinct().take(24)
+        val preferred = listOf(Leagues.KHL, Leagues.RPL).filter { it in guideLeagues.values }
+        (preferred + guideLeagues.values + SportsScores.followed(settings).map { it.league } +
+            rawEvents.mapNotNull { it.board?.game?.league }.distinct().sorted()).distinct().take(24)
     }
     var directory by remember(artworkEnabled, settings.sportsLeagues) { mutableStateOf<Map<String, LeagueArtwork>>(emptyMap()) }
     LifecycleStartEffect(artworkEnabled, settings.sportsLeagues, requestedArtwork) {
@@ -272,23 +284,29 @@ fun SportsScreen() {
                     try { directory = graph.scores.teamArtwork(requestedArtwork) }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { SportsDiagnostics.failure("directory", "refresh", e) }
-                    delay(30_000)
+                    delay(if (directory.size < requestedArtwork.size) 3_000 else 30_000)
                 }
             }
         }
         onStopOrDispose { job.cancel() }
     }
-    val historyLeagues = remember(guideLeagues) { guideLeagues.values.distinct() }
+    val historyLeagues = remember(guideLeagues) {
+        (listOf(Leagues.KHL, Leagues.RPL).filter { it in guideLeagues.values } + guideLeagues.values).distinct()
+    }
     var history by remember(artworkEnabled, settings.sportsLeagues, historyLeagues) {
         mutableStateOf<Map<String, List<app.tiviate.core.sports.Game>>>(emptyMap())
     }
     LifecycleStartEffect(artworkEnabled, settings.sportsLeagues, historyLeagues) {
         val job = scope.launch {
-            if (artworkEnabled && historyLeagues.isNotEmpty()) while (true) {
+            if (artworkEnabled && historyLeagues.isNotEmpty()) {
+                // Let current guide cards and crest directories settle before fetching old scoreboards.
+                delay(4_000)
+                while (true) {
                 try { history = graph.scores.guideHistory(historyLeagues) }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) { SportsDiagnostics.failure("history", "refresh", e) }
                 delay(30_000)
+                }
             }
         }
         onStopOrDispose { job.cancel() }
@@ -399,7 +417,7 @@ fun SportsScreen() {
     var interacted by remember { mutableStateOf(false) }
     var focusedEvent by remember { mutableStateOf<String?>(null) }
     var retainedDetail by remember { mutableStateOf<EventTile?>(null) }
-    val loading = guide == null && !guideProblem || (settings.sportsScores && board == null && !boardProblem)
+    val loading = guideLoading && !guideProblem || (settings.sportsScores && (board == null || board?.pending == true) && !boardProblem)
     val detail = all.firstOrNull { it.key == detailKey } ?: retainedDetail?.takeIf { it.key == detailKey && loading }
     LaunchedEffect(detail) { if (detail != null) retainedDetail = detail }
     var menu by remember { mutableStateOf<EventTile?>(null) }
@@ -408,7 +426,7 @@ fun SportsScreen() {
     } else null
     LaunchedEffect(restoreKey, loading, detailKey, menu) {
         if (detailKey != null || menu != null || !restoring || interacted) return@LaunchedEffect
-        if (loading && settings.sportsScores && (selectedKey == null || cells.none { it.key == selectedKey })) return@LaunchedEffect
+        if (loading && cells.none { it.event != null }) return@LaunchedEffect
         val index = cells.indexOfFirst { it.key == restoreKey && it.event != null }
         if (index >= 0) {
             if (grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)

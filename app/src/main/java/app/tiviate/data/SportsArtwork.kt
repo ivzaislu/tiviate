@@ -41,9 +41,15 @@ internal object SportsArtwork {
         "soccer/ita.1" to listOf("серия а"),
         "soccer/esp.1" to listOf("ла лига"),
     )
-    private val hints = Leagues.ALL.filter { !it.event && it.id != Leagues.CRICKET_INTL }.associate { league ->
-        league.id to (league.words + extraHints[league.id].orEmpty()).map(::fold).filter { it.length >= 3 }.distinct()
+    private val hints = Leagues.ALL.filter { !it.event && it.id != Leagues.CRICKET_INTL }.flatMap { league ->
+        (league.words + extraHints[league.id].orEmpty()).map(::fold).filter { it.length >= 3 }.distinct()
+            .map { league.id to " $it " }
     }
+    private val prefixBoundary = Regex("[.:]\\s+")
+    private val suffixBoundary = Regex("[.,;:]\\s+|\\s+\\(")
+    private data class MatcherKey(val league: String, val teams: List<Side>)
+    private val matcherCache = LinkedHashMap<MatcherKey, (String) -> GuideArtwork?>(24, .75f, true)
+    private val matcherLock = Any()
     private val replayWords = Regex("(?iu)(?:^|[^\\p{L}])(повтор|повторная трансляция|replay|rerun|wiederholung|powtórka|powtorka)(?:$|[^\\p{L}])")
     fun replay(title: String, subtitle: String?): Boolean = replayWords.containsMatchIn(title + " " + subtitle.orEmpty())
     private val liveWords = Regex("(?iu)(?:^|[^\\p{L}])(live|прямой эфир|прямая трансляция|na żywo|na zywo)(?:$|[^\\p{L}])")
@@ -58,9 +64,9 @@ internal object SportsArtwork {
 
     fun league(title: String, category: String?): String? {
         val text = " " + fold(title + " " + category.orEmpty()) + " "
-        val matches = hints.flatMap { (id, names) -> names.filter { " $it " in text }.map { id to it } }
+        val matches = hints.filter { it.second in text }
         // Do not mistake "2. Bundesliga" for Bundesliga or a nested name for another league.
-        val specific = matches.filter { m -> matches.none { n -> n.first != m.first && " ${m.second} " in " ${n.second} " && n.second.length > m.second.length } }
+        val specific = matches.filter { m -> matches.none { n -> n.first != m.first && m.second in n.second && n.second.length > m.second.length } }
         return specific.map { it.first }.distinct().singleOrNull()
     }
 
@@ -102,6 +108,17 @@ internal object SportsArtwork {
         guideMatcher(leagueId, teams)(title)
 
     fun guideMatcher(leagueId: String, teams: List<Side>): (String) -> GuideArtwork? {
+        val key = MatcherKey(leagueId, teams)
+        synchronized(matcherLock) { matcherCache[key]?.let { return it } }
+        val matcher = compileMatcher(leagueId, teams)
+        synchronized(matcherLock) {
+            matcherCache[key] = matcher
+            while (matcherCache.size > 24) matcherCache.remove(matcherCache.keys.first())
+        }
+        return matcher
+    }
+
+    private fun compileMatcher(leagueId: String, teams: List<Side>): (String) -> GuideArtwork? {
         val league = Leagues.byId(leagueId) ?: return { null }
         val names = HashMap<String, MutableList<Side>>()
         for (team in teams) {
@@ -112,9 +129,9 @@ internal object SportsArtwork {
         }
         return match@{ title ->
         // Strip explicit league prefixes and descriptive suffixes only at punctuation boundaries.
-        val split = separators.findAll(title).toList()
-        if (split.size != 1 || title.length > 512) return@match null
-        val sep = split.single()
+        if (title.length > 512) return@match null
+        val sep = separators.find(title) ?: return@match null
+        if (sep.next() != null) return@match null
         val left = title.substring(0, sep.range.first)
         val right = title.substring(sep.range.last + 1)
         fun unique(values: List<String>): Side? {
@@ -124,11 +141,11 @@ internal object SportsArtwork {
         }
         val leftVariants = mutableListOf(left)
         // Only a prefix that identifies this exact league is removable.
-        Regex("[.:]\\s+").findAll(left).forEach { m ->
+        prefixBoundary.findAll(left).forEach { m ->
             if (SportsArtwork.league(left.substring(0, m.range.first), null) == leagueId) leftVariants += left.substring(m.range.last + 1)
         }
         val rightVariants = mutableListOf(right)
-        Regex("[.,;:]\\s+|\\s+\\(").findAll(right).forEach { m ->
+        suffixBoundary.findAll(right).forEach { m ->
             rightVariants += right.substring(0, m.range.first)
         }
         val first = unique(leftVariants) ?: return@match null
@@ -174,7 +191,7 @@ internal class SportsArtworkDirectory(private val http: OkHttpClient, private va
             val now = clock()
             val stale = requested.filter { id ->
                 cache[id]?.let { now - it.at >= (if (it.ok) 24 * 3_600_000L else 15 * 60_000L) } ?: true
-            }.take(4)
+            }.take(2)
             for (batch in stale.chunked(2)) {
                 val results = coroutineScope { batch.map { id -> async {
                     id to try { fetch(id, now) } catch (e: kotlinx.coroutines.CancellationException) { throw e }

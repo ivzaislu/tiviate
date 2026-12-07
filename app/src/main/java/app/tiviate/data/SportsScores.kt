@@ -61,7 +61,8 @@ data class BoardGame(val game: Game, val league: League, val channels: List<Game
  * first. [failed]: a league's day couldn't be updated and shows its last games; [seenProgrammes]: guide programmes
  * shown as SHOWING IT, which the guide's own rows leave out.
  */
-data class SportsBoard(val mine: List<BoardGame>, val leagues: List<Pair<League, List<BoardGame>>>, val failed: Boolean, val seenProgrammes: Set<Long>)
+data class SportsBoard(val mine: List<BoardGame>, val leagues: List<Pair<League, List<BoardGame>>>, val failed: Boolean, val seenProgrammes: Set<Long>,
+    val pending: Boolean = false)
 
 data class FollowedTeam(val league: String, val teamId: String, val name: String) {
     /** As [AppSettings.sportsTeams] keeps it. */
@@ -103,10 +104,11 @@ class SportsScores(
     private var historyEndpoints = ""
 
     /** The board for [day], or null while scores are off (then nothing is asked). Without [playlistId] no channels are looked up. */
-    suspend fun board(playlistId: Long?, day: SportsDay): SportsBoard? = withContext(Dispatchers.IO) {
+    suspend fun board(playlistId: Long?, day: SportsDay, progressive: Boolean = false,
+        priority: List<String> = emptyList()): SportsBoard? = withContext(Dispatchers.IO) {
         val s = settings.settings.first()
         if (!s.sportsScores) return@withContext null
-        lock.withLock { build(s, playlistId, day) }
+        lock.withLock { build(s, playlistId, day, progressive, priority) }
     }
 
     /** Opt-in artwork is separate from scores: no channel names, titles or playlists leave the device.
@@ -116,10 +118,12 @@ class SportsScores(
         val s = settings.settings.first()
         if (!(s.sportsArtwork ?: s.sportsScores)) return emptyMap()
         val picked = leagues(s, country())
-        return artwork.load(leagueIds.filter {
+        val allowed = leagueIds.filter {
             Leagues.byId(it)?.event == false && it != Leagues.CRICKET_INTL &&
                 (it !in setOf(Leagues.KHL, Leagues.RPL) || it in picked)
-        })
+        }
+        SportsDiagnostics.info("artwork requested=${leagueIds.size} allowed=${allowed.size} KHL=${Leagues.KHL in allowed} RPL=${Leagues.RPL in allowed}")
+        return artwork.load(allowed)
     }
 
     /** Recent results used only to enrich guide artwork; never promoted to live playback events.
@@ -139,7 +143,10 @@ class SportsScores(
             val now = clock()
             val from = now - 7 * 24 * HOUR
             val dates = EspnDays.covering(from, now).reversed()
-            val keys = dates.flatMap { date -> ids.map { "$it|$date" } }
+            // Recent completed dates first, especially for KHL/RPL repeats. Keep today's date too.
+            val preferred = ids.filter { it == Leagues.KHL || it == Leagues.RPL }
+            val keys = (dates.take(2).flatMap { date -> preferred.map { "$it|$date" } } +
+                dates.flatMap { date -> ids.map { "$it|$date" } }).distinct()
             val today = dates.firstOrNull().orEmpty()
             fun fresh(f: Fetched?, date: String) = f != null && now - f.atMs < (if (!f.ok) 15 * MIN else ttl(f, date, today, now))
             for (key in keys) {
@@ -185,7 +192,8 @@ class SportsScores(
         return following
     }
 
-    private suspend fun build(s: AppSettings, playlistId: Long?, day: SportsDay): SportsBoard {
+    private suspend fun build(s: AppSettings, playlistId: Long?, day: SportsDay, progressive: Boolean, priority: List<String>): SportsBoard {
+        val started = android.os.SystemClock.elapsedRealtime()
         val now = clock()
         val tz = zone()
         val picked = leagues(s, country()).let { ids -> Leagues.ALL.filter { it.id in ids } }
@@ -202,7 +210,19 @@ class SportsScores(
         val dayDates = EspnDays.covering(midnight(day.offset), midnight(day.offset + 1))
         val allDates = EspnDays.covering(midnight(-1), midnight(2)) // My teams: yesterday to tomorrow
         val followLeagues = followLeagues(follows)
-        val failed = refresh((picked.flatMap { l -> dayDates.map { "${l.id}|$it" } } + followLeagues.flatMap { l -> allDates.map { "$l|$it" } }).distinct(), now)
+        val keys = (picked.flatMap { l -> dayDates.map { "${l.id}|$it" } } + followLeagues.flatMap { l -> allDates.map { "$l|$it" } }).distinct()
+        val today = EspnDays.covering(now, now + 1).first()
+        val ranks = (listOf(Leagues.KHL, Leagues.RPL) + priority).distinct().withIndex().associate { it.value to it.index }
+        val ordered = if (!progressive) keys else keys.sortedWith(compareBy<String>(
+            { if (fetched[it] == null) 0 else 1 },
+            { ranks[it.substringBefore('|')] ?: Int.MAX_VALUE },
+            { if (it.substringAfter('|') == today) 0 else 1 }))
+        val batch = if (!progressive) ordered else ordered.filter { k ->
+            fetched[k].let { it == null || now - it.atMs >= ttl(it, k.substringAfter('|'), today, now) }
+        }.take(8)
+        refresh(batch, now)
+        val pending = progressive && keys.any { fetched[it] == null }
+        val failed = keys.any { fetched[it]?.ok == false } || (!progressive && keys.any { fetched[it] == null })
 
         val local = SimpleDateFormat("yyyyMMdd", Locale.US).apply { timeZone = tz }
         val days = SportsDay.entries.associateWith { local.format(Date(midnight(it.offset))) }
@@ -225,11 +245,13 @@ class SportsScores(
         val toMatch = (mine + rows.flatMap { it.second }).distinctBy { it.id }.filter { matchable(it, now) }
         val channels = playlistId?.let { match(it, toMatch, now, s.sportsBestQuality) }.orEmpty()
         fun card(g: Game) = BoardGame(g, league(g), channels[g.id].orEmpty(), followedIn(g), local.parse(dayOf(g))!!.time + 12 * HOUR)
+        SportsDiagnostics.info("board games=${mine.size + rows.sumOf { it.second.size }} requests=${batch.size} pending=$pending elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
         return SportsBoard(
             mine = mine.map(::card),
             leagues = rows.map { (l, games) -> l to games.map(::card) },
             failed = failed,
             seenProgrammes = channels.values.flatten().filter { it.seen == Seen.SURE }.mapNotNullTo(HashSet()) { it.programme?.id },
+            pending = pending,
         )
     }
 
@@ -253,7 +275,11 @@ class SportsScores(
                             fetched[k] = Fetched(now, r.getOrNull() ?: fetched[k]?.games.orEmpty(), r.isSuccess)
                             SportsDiagnostics.fetch("scoreboard", k, r)
                         }
-                        if (results.any { it.second.exceptionOrNull() is IOException }) break
+                        if (results.any { it.second.exceptionOrNull() is IOException }) {
+                            // Defer unasked dates after a transport failure instead of retrying immediately.
+                            for (key in sourceKeys) if (fetched[key] == null) fetched[key] = Fetched(now, emptyList(), false)
+                            break
+                        }
                     }
                 }
             }.awaitAll()
@@ -385,11 +411,13 @@ class SportsScores(
 
     /** Programmes on the playlist's visible channels that start in [[from], [to]], are still on at [until] and name one of [terms]. */
     private fun guide(playlistId: Long, from: Long, to: Long, until: Long, terms: List<String>) = SimpleSQLiteQuery(
-        """SELECT p.* FROM programme p JOIN epg_source s ON s.id = p.sourceId AND p.generation = s.activeGeneration
-           WHERE p.startMs >= ? AND p.startMs <= ? AND p.stopMs > ?
-             AND p.epgRef IN (SELECT c.epgRef FROM channel c WHERE c.playlistId = ? AND ${ChannelQuery.VISIBLE})
+        """SELECT p.* FROM
+           (SELECT DISTINCT c.epgRef FROM channel c WHERE c.playlistId = ? AND c.epgRef IS NOT NULL AND ${ChannelQuery.VISIBLE}) refs
+           CROSS JOIN programme p INDEXED BY index_programme_epgRef_startMs
+           JOIN epg_source s ON s.id = p.sourceId AND p.generation = s.activeGeneration
+           WHERE p.epgRef = refs.epgRef AND p.startMs >= ? AND p.startMs <= ? AND p.stopMs > ?
              AND (${terms.joinToString(" OR ") { "p.title LIKE ? OR p.subtitle LIKE ?" }})""",
-        (listOf<Any>(from, to, until, playlistId) + terms.flatMap { listOf(it, it) }).toTypedArray(),
+        (listOf<Any>(playlistId, from, to, until) + terms.flatMap { listOf(it, it) }).toTypedArray(),
     )
 
     companion object {

@@ -384,7 +384,8 @@ class ChannelRepository(
     private val sportsFinder = SportsFinder(db, clock) { guideVersion().first() }
 
     /** Sport on now and in the next 12 hours on the playlist's visible channels, from its guide. */
-    suspend fun sports(playlistId: Long): SportsNow = sportsFinder.find(playlistId)
+    suspend fun sports(playlistId: Long, onPartial: (suspend (SportsNow) -> Unit)? = null): SportsNow =
+        sportsFinder.find(playlistId, onPartial)
 
     /** Current and next programme for each guide reference. */
     suspend fun nowNext(refs: List<String>): Map<String, NowNext> {
