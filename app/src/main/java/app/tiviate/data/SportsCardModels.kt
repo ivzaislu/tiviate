@@ -15,6 +15,8 @@ internal data class EventTile(
     val channels: List<ChannelEntity> get() = board?.channels?.map { it.channel } ?: guide?.channels.orEmpty()
     val startMs: Long get() = board?.game?.startMs ?: guide!!.programme.startMs
     val timeValid: Boolean get() = board?.game?.timeValid ?: true
+    val knownReplay: Boolean get() = guide != null && (SportsArtwork.replay(name, guide.programme.subtitle) ||
+        SportsArtwork.datedReplay(name, startMs))
     val name: String get() = board?.game?.title ?: guide!!.programme.title
     val tag: String get() = board?.let { if (section == "My teams") "sports_mine_${it.game.id}" else "sports_game_${it.game.id}" }
         ?: if (archive) "sports_archive_$guideIndex" else if (state == GameState.LIVE) "sports_now_$guideIndex" else "sports_later_$guideIndex"

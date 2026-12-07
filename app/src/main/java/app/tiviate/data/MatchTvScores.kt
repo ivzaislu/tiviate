@@ -157,6 +157,36 @@ internal object MatchTvJson {
 internal class MatchTvScores(private val http: OkHttpClient, private val clock: () -> Long, private val disk: SportsPublicCache?) {
     private data class Entry(val at: Long, val day: MatchTvDay)
     private val entries = ConcurrentHashMap<String, Entry>()
+    private data class Clubs(val at: Long, val value: LeagueArtwork)
+    private val clubs = ConcurrentHashMap<String, Clubs>()
+    private val checkedClubs = ConcurrentHashMap.newKeySet<String>()
+    private fun clubKey(id: String) = SportsEndpoints.matchTv + "|" + id
+    private fun knownClubs(id: String): Clubs? {
+        val k = clubKey(id)
+        clubs[k]?.takeIf { clock() - it.at in 0 until 30L * 86_400_000L }?.let { return it }
+        if (checkedClubs.add(k)) disk?.readDirectory(k, matchTv = true)?.let { (at, value) ->
+            clubs.putIfAbsent(k, Clubs(at, value))
+        }
+        return clubs[k]?.takeIf { clock() - it.at in 0 until 30L * 86_400_000L }
+    }
+    private fun mergeClubs(old: LeagueArtwork?, sides: List<Side>, logo: String?): LeagueArtwork {
+        val teams = (sides + old?.teams.orEmpty()).filter { it.id != null }.groupBy { it.id }.values.map { group ->
+            val first = group.first()
+            first.copy(names = group.flatMap { it.names + it.name + it.short }.distinct().take(24),
+                logoUrl = group.firstNotNullOfOrNull { it.logoUrl }, score = null, winner = false)
+        }.take(500)
+        return LeagueArtwork(teams, logo ?: old?.logoUrl)
+    }
+    @Synchronized private fun rememberClubs(id: String, sides: List<Side>, logo: String?, now: Long) {
+        val old = knownClubs(id)
+        val value = mergeClubs(old?.value, sides, logo)
+        val same = old?.value?.let { it.logoUrl == value.logoUrl &&
+            it.teams.associateBy { side -> side.id } == value.teams.associateBy { side -> side.id } } == true
+        if (value.teams.isNotEmpty() && (!same || old == null || now - old.at >= 86_400_000L)) {
+            clubs[clubKey(id)] = Clubs(now, value)
+            disk?.writeDirectory(clubKey(id), now, value, matchTv = true)
+        }
+    }
     private val failures = ConcurrentHashMap<String, Long>()
     private val checkedDisk = ConcurrentHashMap.newKeySet<String>()
     private val lock = Mutex()
@@ -211,6 +241,9 @@ internal class MatchTvScores(private val http: OkHttpClient, private val clock: 
                     entries[key] = Entry(now, data)
                     failures.remove(key)
                     disk?.writeMatchTvDay(key, now, data)
+                    for ((id, games) in data.games.groupBy { it.league }) {
+                        rememberClubs(id, games.flatMap { listOfNotNull(it.home, it.away) }, data.logos[id], now)
+                    }
                     SportsDiagnostics.info("MatchTV $d games=${data.games.size} leagues=${data.games.map { it.league }.distinct().size}")
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { failures[key] = now; SportsDiagnostics.failure("MatchTV", d, e) }
@@ -248,9 +281,12 @@ internal class MatchTvScores(private val http: OkHttpClient, private val clock: 
         val values = dates.mapNotNull(::entry).sortedByDescending { it.at }.map { it.day }
         val games = values.flatMap { it.games }.groupBy { it.league }
         return ids.mapNotNull { id ->
-            val sides = games[id].orEmpty().flatMap { listOfNotNull(it.home, it.away) }.distinctBy { it.id }
-                .map { it.copy(score = null, winner = false) }
-            if (sides.isEmpty()) null else id to LeagueArtwork(sides, values.firstNotNullOfOrNull { it.logos[id] })
+            if (!MatchTvJson.supports(id)) return@mapNotNull null
+            val sides = games[id].orEmpty().flatMap { listOfNotNull(it.home, it.away) }
+            val logo = values.firstNotNullOfOrNull { it.logos[id] }
+            val value = mergeClubs(knownClubs(id)?.value, sides, logo)
+            if (sides.isNotEmpty()) rememberClubs(id, sides, logo, now)
+            if (value.teams.isEmpty()) null else id to value
         }.toMap()
     }
 }

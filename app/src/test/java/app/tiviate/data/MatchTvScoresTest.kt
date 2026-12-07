@@ -37,6 +37,33 @@ class MatchTvScoresTest {
         assertEquals(Leagues.MHL, MatchTvJson.league("HOCKEY", "OLIMPBET Чемпионат МХЛ. 2026-27. Декабрь"))
         assertEquals("soccer/ger.2", MatchTvJson.league("SOCCER", "Вторая Бундеслига 2026-27. Тур 14"))
     }
+    @Test fun whlClubsSurviveDailyCacheExpiry() = kotlinx.coroutines.runBlocking {
+        val endpoint = SportsEndpoints.matchTv
+        val server = okhttp3.mockwebserver.MockWebServer()
+        val folder = java.nio.file.Files.createTempDirectory("matchclubs").toFile()
+        server.start()
+        try {
+            SportsEndpoints.matchTv = server.url("/").toString().trimEnd('/')
+            var now = 1796673600000L
+            val disk = SportsPublicCache(folder) { now }
+            val scores = MatchTvScores(okhttp3.OkHttpClient(), { now }, disk)
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody(body("20261207",
+                listOf(event("HOCKEY", "whl", "Агидель", "Сахалин")))))
+            scores.refresh(listOf("20261207"), maxRequests = 1, open = true)
+            assertEquals(2, scores.artwork(listOf(Leagues.WHL))[Leagues.WHL]?.teams?.size)
+            now += 8 * 86_400_000L
+            val restored = MatchTvScores(okhttp3.OkHttpClient(), { now }, disk)
+            val clubs = restored.artwork(listOf(Leagues.WHL))[Leagues.WHL]!!
+            assertEquals(setOf("Агидель", "Сахалин"), clubs.teams.map { it.name }.toSet())
+            assertTrue(clubs.teams.all { it.score == null && !it.winner })
+            assertEquals(1, server.requestCount)
+        } finally {
+            SportsEndpoints.matchTv = endpoint
+            server.shutdown()
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun mergesOnlyUniqueClubAliasesAndRetainsProviderId() {
         val a = Side("1941", "Spartak Moscow", "Spartak", listOf("Spartak Moscow"), null, false)
         val b = Side("matchtv:sp", "Спартак", "Спартак", listOf("Спартак"), null, false, "https://s-cdn.sportbox.ru/sp.svg")
@@ -63,6 +90,7 @@ class MatchTvScoresTest {
                     val name = when (row.getString("id")) {
                         "khl" -> "Фонбет Чемпионат КХЛ. 2026-27. Декабрь"
                         "vhl" -> "ВХЛ. 2026-27. Декабрь"
+                        "whl" -> "ЖХЛ. 2026-27. Декабрь"
                         "mhl" -> "OLIMPBET Чемпионат МХЛ. 2026-27. Декабрь"
                         else -> "Мир РПЛ 2026-27"
                     }

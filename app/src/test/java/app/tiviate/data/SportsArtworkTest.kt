@@ -101,6 +101,22 @@ class SportsArtworkTest {
         assertNull(SportsArtwork.guide("Barcelona – Unknown", "soccer/esp.1", teams))
     }
 
+    @Test fun whlEditorialReplayPrefixDoesNotHideTheTeamNames() {
+        val title = "Хоккей. ЖХЛ. Яркий матч. Агидель – Сахалин (27.11.2026)"
+        val teams = listOf(
+            Side("a", "Агидель", "Агидель", emptyList(), null, false, "https://example.test/a.png"),
+            Side("b", "Сахалин", "Сахалин", emptyList(), null, false, "https://example.test/b.png"))
+        assertEquals(Leagues.WHL, SportsArtwork.guideLeague(title, null, null, listOf("Хоккей ТВ HD")))
+        val art = SportsArtwork.guide(title, Leagues.WHL, teams)!!
+        assertEquals("a", art.first.id)
+        assertEquals("b", art.second.id)
+        assertNull(art.first.score)
+        val start = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.ROOT).parse("07.12.2026 23:00")!!.time
+        assertTrue(SportsArtwork.datedReplay(title, start))
+        assertFalse(SportsArtwork.datedReplay(title.replace("27.11.2026", "07.12.2026"), start))
+        assertFalse(SportsArtwork.datedReplay("Hokej – Tipsport liga", start))
+    }
+
     @Test fun vhlDatedRepeatsUseCrestsWithoutMatchingBandy() {
         fun team(id: String, name: String) = Side(id, name, name, emptyList(), null, false, "https://example.test/$id.png")
         val games = listOf(

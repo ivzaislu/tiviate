@@ -79,6 +79,16 @@ internal object SportsArtwork {
     private val prefixBoundary = Regex("[.:,;]\\s+|\\s*\\(\\s*|\\s+[-–—]\\s+")
     private val suffixBoundary = Regex("[.,;:]\\s+|\\s+\\(|\\s+[-–—]\\s+")
     private val roundSuffix = Regex("(?iu)\\s+(?:etapa|spieltag|matchday|round|тур)\\s*\\d{1,3}\\s*[.)]?$")
+    // "Яркий матч" is an editorial prefix for a full replay, not part of a club name.
+    private val presentationPrefix = Regex("(?iu)^(?:яркий матч|лучший матч|классический матч|матч дня|classic match|match of the day)\\.\\s+")
+    private val recordedDate = Regex("\\((\\d{2}\\.\\d{2}\\.\\d{4})\\)\\s*$")
+    fun datedReplay(title: String, programmeStart: Long): Boolean {
+        val raw = recordedDate.find(title)?.groupValues?.get(1) ?: return false
+        val format = java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.ROOT).apply { isLenient = false }
+        val recorded = runCatching { format.parse(raw)?.time }.getOrNull() ?: return false
+        // Avoid calling midnight/time-zone differences a replay.
+        return programmeStart - recorded >= 48 * 3_600_000L
+    }
     private val dateSuffix = Regex("(?iu)\\s+\\(?\\d{1,2}\\.\\d{1,2}(?:\\.\\d{2,4})?\\)?(?:\\s*,\\s*\\d+\\s*min\\.?)?\\s*$")
     private val metadataSuffix = Regex("(?iu)^(?:\\(?\\d{1,3}[.]?\\s*(?:spieltag|тур|round|matchday)\\b|\\d+\\s*min\\b|etapa\\s+\\d+|\\d{4}/\\d{2,4}).*")
     private data class MatcherKey(val league: String, val teams: List<Side>)
@@ -190,10 +200,11 @@ internal object SportsArtwork {
                 (fold(raw) in setOf("live", "прямой эфир", "прямая трансляция", "повтор", "replay",
                     "wiederholung", "na zywo", "powtorka"))
             fun leftMatches(raw: String): List<Side> {
-                val direct = exact(raw)
+                fun leftExact(value: String) = exact(presentationPrefix.replaceFirst(value.trim(), ""))
+                val direct = leftExact(raw)
                 if (direct.isNotEmpty()) return direct
                 return prefixBoundary.findAll(raw).take(12).filter { leagueMeta(raw.substring(0, it.range.first)) }
-                    .flatMap { exact(raw.substring(it.range.last + 1)).asSequence() }
+                    .flatMap { leftExact(raw.substring(it.range.last + 1)).asSequence() }
                     .distinctBy { it.id ?: it.name }.toList()
             }
             fun rightMatches(raw: String): List<Side> {

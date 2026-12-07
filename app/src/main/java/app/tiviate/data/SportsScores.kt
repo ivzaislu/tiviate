@@ -538,7 +538,8 @@ class SportsScores(
                 else p.startMs in g.startMs - 120 * MIN..g.startMs + l.lateMin * MIN && p.stopMs > g.startMs + 20 * MIN
             }.mapNotNull { item ->
                 val p = item.programme
-                GameMatcher.programme(g, l, p.title, p.subtitle)?.let { seen -> item.channels.map { GameChannel(it, seen, p) } }
+                if (SportsArtwork.datedReplay(p.title, p.startMs)) null
+                else GameMatcher.programme(g, l, p.title, p.subtitle)?.let { seen -> item.channels.map { GameChannel(it, seen, p) } }
             }.flatten().distinctBy { it.channel.id }.sortedWith(compareBy(
                 { it.seen != Seen.SURE }, { if (bestQuality) -QualityTag.rank(it.channel.name) else 0 }, { it.channel.sortIndex })).take(12).toList()
             catalogueMatches[key] = hits
@@ -739,7 +740,8 @@ class SportsScores(
             val rows = terms.chunked(400).flatMap { db.epg().programmesRaw(guide(playlistId, from, to, until, it)) }.distinctBy { it.id }
             for (p in rows) for (g in group) {
                 val fits = onNow || (p.startMs in g.startMs - 120 * MIN..g.startMs + league(g).lateMin * MIN && p.stopMs > g.startMs + 20 * MIN)
-                if (fits) GameMatcher.programme(g, league(g), p.title, p.subtitle)?.let { hits += Triple(g, p, it) }
+                if (fits && !SportsArtwork.datedReplay(p.title, p.startMs))
+                    GameMatcher.programme(g, league(g), p.title, p.subtitle)?.let { hits += Triple(g, p, it) }
             }
         }
         val byRef = chunkedIn(hits.map { it.second.epgRef }.distinct()) { db.channels().byEpgRefs(playlistId, it) }.groupBy { it.epgRef }
@@ -773,8 +775,10 @@ class SportsScores(
             val onAt = chunkedIn(candidates.mapNotNull { it.epgRef }.distinct()) { db.epg().programmesFor(it, at, at + 1) }.associateBy { it.epgRef }
             for (c in candidates) {
                 val p = c.epgRef?.let(onAt::get)
-                val another = p != null && (SportsDetector.isMatchup(p.title, sportsChannel = false) || p.subtitle?.let { SportsDetector.isMatchup(it, sportsChannel = false) } == true) &&
-                    GameMatcher.programme(g, league(g), p.title, p.subtitle) == null
+                val another = p != null && (SportsArtwork.datedReplay(p.title, p.startMs) ||
+                    SportsDetector.isNonMatchProgramme(p.title) ||
+                    (SportsDetector.isMatchup(p.title, sportsChannel = false) || p.subtitle?.let { SportsDetector.isMatchup(it, sportsChannel = false) } == true) &&
+                    GameMatcher.programme(g, league(g), p.title, p.subtitle) == null)
                 if (!another) add(g, c, Seen.MAYBE)
             }
         }

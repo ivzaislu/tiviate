@@ -95,17 +95,23 @@ private fun homeCells(events: List<EventTile>, favorites: Boolean, onlyLive: Boo
         return result
     }
     val live = events.filter { it.state == GameState.LIVE }
-        .sortedWith(compareBy<EventTile>({ it.channels.isEmpty() }, { it.board == null }))
+        .sortedWith(compareBy<EventTile>({ it.channels.isEmpty() }, { it.board == null }, { it.knownReplay }))
+    // Generic EPG listings do not establish which match is playing. Keep access
+    // under More on air rather than promoting them to confirmed matches.
+    val matchedLive = live.filter { !it.knownReplay && (it.board != null ||
+        it.guideArt != null && it.guideArt.previousGameId == null) }
+    val featuredLive = if (onlyLive) matchedLive else matchedLive.take(2)
+    val featuredKeys = featuredLive.mapTo(HashSet()) { it.key }
     val upcoming = events.filter { it.state == GameState.PRE }.sortedBy { it.startMs }
     val finished = events.filter { it.state == GameState.POST }.sortedByDescending { it.startMs }
     // Guide cards describe what is scheduled on TV, not necessarily a live sporting event.
-    section("Live and on air", if (onlyLive) live else live.take(2), featured = true)
+    section("Live and on air", featuredLive, featured = true)
     if (favorites) {
         result += SportsCell("header:Favorite teams", heading = "Favorite teams")
         result += SportsCell("favorite-teams", favoriteRow = true)
     }
     section("Starting soon", if (onlyUpcoming) upcoming else upcoming.take(4))
-    if (!onlyLive) section("More on air", live.drop(2), featured = true)
+    section("More on air", live.filter { it.key !in featuredKeys }, featured = true)
     if (!onlyUpcoming) section("More upcoming games", upcoming.drop(4))
     section("Finished games", finished)
     return result
@@ -462,7 +468,7 @@ private fun eventStatus(event: EventTile, hidden: Boolean): String {
     if (event.guide != null && event.state == GameState.LIVE) {
         val subtitle = event.guide.programme.subtitle
         return t(when {
-            SportsArtwork.replay(event.name, subtitle) -> "Replay"
+            event.knownReplay -> "Replay"
             event.guideArt?.previousGameId != null && !SportsArtwork.explicitlyLive(event.name, subtitle) -> "Possible replay"
             else -> "On air"
         })
