@@ -3,6 +3,8 @@ package app.tiviate.ui.library
 import app.tiviate.ui.components.roomForFocus
 import app.tiviate.ui.components.FocusRoom
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -230,7 +232,8 @@ internal fun LibraryGrid(
 
 @Composable
 internal fun SearchField(query: String, onChange: (String) -> Unit) =
-    TvTextField("", query, onChange, tag = "library_search", hint = t("Film or series name…"), keyboardType = KeyboardType.Text)
+    TvTextField("", query, onChange, tag = "library_search", hint = t("Name"), keyboardType = KeyboardType.Text,
+        leadingIcon = Icons.Rounded.Search, compact = true)
 
 /** What the highlighted film or series is about (TV): name, year, genre, rating and the description. */
 @Composable
