@@ -25,6 +25,7 @@ internal object SportsArtwork {
     private val marks = Regex("\\p{Mn}+")
     private val nonWord = Regex("[^\\p{L}\\p{N}]+")
     private val separators = Regex("\\s+(?:[-–—/]|vs?\\.?|против|at|@)\\s+", RegexOption.IGNORE_CASE)
+    private val ambiguousHockeyNames = setOf("динамо", "dynamo", "dinamo", "мхк динамо", "mhk dynamo", "mhc dynamo", "хк динамо")
     private val clubWords = setOf("fc", "afc", "acf", "cf", "hc", "hk", "fk", "sc", "ac", "fk", "pfc", "хк", "фк", "фкк")
     private fun fold(text: String): String = nonWord.replace(
         marks.replace(Normalizer.normalize(text.lowercase().replace("ł", "l").replace("ß", "ss"), Normalizer.Form.NFD), ""), " ").trim()
@@ -34,7 +35,8 @@ internal object SportsArtwork {
     fun aliasKeys(side: Side, leagueId: String): Set<String> {
         val l = Leagues.byId(leagueId) ?: return emptySet()
         return GameMatcher.artworkNames(side, l).flatMap { listOf(fold(it), bare(it)) }
-            .filter { it.length >= 3 && it !in setOf("динамо", "dynamo", "dinamo", "united", "city") }.toSet()
+            .filter { it.length >= 3 && it !in setOf("динамо", "dynamo", "dinamo", "united", "city") &&
+                !(leagueId.startsWith("hockey/") && it in ambiguousHockeyNames) }.toSet()
     }
 
     private val extraHints = mapOf(
@@ -78,7 +80,9 @@ internal object SportsArtwork {
 
     /** Prefer explicit competition metadata; only dedicated KHL channel labels are a safe fallback. */
     fun guideLeague(title: String, subtitle: String?, category: String?, channelNames: List<String>): String? {
-        return league(title + " " + subtitle.orEmpty(), category) ?: if (
+        // An explicitly named competition takes precedence over a broad EPG category.
+        return league(title + " " + subtitle.orEmpty(), null)
+            ?: league(title + " " + subtitle.orEmpty(), category) ?: if (
             league(title, null) == null && channelNames.any { fold(it).split(' ').any { word -> word == "кхл" || word == "khl" } }
         ) Leagues.KHL else null
     }
@@ -144,7 +148,7 @@ internal object SportsArtwork {
         val names = HashMap<String, MutableList<Side>>()
         for (team in teams) {
             for (name in GameMatcher.artworkNames(team, league).flatMap { listOf(fold(it), bare(it)) }.distinct()) {
-                if (name.length >= 3 && !(leagueId == Leagues.KHL && name in setOf("динамо", "dynamo", "dinamo")))
+                if (name.length >= 3 && !(leagueId.startsWith("hockey/") && name in ambiguousHockeyNames))
                     names.getOrPut(name) { ArrayList() }.add(team)
             }
         }

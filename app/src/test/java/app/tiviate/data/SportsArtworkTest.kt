@@ -43,6 +43,33 @@ class SportsArtworkTest {
         assertEquals("soccer/ger.2", SportsArtwork.league("2. Bundesliga", null))
     }
 
+    @Test fun championatMhlAbbreviationMatchesGuideButNotOtherDynamo() {
+        val foxes = Side("championat:283464", "Стальные Лисы", "Стальные Лисы", emptyList(), null, false,
+            "https://img.championat.com/s/60x60/team/logo/1535626775434301999.png")
+        val moscow = Side("championat:283428", "МХК Динамо М", "МХК Динамо М", emptyList(), null, false,
+            "https://img.championat.com/s/60x60/team/logo/1788437699501740803.png")
+        val petersburg = Side("championat:283430", "МХК Динамо СПб", "МХК Динамо СПб", emptyList(), null, false,
+            "https://img.championat.com/s/60x60/team/logo/15355405011543099097.png")
+        val teams = listOf(foxes, moscow, petersburg)
+        val title = "Чемпионат МХЛ. Стальные Лисы – МХК Динамо (Москва)"
+        val league = SportsArtwork.guideLeague(title, null, "КХЛ", listOf("KHL Prime FHD", "KHL Prime HD"))
+        assertEquals(Leagues.MHL, league)
+        val art = SportsArtwork.guide(title, Leagues.MHL, teams)!!
+        assertEquals(foxes.id, art.first.id)
+        assertEquals(moscow.id, art.second.id)
+        assertEquals(moscow.logoUrl, art.second.logoUrl)
+        assertNull(art.second.score)
+        assertNull(art.previousGameId)
+        assertNull(SportsArtwork.guide(title, Leagues.MHL, listOf(foxes, petersburg)))
+        assertNull(SportsArtwork.guide("МХЛ. Стальные Лисы — МХК Динамо", Leagues.MHL, teams))
+        assertEquals(petersburg.id, SportsArtwork.guide("МХЛ. Стальные Лисы — МХК Динамо (Санкт-Петербург)", Leagues.MHL, teams)?.second?.id)
+        // The earlier TV slot is not the future fixture. Artwork is independent of score linking.
+        val future = app.tiviate.core.sports.Game("championat:hockey:1345886", Leagues.MHL,
+            1796736600000L, null, false, app.tiviate.core.sports.GameState.PRE, null,
+            "Стальные Лисы - МХК Динамо М", foxes, moscow, emptyList())
+        assertNull(SportsArtwork.pastMatch(art, listOf(future), future.startMs - 12 * 3_600_000L).previousGameId)
+    }
+
     @Test fun historicalClubsEnrichGuideWithoutLeakingScores() {
         val a = Side("a", "Барыс", "Барыс", listOf("Барыс"), "2", false, "https://example.test/a.png")
         val b = Side("b", "Спартак", "Спартак", listOf("Спартак"), "5", true, "https://example.test/b.png")

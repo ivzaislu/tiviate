@@ -190,6 +190,20 @@ object GameMatcher {
         listOf("Драконы", "Шанхайские драконы", "Shanghai Dragons"),
     )
 
+    /** Youth clubs are not their parent KHL clubs. City abbreviations are scoped to MHL. */
+    private val MHL_ALIASES = aliasGroups(
+        listOf("МХК Динамо М", "МХК Динамо Москва", "МХК Динамо (Москва)", "МХК Динамо (М)", "MHK Dynamo Moscow", "MHC Dynamo Moscow"),
+        listOf("МХК Динамо СПб", "МХК Динамо Санкт-Петербург", "МХК Динамо (Санкт-Петербург)", "МХК Динамо (СПб)", "MHK Dynamo St Petersburg", "MHC Dynamo St Petersburg"),
+        listOf("Стальные Лисы", "Stalnye Lisy", "Steel Foxes"),
+    )
+    private val hockeyCompetitions = mapOf(
+        Leagues.KHL to words("кхл", "khl"),
+        Leagues.MHL to words("мхл", "mhl"),
+        Leagues.VHL to words("вхл", "vhl"),
+        Leagues.WHL to words("жхл", "whl"),
+        "hockey/nhl" to words("нхл", "nhl"),
+    )
+
     private fun aliasGroups(vararg groups: List<String>): Map<String, List<String>> =
         groups.flatMap { group -> group.map { fold(it) to group } }.toMap()
 
@@ -235,6 +249,10 @@ object GameMatcher {
     private fun elsewhere(text: String, game: Game, league: League?): Boolean {
         if (REPLAY.foundIn(text) && !LIVE.foundIn(text)) return true
         if (league != null && words(league.notWords).foundIn(text)) return true
+        if (game.league in hockeyCompetitions) {
+            val explicit = hockeyCompetitions.filterValues { it.foundIn(text) }.keys
+            if (explicit.isNotEmpty() && game.league !in explicit) return true
+        }
         if (league?.event != true && YOUTH.any { it in text && it !in own(game) }) return true
         val sport = SPORT_NAMES[game.league.substringBefore('/')] ?: return false
         return !sport.foundIn(text) && SPORT_NAMES.values.any { it.foundIn(text) }
@@ -268,6 +286,7 @@ object GameMatcher {
         val regional = when (league?.id) {
             Leagues.RPL -> RPL_ALIASES
             Leagues.KHL -> KHL_ALIASES
+            Leagues.MHL -> MHL_ALIASES
             else -> if (league?.id?.startsWith("soccer/") == true) SOCCER_RUSSIAN else emptyMap()
         }
         return (all + all.flatMap { ALIASES[fold(it)].orEmpty() + regional[fold(it)].orEmpty() })

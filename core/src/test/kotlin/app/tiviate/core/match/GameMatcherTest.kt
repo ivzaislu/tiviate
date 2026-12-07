@@ -62,6 +62,20 @@ class GameMatcherTest {
     }
 
     @Test
+    fun mhlCityAbbreviationsMatchOnlyTheCorrectYouthClub() {
+        val foxes = side("Стальные Лисы")
+        val moscow = game(Leagues.MHL, foxes, side("МХК Динамо М"))
+        val petersburg = game(Leagues.MHL, foxes, side("МХК Динамо СПб"))
+        val title = "Чемпионат МХЛ. Стальные Лисы – МХК Динамо (Москва)"
+        assertEquals(Seen.SURE, seen(moscow, title))
+        assertNull(seen(petersburg, title))
+        assertNull(seen(moscow, "Чемпионат МХЛ. Стальные Лисы – МХК Динамо"))
+        assertNull(seen(moscow, "КХЛ. Стальные Лисы – МХК Динамо (Москва)"))
+        assertNull(seen(moscow, "$title. Повтор"))
+        assertEquals(Seen.SURE, seen(petersburg, "МХЛ. Стальные Лисы — МХК Динамо (Санкт-Петербург)"))
+    }
+
+    @Test
     fun wholeWordsOnly() {
         val heatCavaliers = game("basketball/nba", side("Cleveland Cavaliers", "Cavaliers"), side("Miami Heat", "Heat"))
         assertNull(seen(heatCavaliers, "Heathrow: Britain's Busiest Airport"))
