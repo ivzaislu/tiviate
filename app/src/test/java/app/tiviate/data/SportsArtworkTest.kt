@@ -60,6 +60,41 @@ class SportsArtworkTest {
         assertFalse(SportsArtwork.replay("Матч", null))
     }
 
+    @Test fun nhlHeadingWithTwoSeparatorsCanMatchTwoUnambiguousClubs() {
+        val teams = listOf(
+            Side("col", "Colorado Avalanche", "Avalanche", listOf("Colorado Avalanche"), null, false, "https://example.test/col.png"),
+            Side("nyi", "New York Islanders", "Islanders", listOf("New York Islanders"), null, false, "https://example.test/nyi.png"))
+        val league = "hockey/nhl"
+        val title = "Eishockey: NHL – Colorado Avalanche @ New York Islanders"
+        assertEquals(league, SportsArtwork.guideLeague(title, null, null, listOf("Sky Sport Austria")))
+        val matched = SportsArtwork.guide(title, league, teams)
+        assertEquals("col", matched?.first?.id)
+        assertEquals("nyi", matched?.second?.id)
+        assertNull(SportsArtwork.guide("Colorado Avalanche – New York Islanders @ Colorado Avalanche", league, teams))
+    }
+
+    @Test fun directoryCanLimitColdStartToOneRequest() = runBlocking {
+        val original = SportsEndpoints.espn
+        val server = MockWebServer()
+        server.start()
+        try {
+            SportsEndpoints.espn = server.url("/espn").toString().trimEnd('/')
+            server.enqueue(MockResponse().setBody(directoryJson))
+            server.enqueue(MockResponse().setBody(directoryJson))
+            val http = OkHttpClient()
+            val directory = SportsArtworkDirectory(http, KhlScores(http), clock = { 1_795_964_400_000L })
+            val ids = listOf(conference, "hockey/nhl")
+            val first = directory.load(ids, maxRequests = 1)
+            assertEquals(setOf(conference), first.keys)
+            assertEquals(1, server.requestCount)
+            assertEquals(ids.toSet(), directory.load(ids, maxRequests = 1).keys)
+            assertEquals(2, server.requestCount)
+        } finally {
+            SportsEndpoints.espn = original
+            server.shutdown()
+        }
+    }
+
     @Test fun prefersDarkArtworkWhenSupplied() {
         val json = directoryJson.replace("""{"href":"https://example.test/fio.png"}""",
             """{"href":"https://example.test/fio.png"},{"href":"https://example.test/dark.png","rel":["full","dark"]}""")

@@ -106,10 +106,12 @@ internal class SportsFinder(private val db: TiviateDatabase, private val clock: 
         val nearTo = minOf(ceiling, now + WINDOW_MS)
         scan(sportsRefs, true, nearFrom, nearTo)
         publish(out.values.toList())
+        // Current ordinary-channel sports matter more than distant sports-channel history.
+        // The category filter and recognition rules are unchanged.
+        scan(ordinaryRefs, false, nearFrom, nearTo)
+        publish(out.values.toList())
         scan(sportsRefs, true, floor, nearFrom)
         scan(sportsRefs, true, nearTo, ceiling)
-        publish(out.values.toList())
-        scan(ordinaryRefs, false, nearFrom, nearTo)
         publish(out.values.toList())
         scan(ordinaryRefs, false, floor, nearFrom)
         scan(ordinaryRefs, false, nearTo, ceiling)

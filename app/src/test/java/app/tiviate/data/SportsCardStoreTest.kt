@@ -85,6 +85,26 @@ class SportsCardStoreTest {
         assertEquals(23 * 3_600_000L, SportsCalendar.start(noon, 1, zone) - SportsCalendar.start(noon, 0, zone))
     }
 
+    @Test fun partialGuideCardCanBeEnrichedWithoutBuildingTheScheduleAgain() {
+        val initial = page()
+        val g = initial.events.single().guide!!
+        val league = "hockey/nhl"
+        val card = initial.events.single().copy(sport = "hockey",
+            guide = g.copy(programme = g.programme.copy(title = "Eishockey: NHL – Colorado Avalanche @ New York Islanders"), leagueId = league))
+        val partial = initial.copy(events = listOf(card), pending = true)
+        val teams = listOf(
+            app.tiviate.core.sports.Side("col", "Colorado Avalanche", "Avalanche", listOf("Colorado Avalanche"), null, false, "https://example.test/col.png"),
+            app.tiviate.core.sports.Side("nyi", "New York Islanders", "Islanders", listOf("New York Islanders"), null, false, "https://example.test/nyi.png"))
+        val builder = SportsCardBuilder()
+        assertEquals(listOf(league), sportsStartupLeagues(partial.events))
+        val enriched = builder.decorate(AppSettings(sportsArtwork = true), "0", partial,
+            mapOf(league to LeagueArtwork(teams)), emptyMap())
+        assertEquals(card.key, enriched.events.single().key)
+        assertEquals(card.channels, enriched.events.single().channels)
+        assertEquals("https://example.test/col.png", enriched.events.single().guideArt?.first?.logoUrl)
+        assertTrue(enriched.pending)
+    }
+
     @Test fun expiredGuideCardsAreNotRestoredAsLive() = runBlocking {
         val store = SportsCardStore(folder.root) { now + 120_000 }
         store.write(scope, "20261129", page())

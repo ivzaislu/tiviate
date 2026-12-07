@@ -133,7 +133,8 @@ class SportsScores(
     /** Opt-in artwork is separate from scores: no channel names, titles or playlists leave the device.
      * KHL and RPL remain experimental opt-ins; no lookups of those leagues unless explicitly selected.
      */
-    suspend fun teamArtwork(leagueIds: List<String>, cachedOnly: Boolean = false, open: Boolean = true): Map<String, LeagueArtwork> {
+    suspend fun teamArtwork(leagueIds: List<String>, cachedOnly: Boolean = false, open: Boolean = true,
+        directoryOnly: Boolean = false, maxDirectoryRequests: Int = 2): Map<String, LeagueArtwork> {
         val s = settings.settings.first()
         if (!(s.sportsArtwork ?: s.sportsScores)) return emptyMap()
         val picked = leagues(s, country())
@@ -143,10 +144,12 @@ class SportsScores(
                 (it !in setOf(Leagues.KHL, Leagues.RPL) || it in picked)
         }.distinct().take(96)
         SportsDiagnostics.info("artwork requested=${leagueIds.size} allowed=${allowed.size} KHL=${Leagues.KHL in allowed} RPL=${Leagues.RPL in allowed}")
+        // Fast cold-start path: team directories are small and do not wait for scoreboards/history.
+        if (directoryOnly) return artwork.load(allowed.filterNot(Leagues::matchTvOnly), cachedOnly, maxDirectoryRequests)
         if (s.sportsMatchTv && !cachedOnly && allowed.any(MatchTvJson::supports)) {
             matchTv.refresh(EspnDays.covering(clock(), clock() + 1), maxRequests = 1, open = open)
         }
-        val original = artwork.load(allowed.filterNot(Leagues::matchTvOnly), cachedOnly)
+        val original = artwork.load(allowed.filterNot(Leagues::matchTvOnly), cachedOnly, maxDirectoryRequests)
         val aggregateTeams = withContext(Dispatchers.IO) { aggregate.artwork(allowed) }
         val extra = if (s.sportsMatchTv) withContext(Dispatchers.IO) { matchTv.artwork(allowed) } else emptyMap()
         return allowed.mapNotNull { id ->

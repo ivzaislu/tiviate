@@ -151,9 +151,15 @@ internal class SportsCardBuilder {
     fun build(s: AppSettings, day: Int, archive: Boolean, guide: SportsNow,
         board: SportsBoard?, directory: Map<String, LeagueArtwork>,
         history: Map<String, List<app.tiviate.core.sports.Game>>, pending: Boolean, failed: Boolean): PreparedSportsPage {
+        return decorate(s, if (archive) SportsCalendar.ARCHIVE else day.toString(),
+            PreparedSportsPage(sportsEvents(board, guide, day, archive), emptyList(), pending, failed), directory, history)
+    }
+
+    /** Enrich an existing materialized page without rebuilding its schedule or removing known API results. */
+    fun decorate(s: AppSettings, page: String, data: PreparedSportsPage,
+        directory: Map<String, LeagueArtwork>, history: Map<String, List<app.tiviate.core.sports.Game>>): PreparedSportsPage {
         val artwork = s.sportsArtwork ?: s.sportsScores
-        val raw = sportsEvents(board, guide, day, archive)
-        val page = if (archive) SportsCalendar.ARCHIVE else day.toString()
+        val raw = data.events
         val previous = pages[page].orEmpty()
         val updated = HashMap<String, Memo>()
         val matchers = HashMap<String, (String) -> GuideArtwork?>()
@@ -176,7 +182,7 @@ internal class SportsCardBuilder {
                     else if (it.logoUrl != null) it else it.copy(logoUrl = byId.getOrPut(g.league) { directory[g.league]?.teams.orEmpty().associateBy { team -> team.id } }[it.id]?.logoUrl)
                 }
                 event.copy(board = b.copy(game = g.copy(home = decorate(g.home), away = decorate(g.away))),
-                    leagueLogo = if (artwork) directory[g.league]?.logoUrl else null)
+                    leagueLogo = if (artwork) directory[g.league]?.logoUrl ?: event.leagueLogo else null)
             } else if (artwork) {
                 val league = event.guide?.leagueId
                 val art = league?.let { id ->
@@ -190,7 +196,8 @@ internal class SportsCardBuilder {
                 }?.takeIf { s.sportsMatchTv || listOf(it.first, it.second).none { side ->
                     side.id?.startsWith("matchtv:") == true || side.logoUrl?.contains("sportbox.ru/") == true
                 } }
-                event.copy(guideArt = art, leagueLogo = league?.let { directory[it]?.logoUrl })
+                event.copy(guideArt = art ?: event.guideArt?.takeIf { it.league == league && league != null && directory[league] == null && history[league].isNullOrEmpty() },
+                    leagueLogo = league?.let { directory[it]?.logoUrl } ?: event.leagueLogo)
             } else event
             updated[event.key] = Memo(event, art, past, artwork, s.sportsMatchTv, result)
             result
@@ -213,6 +220,15 @@ internal class SportsCardBuilder {
                 FavoriteTile(team, if (side?.logoUrl != null) side else fromDirectory ?: side)
             }.distinctBy { it.key }
         }
-        return PreparedSportsPage(cards, favorites, pending, failed)
+        return data.copy(events = cards, favorites = favorites)
     }
 }
+
+/** Request real on-air competitions first, then upcoming/other cards; no additional EPG scan. */
+internal fun sportsStartupLeagues(events: List<EventTile>): List<String> =
+    events.asSequence().sortedBy { when {
+        it.state == GameState.LIVE && it.channels.isNotEmpty() -> 0
+        it.state == GameState.PRE && it.channels.isNotEmpty() -> 1
+        it.state == GameState.LIVE -> 2
+        else -> 3
+    } }.mapNotNull { it.guide?.leagueId ?: it.board?.game?.league }.distinct().take(96).toList()

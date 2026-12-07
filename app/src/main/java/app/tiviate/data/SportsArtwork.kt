@@ -151,10 +151,21 @@ internal object SportsArtwork {
         return match@{ title ->
         // Strip explicit league prefixes and descriptive suffixes only at punctuation boundaries.
         if (title.length > 512) return@match null
-        val sep = separators.find(title) ?: return@match null
+        // Some guides put a league heading before a second matchup separator:
+        // "Eishockey: NHL – Colorado Avalanche @ New York Islanders".
+        // Strip a heading only when it names this exact league and does not itself match a club.
+        val firstSep = separators.find(title) ?: return@match null
+        val matchTitle = if (firstSep.next() != null) {
+            val prefix = title.substring(0, firstSep.range.first)
+            val folded = fold(prefix)
+            if (SportsArtwork.league(prefix, null) != leagueId ||
+                names.keys.any { alias -> alias.length >= 4 && " $alias " in " $folded " }) return@match null
+            title.substring(firstSep.range.last + 1)
+        } else title
+        val sep = separators.find(matchTitle) ?: return@match null
         if (sep.next() != null) return@match null
-        val left = title.substring(0, sep.range.first)
-        val right = title.substring(sep.range.last + 1)
+        val left = matchTitle.substring(0, sep.range.first)
+        val right = matchTitle.substring(sep.range.last + 1)
         fun unique(values: List<String>): Side? {
             val candidates = values.flatMap { raw -> listOf(fold(raw), bare(raw)).distinct().flatMap { names[it].orEmpty() } }
                 .distinctBy { it.id ?: it.name }
@@ -238,7 +249,7 @@ internal class SportsArtworkDirectory(private val http: OkHttpClient, private va
     private val cache = LinkedHashMap<String, Entry>(32, .75f, true)
     private var endpointKey = ""
     @Volatile private var published = emptyMap<String, LeagueArtwork>()
-    suspend fun load(ids: List<String>, cachedOnly: Boolean = false): Map<String, LeagueArtwork> = withContext(Dispatchers.IO) {
+    suspend fun load(ids: List<String>, cachedOnly: Boolean = false, maxRequests: Int = 2): Map<String, LeagueArtwork> = withContext(Dispatchers.IO) {
         if (cachedOnly) return@withContext ids.distinct().take(96).mapNotNull { id ->
             (published[id] ?: disk?.readDirectory(id)?.second)?.let { id to it }
         }.toMap()
@@ -252,7 +263,7 @@ internal class SportsArtworkDirectory(private val http: OkHttpClient, private va
             }
             val stale = if (cachedOnly) emptyList() else requested.filter { id ->
                 cache[id]?.let { now - it.at >= (if (it.ok) 24 * 3_600_000L else 15 * 60_000L) } ?: true
-            }.take(2)
+            }.take(maxRequests.coerceIn(0, 2))
             for (batch in stale.chunked(2)) {
                 val results = coroutineScope { batch.map { id -> async {
                     id to try { fetch(id, now) } catch (e: kotlinx.coroutines.CancellationException) { throw e }

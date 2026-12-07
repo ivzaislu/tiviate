@@ -168,7 +168,30 @@ internal class SportsCardsRepository(
         var history = emptyMap<String, List<Game>>()
         var initial = true
         var pendingToday = false
+        var lastEarlyDirectoryAt = 0L
+        var lastPartialBoardAt = 0L
         val initialized = HashSet<String>()
+        suspend fun earlyArtwork(s: AppSettings, scope: SportsCardsState, network: Boolean) {
+            if (!key.artwork) return
+            val page = mutable.value?.takeIf { same(it, scope) }?.pages?.get(scope.date) ?: return
+            val ids = sportsStartupLeagues(page.events)
+            if (ids.isEmpty()) return
+            val started = android.os.SystemClock.elapsedRealtime()
+            // Cache first; during a running playlist/EPG sync only one light directory request is
+            // allowed when Sports is on screen. Never run history or broad scoreboards in this path.
+            val busy = syncBusy()
+            val fetch = network && (!busy || catalog.screenOpen)
+            val requested = if (fetch && busy) 1 else 2
+            val result = scores.teamArtwork(ids, cachedOnly = !fetch, open = catalog.screenOpen,
+                directoryOnly = true, maxDirectoryRequests = requested)
+            directory = (directory + result).entries.toList().takeLast(96).associate { it.toPair() }
+            val decorated = withContext(Dispatchers.Default) {
+                builder.decorate(s, "0", page, directory, history)
+            }
+            publish(scope, scope.date, decorated, snapshot.complete, page)
+            SportsDiagnostics.info("cards early artwork complete=${snapshot.complete} busy=$busy network=$fetch leagues=${ids.size} directories=${result.size} matched=${decorated.events.count { it.guideArt != null }} elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
+            if (fetch && !busy && !catalog.screenOpen) prefetch(decorated)
+        }
         while (currentCoroutineContext().isActive) {
             val s = settings.settings.first()
             if (SportsCardKey.of(s) != key || catalog.state.value?.stamp != scope.stamp) return
@@ -177,6 +200,7 @@ internal class SportsCardsRepository(
                 mutable.value = null
                 builder = SportsCardBuilder()
                 initialized.clear(); turn = 0; initial = true
+                lastEarlyDirectoryAt = 0L; lastPartialBoardAt = 0L
             }
             if (initial) {
                 val retained = mutable.value?.takeIf { same(it, scope) }
@@ -209,13 +233,22 @@ internal class SportsCardsRepository(
                     publish(scope, SportsCalendar.ARCHIVE, data, snapshot.complete)
                     initialized += SportsCalendar.ARCHIVE
                 }
-                if (!snapshot.complete) return // Wait for the next partial or complete EPG snapshot.
+                // Today is already visible. Enrich it before touching history, far dates or
+                // broad scoreboards. A partial guide is enough to recognize its competitions.
+                if (key.artwork) {
+                    earlyArtwork(s, scope, network = false)
+                    earlyArtwork(s, scope, network = true)
+                    lastEarlyDirectoryAt = System.currentTimeMillis()
+                }
+                if (!snapshot.complete) {
+                    initial = false
+                    continue
+                }
                 if (key.artwork && !syncBusy()) {
                     val chosen = snapshot.games.mapNotNull { it.leagueId }.distinct()
                     val ids = (listOf(Leagues.KHL, Leagues.RPL).filter { it in chosen } + chosen +
                         SportsScores.followed(s).map { it.league }).distinct().take(96)
-                    directory = scores.teamArtwork(ids, cachedOnly = true, open = false)
-                    history = scores.guideHistory(ids, cachedOnly = true, open = false)
+                    directory = directory + scores.teamArtwork(ids, cachedOnly = true, open = false)
                 }
                 // Prepare the remaining EPG day pages in bounded portions before slow API rotation.
                 // Valid persisted pages are reused, without constructing their cards again.
@@ -238,7 +271,40 @@ internal class SportsCardsRepository(
                 }
                 initial = false
             }
-            if (syncBusy()) { delay(2_000); continue }
+            // A partial catalogue is published several times during a long scan. Keep its
+            // current cards alive and enrich them; do not make metadata wait for complete=true.
+            if (!snapshot.complete) {
+                val now = System.currentTimeMillis()
+                val open = catalog.screenOpen
+                try {
+                    if (key.artwork && now - lastEarlyDirectoryAt >= (if (open) 5_000L else 30_000L)) {
+                        earlyArtwork(s, scope, network = true)
+                        lastEarlyDirectoryAt = System.currentTimeMillis()
+                    }
+                    if (!syncBusy() && key.scores && now - lastPartialBoardAt >= (if (open) 30_000L else 60_000L)) {
+                        val guide = withContext(Dispatchers.Default) { dayGuide(now, scope, 0, s) }
+                        val old = mutable.value?.pages?.get(scope.date)
+                        val priority = old?.let { sportsStartupLeagues(it.events) }.orEmpty()
+                        val board = scores.boardForOffset(pid, 0, priority = priority, open = open)
+                        val data = withContext(Dispatchers.Default) {
+                            builder.build(s, 0, false, guide, board, directory, history, true, board?.failed == true)
+                        }
+                        publish(scope, scope.date, retainPublic(data, old, now), false)
+                        lastPartialBoardAt = System.currentTimeMillis()
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { SportsDiagnostics.failure("cards", "early metadata", e) }
+                delay(if (open) 5_000 else 15_000)
+                continue
+            }
+            if (syncBusy()) {
+                // Even a complete cached index may coexist with a long-running playlist sync.
+                if (catalog.screenOpen && key.artwork && System.currentTimeMillis() - lastEarlyDirectoryAt >= 15_000) {
+                    earlyArtwork(s, scope, network = true)
+                    lastEarlyDirectoryAt = System.currentTimeMillis()
+                }
+                delay(2_000); continue
+            }
             val now = System.currentTimeMillis()
             val day = dayOrder[turn++ % dayOrder.size]
             val page = SportsCalendar.day(scope.date, day)
@@ -265,6 +331,12 @@ internal class SportsCardsRepository(
                     val ids = (priority + SportsScores.followed(s).map { it.league } +
                         board?.leagues.orEmpty().map { it.first.id }).distinct().take(96)
                     directory = (directory + scores.teamArtwork(ids, open = open)).entries.toList().takeLast(96).associate { it.toPair() }
+                    // Publish crests immediately; a slow history batch must not delay them.
+                    val withCrests = withContext(Dispatchers.Default) {
+                        builder.decorate(s, day.toString(), data, directory, history)
+                    }
+                    publish(scope, page, withCrests, true, data)
+                    if (page in resident(scope) && !open) prefetch(withCrests)
                     if (!syncBusy() && (day == 0 || history.isEmpty())) {
                         val historical = snapshot.games.mapNotNull { it.leagueId }.distinct().take(64)
                         history = scores.guideHistory(historical, open = open)
