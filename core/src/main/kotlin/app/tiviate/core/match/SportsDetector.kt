@@ -15,22 +15,22 @@ object SportsDetector {
 
     private val SPORTS = words(
         "sport", "sports", "football", "soccer", "fussball", "futbol", "calcio", "voetbal", "futebol",
-        "deporte", "deportes", "esporte", "esportes", "desporto", "spor", "спорт", "футбол", "رياضة",
+        "deporte", "deportes", "esporte", "esportes", "desporto", "spor", "спорт", "футбол", "хоккей", "رياضة",
         "cricket", "tennis", "rugby", "hockey", "basketball", "baseball", "nfl", "nba", "nhl", "mlb", "motorsport", "motorsports",
         "f1", "motogp", "boxing", "mma", "ufc", "wrestling", "golf", "cycling", "darts", "snooker",
     )
     private val LEAGUES = words(
         "nfl", "nba", "nhl", "mlb", "ufc", "f1", "formula 1", "motogp", "darts", "premier league", "laliga", "la liga",
-        "serie a", "bundesliga", "ligue 1", "champions league", "ipl",
+        "serie a", "bundesliga", "ligue 1", "champions league", "ipl", "кхл", "khl", "рпл", "российская премьер лига",
     )
-    private val FILMS = words("film", "films", "movie", "movies", "cinema", "serie", "series")
+    private val FILMS = words("film", "films", "movie", "movies", "cinema", "serie", "series", "фильм", "сериал")
     private val SERIE_A = fold("serie a")
     // "Sky Sports", "BT Sport", "TNT Sports", "Fox Sports"… are found by "sport(s)".
-    private val SPORTS_CHANNELS = words("sport", "sports", "espn", "bein", "dazn", "eurosport", "tsn", "supersport")
-    private val FILLERS = words("no event", "no events", "off air", "tba", "to be announced", "check back", "coming up")
+    private val SPORTS_CHANNELS = words("sport", "sports", "espn", "bein", "dazn", "eurosport", "tsn", "supersport", "спорт", "матч", "кхл", "khl")
+    private val FILLERS = words("no event", "no events", "off air", "tba", "to be announced", "check back", "coming up", "нет трансляции", "нет события")
 
-    private val VERSUS = Regex("""\S\s+(?:vs?\.?|@|at|x)\s+\S""", RegexOption.IGNORE_CASE)
-    private val DASH = Regex("""\S\s+[-–/]\s+\S""")
+    private val VERSUS = Regex("""\S\s+(?:vs?\.?|@|at|x|против)\s+\S""", RegexOption.IGNORE_CASE)
+    private val DASH = Regex("""\S\s+[-–—/]\s+\S""")
     /** Words that only say "against" or "live", left out of [gameKey]. */
     private val KEY_NOISE = setOf("v", "vs", "at", "x", "live")
 

@@ -1187,6 +1187,7 @@ private fun SportsSection() {
         ToggleRow(t("Scores and fixtures from the internet"), settings.sportsScores, { update { it.copy(sportsScores = !it.sportsScores) } }, tag = "setting_sports_scores")
         Caption(t("Downloads public scores and schedules from ESPN for the leagues below, only while Sports is open. ESPN sees your IP address, the app and Android versions, and which leagues and days are asked for. Nothing about your channels or playlists is sent."))
         Caption(t("On phones, Sports is at the top of Search, so scores load there too."))
+        Caption(t("Experimental: RPL uses ESPN; KHL uses the league's mobile data service. Both leagues are off by default. The KHL service receives your IP address and requested dates, not your channels or playlists."))
         if (settings.sportsScores) {
             ToggleRow(t("Best quality first"), settings.sportsBestQuality, { update { it.copy(sportsBestQuality = !it.sportsBestQuality) } }, tag = "setting_sports_best_quality")
             Caption(t("A game's channels list 4K first, then FHD, HD and SD, as their names say."))

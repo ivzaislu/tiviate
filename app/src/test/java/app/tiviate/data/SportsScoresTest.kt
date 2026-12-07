@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.tiviate.core.match.Seen
 import app.tiviate.core.sports.GameState
+import app.tiviate.core.sports.Leagues
 import app.tiviate.data.db.ChannelEntity
 import app.tiviate.data.db.EpgOrigin
 import app.tiviate.data.db.EpgSourceEntity
@@ -54,12 +55,19 @@ class SportsScoresTest {
     private val scores = SportsScores(db, OkHttpClient(), store, guideVersion = { 1L }, clock = { now }, zone = { zone }, country = { "GB" })
     private val espn = SportsEndpoints.espn
     private val cricket = SportsEndpoints.cricket
+    private val khl = SportsEndpoints.khl
+    private val khlAsked = CopyOnWriteArrayList<String>()
+    private var khlAnswer: ((RecordedRequest) -> MockResponse)? = null
 
     @Before
     fun setUp() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val url = request.requestUrl!!
+                if (url.encodedPath.startsWith("/khl/")) {
+                    khlAsked += url.encodedPath
+                    return khlAnswer?.invoke(request) ?: MockResponse().setResponseCode(503)
+                }
                 val key = url.encodedPath.removePrefix("/espn/").removeSuffix("/scoreboard") + "|" + url.queryParameter("dates")
                 asked += key
                 return answers[key]?.invoke() ?: MockResponse().setBody("""{"events":[]}""")
@@ -68,12 +76,14 @@ class SportsScoresTest {
         server.start()
         SportsEndpoints.espn = server.url("/espn").toString()
         SportsEndpoints.cricket = server.url("/espn/cricket/scorepanel").toString()
+        SportsEndpoints.khl = server.url("/khl").toString()
     }
 
     @After
     fun tearDown() {
         SportsEndpoints.espn = espn
         SportsEndpoints.cricket = cricket
+        SportsEndpoints.khl = khl
         server.shutdown()
         db.close()
     }
@@ -84,6 +94,53 @@ class SportsScoresTest {
         assertNull(scores.board(null, SportsDay.TODAY))
         assertNull(scores.board(null, SportsDay.TOMORROW))
         assertEquals("ESPN is never asked", 0, server.requestCount)
+    }
+
+    @Test
+    fun experimentalRplMatchesRussianGuideAndKhlFailureDoesNotHideIt() = runBlocking {
+        scoresOn(Leagues.RPL, Leagues.KHL)
+        val (pid, source) = playlist()
+        channels(pid, "Матч Премьер" to "$source:football")
+        db.epg().insertProgrammes(listOf(programme("$source:football", "РПЛ. Спартак — Зенит", now - 15 * MIN)))
+        answers["${Leagues.RPL}|20261129"] = day(event("rpl1", now - 15 * MIN, Team("1", "Spartak Moscow"),
+            Team("2", "Zenit St Petersburg"), state = "in"))
+        val board = scores.board(pid, SportsDay.TODAY)!!
+        assertTrue(board.failed)
+        val game = board.leagues.single().second.single()
+        assertEquals(Leagues.RPL, game.game.league)
+        assertEquals("Матч Премьер", game.channels.single().channel.name)
+        assertTrue(khlAsked.isNotEmpty())
+    }
+
+    @Test
+    fun optInKhlAppearsOnTheBoardAndMatchesRussianGuide() = runBlocking {
+        scoresOn(Leagues.KHL)
+        val (pid, source) = playlist()
+        channels(pid, "КХЛ HD" to "$source:hockey")
+        db.epg().insertProgrammes(listOf(programme("$source:hockey", "КХЛ. СКА — ЦСКА", now - 15 * MIN)))
+        khlAnswer = { request ->
+            val url = request.requestUrl!!
+            if (url.encodedPath.endsWith("/data.json")) {
+                MockResponse().setBody("""{"current_stage_id":370}""")
+            } else {
+                val start = now - 15 * MIN
+                val from = url.queryParameter("q[start_at_gt_time_from_unixtime]")!!.toLong()
+                val to = url.queryParameter("q[start_at_lt_time_from_unixtime]")!!.toLong()
+                val body = if (start / 1000 in (from + 1) until to)
+                    """[{"event":{"id":42,"khl_id":123,"type_id":24,"stage_id":370,"start_at":$start,"game_state_key":"in_progress",
+                        "team_a":{"id":1,"khl_id":100,"name":"СКА"},"team_b":{"id":2,"khl_id":200,"name":"ЦСКА"},"score":"2:1"}}]"""
+                else "[]"
+                MockResponse().setBody(body)
+            }
+        }
+        val board = scores.board(pid, SportsDay.TODAY)!!
+        assertFalse(board.failed)
+        val game = board.leagues.single().second.single()
+        assertEquals(Leagues.KHL, game.game.league)
+        assertEquals("2", game.game.home!!.score)
+        assertEquals("КХЛ HD", game.channels.single().channel.name)
+        assertTrue(asked.isEmpty())
+        assertEquals(1, khlAsked.count { it.endsWith("/data.json") })
     }
 
     @Test

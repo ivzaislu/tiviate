@@ -44,8 +44,8 @@ internal class SportsFinder(private val db: TiviateDatabase, private val clock: 
         val to = now + WINDOW_MS
         // Categories are told apart here: SQL can't fold accents ("Fútbol") or split a programme's several categories.
         val sportCategories = db.epg().categoriesBetween(playlistId, from, to, now).filter { SportsDetector.isSportCategory(it.split(SEP)) }
-        // 900 categories and the query's 42 other arguments stay under SQLite's 999 (Fire OS 7).
-        val rows = sportCategories.chunked(900).ifEmpty { listOf(emptyList()) }
+        // 800 categories leave room for the expanded multilingual query under SQLite's 999 (Fire OS 7).
+        val rows = sportCategories.chunked(800).ifEmpty { listOf(emptyList()) }
             .flatMap { db.epg().programmesRaw(candidates(playlistId, it, from, to, now)) }
             .distinctBy { it.id }
         val favorites = db.favorites().observeKeys(playlistId).first().toSet()
@@ -92,12 +92,13 @@ internal class SportsFinder(private val db: TiviateDatabase, private val clock: 
         const val KEEP_MS = 5 * 60_000L
         const val SEP = XmltvProgramme.CATEGORY_SEPARATOR
         /** In sports channels' names or groups ("Sky Sports", "ESPN2", "beIN"…). */
-        val CHANNEL_LIKE = listOf("sport", "espn", "bein", "dazn", "tsn")
+        val CHANNEL_LIKE = listOf("sport", "espn", "bein", "dazn", "tsn", "khl",
+            "спорт", "Спорт", "СПОРТ", "матч", "Матч", "МАТЧ", "кхл", "КХЛ", "Кхл")
         /** In titles of games ("A v B", "A - B"…) or naming a league. */
         val TITLE_LIKE = listOf(
-            " v ", " v. ", " vs ", " vs. ", " @ ", " at ", " x ", " - ", " – ", " / ",
+            " v ", " v. ", " vs ", " vs. ", " @ ", " at ", " x ", " - ", " – ", " — ", " / ", " против ", " Против ",
             "nfl", "nba", "nhl", "mlb", "ufc", "f1", "formula 1", "motogp", "darts", "premier league", "laliga", "la liga",
-            "serie a", "bundesliga", "ligue 1", "champions league", "ipl",
+            "serie a", "bundesliga", "ligue 1", "champions league", "ipl", "khl", "КХЛ", "кхл", "Кхл", "РПЛ", "рпл", "Рпл",
         )
     }
 }

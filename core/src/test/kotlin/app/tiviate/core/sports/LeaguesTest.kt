@@ -11,7 +11,7 @@ class LeaguesTest {
 
     @Test
     fun everyLeagueHasAUniqueIdAndAGroup() {
-        val groups = setOf("Football", "US sports", "Cricket", "Motorsport", "Fighting", "Tennis", "Rugby", "Golf")
+        val groups = setOf("Football", "US sports", "Cricket", "Motorsport", "Fighting", "Tennis", "Rugby", "Golf", "Hockey")
         assertEquals(Leagues.ALL.size, Leagues.ALL.map { it.id }.toSet().size)
         for (league in Leagues.ALL) {
             assertTrue(league.id, league.group in groups)
@@ -25,6 +25,16 @@ class LeaguesTest {
         assertEquals(300, Leagues.byId("mma/ufc")!!.lateMin)
         assertEquals("&groups=80", Leagues.byId("football/college-football")!!.query)
         assertEquals(Leagues.CRICKET_INTL, Leagues.byId(Leagues.CRICKET_INTL)?.id)
+    }
+
+    @Test
+    fun experimentalRussianLeaguesAreOptIn() {
+        assertEquals(Leagues.RPL, Leagues.byId("soccer/rus.1")?.id)
+        assertEquals(Leagues.KHL, Leagues.byId("hockey/khl")?.id)
+        for (country in listOf("RU", "DE", "US", "")) {
+            assertFalse(Leagues.RPL in Leagues.defaults(country))
+            assertFalse(Leagues.KHL in Leagues.defaults(country))
+        }
     }
 
     @Test

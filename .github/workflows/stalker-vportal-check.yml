@@ -1,7 +1,7 @@
 name: Stalker and VPortal regression
 on:
   push:
-    branches: [feature/stalker-vod-series, feature/stalker-vod-series-0.8.2]
+    branches: [feature/stalker-vod-series, feature/stalker-vod-series-0.8.2, feature/sports-expansion]
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,3 +30,10 @@ jobs:
       - name: Compile TV instrumentation tests and performance APK
         if: github.ref_name == 'feature/stalker-vod-series-0.8.2'
         run: bash gradlew :app:compileDebugAndroidTestKotlin :app:assemblePerformance --no-daemon --stacktrace
+
+      - name: Sports regression tests
+        if: github.ref_name == 'feature/sports-expansion'
+        run: |
+          bash gradlew :core:test --tests 'app.tiviate.core.sports.*' --tests 'app.tiviate.core.match.*' --no-daemon --stacktrace
+          bash gradlew :app:testDebugUnitTest --tests 'app.tiviate.data.SportsScoresTest' --tests 'app.tiviate.data.KhlScoresTest' --no-daemon --stacktrace
+          bash gradlew :app:assemblePerformance --no-daemon --stacktrace

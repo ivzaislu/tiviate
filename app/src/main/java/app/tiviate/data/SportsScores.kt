@@ -39,6 +39,7 @@ import okhttp3.Request
 object SportsEndpoints {
     @Volatile var espn = "https://site.api.espn.com/apis/site/v2/sports"
     @Volatile var cricket = "https://site.web.api.espn.com/apis/site/v2/sports/cricket/scorepanel"
+    @Volatile var khl = "https://khl.api.webcaster.pro/api/khl_mobile"
 }
 
 /** The board's day tabs. */
@@ -83,6 +84,7 @@ class SportsScores(
 ) {
     // An unreachable ESPN must not keep Sports on "Loading…" for long.
     private val http = http.newBuilder().callTimeout(10, TimeUnit.SECONDS).build()
+    private val khl = KhlScores(this.http)
 
     private class Fetched(val atMs: Long, val games: List<Game>, val ok: Boolean)
     private class Matched(val atMs: Long, val channels: List<GameChannel>)
@@ -104,7 +106,7 @@ class SportsScores(
 
     /** A game's page (hold OK → Game details, an imd-tv idea): ESPN's summary, asked only now; null while scores are off or when it can't be had. */
     suspend fun details(game: Game): GameDetails? = withContext(Dispatchers.IO) {
-        if (!settings.settings.first().sportsScores || game.league == Leagues.CRICKET_INTL) return@withContext null
+        if (!settings.settings.first().sportsScores || game.league == Leagues.CRICKET_INTL || game.league == Leagues.KHL) return@withContext null
         runCatching {
             http.newCall(Request.Builder().url("${SportsEndpoints.espn}/${game.league}/summary?event=${game.id}").build()).execute().use { r ->
                 check(r.isSuccessful) { "HTTP ${r.code}" }
@@ -178,11 +180,23 @@ class SportsScores(
     private suspend fun refresh(keys: List<String>, now: Long): Boolean {
         val today = EspnDays.covering(now, now + 1).first()
         val stale = keys.filter { k -> fetched[k].let { it == null || now - it.atMs >= ttl(it, k.substringAfter('|'), today, now) } }
-        for (batch in stale.chunked(4)) {
-            val results = coroutineScope { batch.map { k -> async { k to runCatching { fetch(k, now) } } }.awaitAll() }
-            for ((k, r) in results) fetched[k] = Fetched(now, r.getOrNull() ?: fetched[k]?.games.orEmpty(), r.isSuccess)
-            // Unreachable (offline, blocked): the rest would each wait for their timeout too.
-            if (results.any { it.second.exceptionOrNull() is IOException }) break
+        // Each experimental source is isolated from ESPN: a failed request cannot stop the other leagues.
+        val (khlKeys, other) = stale.partition { it.substringBefore('|') == Leagues.KHL }
+        val (rplKeys, espnKeys) = other.partition { it.substringBefore('|') == Leagues.RPL }
+        coroutineScope {
+            listOf(espnKeys, rplKeys, khlKeys).map { sourceKeys ->
+                async {
+                    for (batch in sourceKeys.chunked(if (sourceKeys === khlKeys) 1 else 4)) {
+                        val results = coroutineScope { batch.map { k -> async {
+                            val result = runCatching { fetch(k, now) }
+                            result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+                            k to result
+                        } }.awaitAll() }
+                        for ((k, r) in results) fetched[k] = Fetched(now, r.getOrNull() ?: fetched[k]?.games.orEmpty(), r.isSuccess)
+                        if (results.any { it.second.exceptionOrNull() is IOException }) break
+                    }
+                }
+            }.awaitAll()
         }
         return keys.any { fetched[it]?.ok != true }
     }
@@ -201,13 +215,19 @@ class SportsScores(
     private fun fetch(key: String, now: Long): List<Game> {
         val league = key.substringBefore('|')
         val date = key.substringAfter('|')
+        if (league == Leagues.KHL) return khl.fetch(date, now)
         val panel = league == Leagues.CRICKET_INTL
         // limit=1000 cuts a college football day to 25 games; 300 keeps them all.
         val url = if (panel) "${SportsEndpoints.cricket}?dates=$date"
             else "${SportsEndpoints.espn}/$league/scoreboard?dates=$date&limit=300${Leagues.byId(league)?.query.orEmpty()}"
         return http.newCall(Request.Builder().url(url).build()).execute().use { r ->
             check(r.isSuccessful) { "HTTP ${r.code}" }
-            EspnJson.games(r.body.source(), league, now, if (panel) Leagues.CRICKET_CLASSES else null)
+            if (league == Leagues.RPL) {
+                // A missing/unsupported scoreboard is a failed source, not a successful empty match day.
+                val body = r.body.string()
+                check(org.json.JSONObject(body).optJSONArray("events") != null) { "Invalid RPL scoreboard" }
+                EspnJson.games(okio.Buffer().writeUtf8(body), league, now)
+            } else EspnJson.games(r.body.source(), league, now, if (panel) Leagues.CRICKET_CLASSES else null)
         }
     }
 
@@ -262,8 +282,12 @@ class SportsScores(
             for (side in listOfNotNull(g.home, g.away)) {
                 // A college team's shortest name is its mascot ("Bulldogs"), which other schools share: its own name instead.
                 val pool = if (league(g).guesses) side.names else listOf(side.short)
-                val fts = pool.filter { n -> n.count(Char::isLetter) >= 3 }.minByOrNull { it.length }?.let(ChannelRepository::ftsQuery) ?: continue
-                db.channels().search(playlistId, fts, limit = 50).filter { GameMatcher.channelNamesGame(g, it.name) }.forEach { add(g, it, Seen.SURE) }
+                val terms = GameMatcher.russianChannelTerms(side, league(g)).ifEmpty {
+                    listOfNotNull(pool.filter { n -> n.count(Char::isLetter) >= 3 }.minByOrNull { it.length })
+                }
+                for (fts in terms.mapNotNull(ChannelRepository::ftsQuery).distinct()) {
+                    db.channels().search(playlistId, fts, limit = 50).filter { GameMatcher.channelNamesGame(g, it.name) }.forEach { add(g, it, Seen.SURE) }
+                }
             }
         }
 

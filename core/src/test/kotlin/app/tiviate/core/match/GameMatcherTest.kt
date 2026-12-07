@@ -48,6 +48,20 @@ class GameMatcherTest {
     }
 
     @Test
+    fun russianLeagueNamesMatchCyrillicWithoutMixingSports() {
+        val football = game(Leagues.RPL, side("Spartak Moscow"), side("Zenit St Petersburg"))
+        assertEquals(Seen.SURE, seen(football, "РПЛ. Спартак — Зенит"))
+        assertNull(seen(football, "Хоккей. Спартак — Зенит"))
+        assertNull(seen(football, "Спартак — Зенит. Повтор"))
+        assertTrue(GameMatcher.terms(football, Leagues.byId(Leagues.RPL)!!).contains("%Спартак%"))
+        val hockey = game(Leagues.KHL, side("СКА"), side("ЦСКА"))
+        assertEquals(Seen.SURE, seen(hockey, "КХЛ. СКА — ЦСКА"))
+        assertEquals(Seen.SURE, seen(hockey, "KHL: SKA vs CSKA"))
+        assertNull(seen(hockey, "Футбол. СКА — ЦСКА"))
+        assertNull(seen(hockey, "КХЛ: ЦСКА — Динамо"))
+    }
+
+    @Test
     fun wholeWordsOnly() {
         val heatCavaliers = game("basketball/nba", side("Cleveland Cavaliers", "Cavaliers"), side("Miami Heat", "Heat"))
         assertNull(seen(heatCavaliers, "Heathrow: Britain's Busiest Airport"))

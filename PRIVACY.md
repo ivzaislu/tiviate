@@ -5,6 +5,11 @@ Tiviate has no accounts, no ads and no tracking. Your playlists, logins and sett
 Tiviate only connects to the servers you add (your playlists and TV guides), to GitHub to check for updates, and to the
 services you turn on yourself (film details, subtitles, sports scores).
 
+Experimental sports leagues in this branch are opt-in. RPL uses the existing ESPN scoreboard route; KHL requests
+the current stage and date-bounded game metadata from `khl.api.webcaster.pro`. The latter sees the IP address and
+requested dates. No playlist, channel, account, device identifier, video access or betting information is sent to it.
+These integrations are for evaluation only; public availability is not a license to redistribute the provider's data.
+
 ## Reports to the developer
 
 To help fix bugs, you can send a report from **Settings → About → Send a report to the developer**, or after Tiviate

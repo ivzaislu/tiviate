@@ -74,7 +74,14 @@ object GameMatcher {
     fun terms(game: Game, league: League): List<String> {
         val sides = listOfNotNull(game.home, game.away)
         val texts = sides.flatMap { names(it, league) } + if (league.event || sides.size < 2) league.words else emptyList()
-        val patterns = texts.flatMap { listOf(like(it.lowercase()), like(plain(it))) }.distinct()
+        val patterns = texts.flatMap { name ->
+            // SQLite LIKE folds ASCII only. Retain the original Cyrillic spelling and common case variants.
+            val variants = if (name.any { it in 'А'..'я' || it == 'Ё' || it == 'ё' })
+                listOf(name, name.lowercase(), name.uppercase(), name.lowercase().replaceFirstChar { it.titlecase() },
+                    name.lowercase().split(' ').joinToString(" ") { it.replaceFirstChar { c -> c.titlecase() } }, plain(name))
+            else listOf(name.lowercase(), plain(name))
+            variants.map(::like)
+        }.distinct()
         // "%afc%bournemouth%" finds nothing that "%bournemouth%" doesn't.
         return patterns.filter { p -> patterns.none { q -> q != p && q.trim('%') in p } }
     }
@@ -84,16 +91,16 @@ object GameMatcher {
 
     private val REPLAY = words(
         "highlights", "replay", "classic", "classics", "rewind", "review", "recap", "best of", "magazine", "encore", "repeat",
-        "re air", "condensed", "extended", "goals", "match of the day",
+        "re air", "condensed", "extended", "goals", "match of the day", "повтор", "обзор", "лучшие моменты", "ретро",
     )
-    private val LIVE = words("live")
-    private val YOUTH = words("women", "womens", "ladies", "reserves", "youth", "u18", "u19", "u20", "u21", "u23")
+    private val LIVE = words("live", "прямой эфир", "прямая трансляция")
+    private val YOUTH = words("women", "womens", "ladies", "reserves", "youth", "u18", "u19", "u20", "u21", "u23", "женщины", "молодежный", "молодёжный")
     /** Each sport's own name in guides: a programme naming only another sport is another game ("NCAA Basketball: Georgia at Kentucky"). */
     private val SPORT_NAMES = mapOf(
-        "soccer" to words("football", "soccer", "futbol", "fussball", "calcio", "futebol", "voetbal"),
+        "soccer" to words("football", "soccer", "futbol", "fussball", "calcio", "futebol", "voetbal", "футбол", "рпл"),
         "football" to words("football", "nfl", "ncaaf", "futbol americano"),
         "basketball" to words("basketball", "basket", "baloncesto", "nba", "ncaab", "euroleague"),
-        "hockey" to words("hockey", "nhl"),
+        "hockey" to words("hockey", "nhl", "khl", "хоккей", "кхл"),
         "baseball" to words("baseball", "beisbol", "mlb"),
         "cricket" to words("cricket"),
         "rugby" to words("rugby"),
@@ -122,6 +129,53 @@ object GameMatcher {
         "newcastle united" to listOf("newcastle"),
         "sheffield united" to listOf("sheff utd"),
     ).mapKeys { fold(it.key) }
+
+    /** League-scoped aliases: a football club must not inherit a hockey team's nickname. */
+    private val RPL_ALIASES = aliasGroups(
+        listOf("Spartak Moscow", "Spartak Moskva", "Spartak", "Спартак", "Спартак Москва"),
+        listOf("Zenit St Petersburg", "Zenit Saint Petersburg", "Zenit", "Зенит", "Зенит Санкт-Петербург"),
+        listOf("CSKA Moscow", "CSKA Moskva", "CSKA", "ЦСКА", "ЦСКА Москва"),
+        listOf("Lokomotiv Moscow", "Lokomotiv Moskva", "Lokomotiv", "Локомотив", "Локомотив Москва"),
+        listOf("Dynamo Moscow", "Dinamo Moscow", "Dinamo Moskva", "Динамо Москва", "Динамо М"),
+        listOf("FC Krasnodar", "Krasnodar", "Краснодар"),
+        listOf("Rubin Kazan", "Rubin", "Рубин"),
+        listOf("Rostov", "FC Rostov", "Ростов"),
+        listOf("Akhmat Grozny", "Akhmat", "Ахмат"),
+        listOf("Krylia Sovetov", "Krylya Sovetov", "Крылья Советов"),
+        listOf("Orenburg", "FC Orenburg", "Оренбург"),
+        listOf("Baltika Kaliningrad", "Baltika", "Балтика"),
+        listOf("Dynamo Makhachkala", "Dinamo Makhachkala", "Динамо Махачкала"),
+        listOf("Nizhny Novgorod", "Pari Nizhny Novgorod", "Pari NN", "Пари НН", "Нижний Новгород"),
+        listOf("Sochi", "FC Sochi", "Сочи"),
+        listOf("Akron Togliatti", "Akron", "Акрон"),
+    )
+    private val KHL_ALIASES = aliasGroups(
+        listOf("Ак Барс", "Ak Bars"), listOf("Авангард", "Avangard"),
+        listOf("Автомобилист", "Avtomobilist"), listOf("Адмирал", "Admiral"),
+        listOf("Амур", "Amur"), listOf("Барыс", "Barys"),
+        listOf("Витязь", "Vityaz"), listOf("Куньлунь Ред Стар", "Kunlun Red Star"),
+        listOf("Лада", "Lada"), listOf("Локомотив", "Lokomotiv"),
+        listOf("Металлург", "Metallurg Magnitogorsk", "Металлург Магнитогорск"),
+        listOf("Нефтехимик", "Neftekhimik"), listOf("Салават Юлаев", "Salavat Yulaev"),
+        listOf("Северсталь", "Severstal"), listOf("Сибирь", "Sibir"),
+        listOf("СКА", "SKA", "SKA St Petersburg"), listOf("ЦСКА", "CSKA", "CSKA Moscow"),
+        listOf("Спартак", "Spartak Moscow"), listOf("Торпедо", "Torpedo Nizhny Novgorod"),
+        listOf("Трактор", "Traktor"), listOf("Сочи", "HC Sochi"),
+        listOf("Динамо Москва", "Динамо М", "Dynamo Moscow", "Dinamo Moscow"),
+        listOf("Динамо Минск", "Динамо Мн", "Dinamo Minsk", "Dynamo Minsk"),
+        listOf("Драконы", "Шанхайские драконы", "Shanghai Dragons"),
+    )
+
+    private fun aliasGroups(vararg groups: List<String>): Map<String, List<String>> =
+        groups.flatMap { group -> group.map { fold(it) to group } }.toMap()
+
+    /** Additional channel-index terms for these two opt-in leagues only. */
+    fun russianChannelTerms(side: Side, league: League): List<String> =
+        if (league.id == Leagues.RPL || league.id == Leagues.KHL) {
+            names(side, league).sortedBy { it.length }
+                .groupBy { it.any { c -> c in 'А'..'я' || c == 'Ё' || c == 'ё' } }
+                .values.flatMap { it.take(2) }
+        } else emptyList()
 
     /** ESPN's short network names, as channels are called. */
     private val SHORT_FORMS = mapOf(
@@ -184,7 +238,13 @@ object GameMatcher {
         val feed = (listOf(side.name, side.short) + if (league?.guesses == false) emptyList() else side.names).distinct()
         val bare = feed.map { name -> name.split(' ').dropWhile { fold(it).trim() in CLUB }.dropLastWhile { fold(it).trim() in CLUB }.joinToString(" ") }
         val all = (feed + bare).distinct()
-        return (all + all.flatMap { ALIASES[fold(it)].orEmpty() }).filter { fold(it).count(Char::isLetter) >= 3 }.distinct()
+        val regional = when (league?.id) {
+            Leagues.RPL -> RPL_ALIASES
+            Leagues.KHL -> KHL_ALIASES
+            else -> emptyMap()
+        }
+        return (all + all.flatMap { ALIASES[fold(it)].orEmpty() + regional[fold(it)].orEmpty() })
+            .filter { fold(it).count(Char::isLetter) >= 3 }.distinct()
     }
 
     /** The 4+-letter words of a race's or tournament's own name, without the session ("· Race"), generic words and the league's. */

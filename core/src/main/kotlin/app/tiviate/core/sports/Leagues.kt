@@ -24,6 +24,8 @@ data class League(
 object Leagues {
     /** Men's internationals, read from ESPN's cricket score panel rather than a scoreboard. */
     const val CRICKET_INTL = "cricket/intl"
+    const val KHL = "hockey/khl"
+    const val RPL = "soccer/rus.1"
     val CRICKET_CLASSES = setOf("Test", "ODI", "T20I")
     /** Test-playing nations: a panel game needs one, so associates' qualifiers (Mali v Gambia) don't fill the row. */
     val CRICKET_NATIONS = setOf(
@@ -42,6 +44,7 @@ object Leagues {
         football("soccer/esp.1", "LaLiga", setOf("ES", "MX", "AR", "CO"), "laliga", "la liga"),
         football("soccer/ita.1", "Serie A", setOf("IT"), "serie a"),
         football("soccer/ger.1", "Bundesliga", setOf("DE", "AT", "CH"), "bundesliga"),
+        football(RPL, "Russian Premier League (experimental)", emptySet(), "russian premier league", "рпл", "российская премьер лига"),
         football("soccer/fra.1", "Ligue 1", setOf("FR", "BE", "CH"), "ligue 1"),
         football("soccer/por.1", "Liga Portugal", setOf("PT"), "liga portugal", "primeira liga"),
         football("soccer/ned.1", "Eredivisie", setOf("NL", "BE"), "eredivisie"),
@@ -90,6 +93,7 @@ object Leagues {
             emptySet(), query = "&groups=50", guesses = false,
         ),
         League("hockey/nhl", "NHL", US, listOf("nhl"), setOf("US", "CA")),
+        League(KHL, "KHL (experimental)", "Hockey", listOf("khl", "кхл", "континентальная хоккейная лига"), emptySet(), homeFirst = true, guesses = false),
         League("baseball/mlb", "MLB", US, listOf("mlb"), setOf("US", "CA", "DO")),
         cricket(CRICKET_INTL, "International cricket", setOf("GB", "IE", "AU", "NZ", "IN", "PK", "BD", "LK", "ZA"), "cricket", "test match", "odi", "t20"),
         cricket("cricket/8048", "IPL", setOf("IN", "PK", "BD", "LK"), "ipl", "indian premier league"),

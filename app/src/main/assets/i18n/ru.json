@@ -903,5 +903,9 @@
 "This channel sends its sound separately, which can't be recorded yet": "Этот канал передаёт звук отдельно, такое пока нельзя записать",
 "This TV doesn't let apps save in Download, so it's in Tiviate's own folder, which goes if Tiviate is uninstalled: copy it elsewhere to keep it.": "Этот телевизор не даёт приложениям сохранять в Download, поэтому копия в собственной папке Tiviate, которая удаляется вместе с Tiviate: скопируйте её в другое место, чтобы сохранить.",
 "Back in the TV guide returns to the channel": "Назад в телегиде возвращает к каналу",
-"Back then goes between the channel and the TV guide; leave Tiviate with Exit Tiviate in the options.": "Тогда Назад переключает между каналом и телегидом; выйти из Tiviate можно через «Выйти из Tiviate» в опциях."
+"Back then goes between the channel and the TV guide; leave Tiviate with Exit Tiviate in the options.": "Тогда Назад переключает между каналом и телегидом; выйти из Tiviate можно через «Выйти из Tiviate» в опциях.",
+"Russian Premier League (experimental)": "Российская Премьер-лига (экспериментально)",
+"KHL (experimental)": "КХЛ (экспериментально)",
+"Hockey": "Хоккей",
+"Experimental: RPL uses ESPN; KHL uses the league's mobile data service. Both leagues are off by default. The KHL service receives your IP address and requested dates, not your channels or playlists.": "Экспериментально: РПЛ использует ESPN, КХЛ — сервис мобильного приложения лиги. Обе лиги выключены по умолчанию. Сервис КХЛ получает ваш IP-адрес и запрошенные даты, но не ваши каналы или плейлисты."
 }
