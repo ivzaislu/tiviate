@@ -43,6 +43,29 @@ class SportsArtworkTest {
         assertEquals("soccer/ger.2", SportsArtwork.league("2. Bundesliga", null))
     }
 
+    @Test fun historicalClubsEnrichGuideWithoutLeakingScores() {
+        val a = Side("a", "Барыс", "Барыс", listOf("Барыс"), "2", false, "https://example.test/a.png")
+        val b = Side("b", "Спартак", "Спартак", listOf("Спартак"), "5", true, "https://example.test/b.png")
+        val now = 1_795_964_400_000L
+        val g = app.tiviate.core.sports.Game("old", Leagues.KHL, now - 24 * 3_600_000L, null, false,
+            app.tiviate.core.sports.GameState.POST, "Final", "Барыс - Спартак", a, b, emptyList())
+        val teams = SportsArtwork.combinedTeams(emptyList(), listOf(g))
+        val art = SportsArtwork.guide("Барыс — Спартак", Leagues.KHL, teams)!!
+        assertEquals("old", SportsArtwork.pastMatch(art, listOf(g), now).previousGameId)
+        assertNull(SportsArtwork.pastMatch(art, listOf(g, g.copy(id = "another")), now).previousGameId)
+        assertNull(art.first.score)
+        assertFalse(art.second.winner)
+        assertEquals(Leagues.KHL, SportsArtwork.guideLeague("Барыс — Спартак", null, null, listOf("KHL FHD")))
+        assertTrue(SportsArtwork.replay("Матч", "Повтор"))
+        assertFalse(SportsArtwork.replay("Матч", null))
+    }
+
+    @Test fun prefersDarkArtworkWhenSupplied() {
+        val json = directoryJson.replace("""{"href":"https://example.test/fio.png"}""",
+            """{"href":"https://example.test/fio.png"},{"href":"https://example.test/dark.png","rel":["full","dark"]}""")
+        assertEquals("https://example.test/dark.png", SportsArtwork.espnDirectory(json).teams.first().logoUrl)
+    }
+
     @Test fun directoryIsCachedAndRequestsOnlyLeagueNotGuideTitle() = runBlocking {
         val original = SportsEndpoints.espn
         val server = MockWebServer()

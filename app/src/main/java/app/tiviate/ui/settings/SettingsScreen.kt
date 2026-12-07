@@ -1188,6 +1188,9 @@ private fun SportsSection() {
         Caption(t("Downloads public scores and schedules from ESPN for the leagues below, only while Sports is open. ESPN sees your IP address, the app and Android versions, and which leagues and days are asked for. Nothing about your channels or playlists is sent."))
         Caption(t("On phones, Sports is at the top of Search, so scores load there too."))
         Caption(t("Experimental: RPL uses ESPN; KHL uses the league's mobile data service. Both leagues are off by default. The KHL service receives your IP address and requested dates, not your channels or playlists."))
+        val artwork = settings.sportsArtwork ?: settings.sportsScores
+        ToggleRow(t("Club and league emblems"), artwork, { update { it.copy(sportsArtwork = !(it.sportsArtwork ?: it.sportsScores)) } }, tag = "setting_sports_artwork")
+        Caption(t("Loads club directories and recent match metadata for TV guide artwork independently of scores. Only league identifiers and dates are sent."))
         if (settings.sportsScores) {
             ToggleRow(t("Best quality first"), settings.sportsBestQuality, { update { it.copy(sportsBestQuality = !it.sportsBestQuality) } }, tag = "setting_sports_best_quality")
             Caption(t("A game's channels list 4K first, then FHD, HD and SD, as their names say."))
@@ -1197,6 +1200,8 @@ private fun SportsSection() {
             Caption(t("Spoiler-free: scores stay hidden until you ask. OK on a finished game, or hold OK on any game, shows its score."))
             ToggleRow(t("Preview a game while choosing"), settings.sportsPreview, { update { it.copy(sportsPreview = !it.sportsPreview) } }, tag = "setting_sports_preview")
             Caption(t("Resting on a live game for a moment plays its channel beside the scores."))
+        }
+        if (settings.sportsScores || artwork) {
             Heading(t("Leagues"))
             val picked = app.tiviate.data.SportsScores.leagues(settings, country)
             app.tiviate.core.sports.Leagues.ALL.groupBy { it.group }.forEach { (group, leagues) ->

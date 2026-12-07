@@ -97,6 +97,20 @@ class SportsScoresTest {
     }
 
     @Test
+    fun artworkOptInIsIndependentAndHistoryIsBounded() = runBlocking {
+        store.update { it.copy(sportsScores = false, sportsArtwork = true, sportsLeagues = setOf(Leagues.RPL)) }
+        assertNull(scores.board(null, SportsDay.TODAY))
+        val history = scores.guideHistory(listOf(Leagues.RPL))
+        assertTrue(Leagues.RPL in history)
+        assertEquals(4, server.requestCount)
+        assertTrue(asked.all { it.startsWith(Leagues.RPL + "|") })
+        store.update { it.copy(sportsArtwork = false) }
+        assertTrue(scores.guideHistory(listOf(Leagues.RPL)).isEmpty())
+        assertTrue(scores.teamArtwork(listOf(Leagues.RPL)).isEmpty())
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test
     fun experimentalRplMatchesRussianGuideAndKhlFailureDoesNotHideIt() = runBlocking {
         scoresOn(Leagues.RPL, Leagues.KHL)
         val (pid, source) = playlist()

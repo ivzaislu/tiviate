@@ -2,6 +2,8 @@ package app.tiviate.data
 
 import app.tiviate.core.match.GameMatcher
 import app.tiviate.core.sports.Leagues
+import app.tiviate.core.sports.Game
+import app.tiviate.core.sports.GameState
 import app.tiviate.core.sports.Side
 import java.text.Normalizer
 import kotlinx.coroutines.Dispatchers
@@ -17,7 +19,7 @@ import org.json.JSONObject
 
 /** Presentation metadata only. Never creates a Game or claims the TV programme is live. */
 data class LeagueArtwork(val teams: List<Side>, val logoUrl: String? = null)
-data class GuideArtwork(val league: String, val first: Side, val second: Side)
+data class GuideArtwork(val league: String, val first: Side, val second: Side, val previousGameId: String? = null)
 
 internal object SportsArtwork {
     private val marks = Regex("\\p{Mn}+")
@@ -42,6 +44,18 @@ internal object SportsArtwork {
     private val hints = Leagues.ALL.filter { !it.event && it.id != Leagues.CRICKET_INTL }.associate { league ->
         league.id to (league.words + extraHints[league.id].orEmpty()).map(::fold).filter { it.length >= 3 }.distinct()
     }
+    private val replayWords = Regex("(?iu)(?:^|[^\\p{L}])(повтор|повторная трансляция|replay|rerun|wiederholung|powtórka|powtorka)(?:$|[^\\p{L}])")
+    fun replay(title: String, subtitle: String?): Boolean = replayWords.containsMatchIn(title + " " + subtitle.orEmpty())
+    private val liveWords = Regex("(?iu)(?:^|[^\\p{L}])(live|прямой эфир|прямая трансляция|na żywo|na zywo)(?:$|[^\\p{L}])")
+    fun explicitlyLive(title: String, subtitle: String?): Boolean = liveWords.containsMatchIn(title + " " + subtitle.orEmpty())
+
+    /** Prefer explicit competition metadata; only dedicated KHL channel labels are a safe fallback. */
+    fun guideLeague(title: String, subtitle: String?, category: String?, channelNames: List<String>): String? {
+        return league(title + " " + subtitle.orEmpty(), category) ?: if (
+            league(title, null) == null && channelNames.any { fold(it).split(' ').any { word -> word == "кхл" || word == "khl" } }
+        ) Leagues.KHL else null
+    }
+
     fun league(title: String, category: String?): String? {
         val text = " " + fold(title + " " + category.orEmpty()) + " "
         val matches = hints.flatMap { (id, names) -> names.filter { " $it " in text }.map { id to it } }
@@ -62,7 +76,11 @@ internal object SportsArtwork {
         fun logo(t: JSONObject): String? {
             val logos = t.optJSONArray("logos")
             val candidates = (0 until (logos?.length() ?: 0)).mapNotNull { logos?.optJSONObject(it) }
-            return candidates.firstNotNullOfOrNull { httpsImage(it.optString("href")) } ?: httpsImage(t.optString("logo"))
+            val dark = candidates.filter { candidate ->
+                val rel = candidate.optJSONArray("rel")
+                (0 until (rel?.length() ?: 0)).any { rel?.optString(it) == "dark" }
+            }
+            return (dark + candidates).firstNotNullOfOrNull { httpsImage(it.optString("href")) } ?: httpsImage(t.optString("logo"))
         }
         fun text(t: JSONObject, key: String) = t.optString(key).takeIf { it.isNotBlank() && it != "null" }
         val sides = (0 until rows.length()).mapNotNull { i ->
@@ -110,14 +128,35 @@ internal object SportsArtwork {
             if (SportsArtwork.league(left.substring(0, m.range.first), null) == leagueId) leftVariants += left.substring(m.range.last + 1)
         }
         val rightVariants = mutableListOf(right)
-        Regex("[.,;:]\\s+").findAll(right).forEach { m ->
+        Regex("[.,;:]\\s+|\\s+\\(").findAll(right).forEach { m ->
             rightVariants += right.substring(0, m.range.first)
         }
         val first = unique(leftVariants) ?: return@match null
         val second = unique(rightVariants) ?: return@match null
         if (first.id == second.id || (first.logoUrl == null && second.logoUrl == null)) return@match null
-        GuideArtwork(leagueId, first, second)
+        GuideArtwork(leagueId, first.copy(score = null, winner = false), second.copy(score = null, winner = false))
         }
+    }
+
+    /** Historic teams can restore crests absent from a current-season directory. Never carry scores into EPG. */
+    fun combinedTeams(directory: List<Side>, history: List<Game>): List<Side> =
+        (directory + history.flatMap { listOfNotNull(it.home, it.away) })
+            .filter { it.id != null }.groupBy { it.id }.values.map { sides ->
+                val first = sides.first()
+                first.copy(names = sides.flatMap { it.names + it.name + it.short }.distinct(),
+                    score = null, winner = false, logoUrl = sides.firstNotNullOfOrNull { it.logoUrl })
+            }
+
+    /** Only one completed matchup with these identities in the seven-day window may be linked.
+     * Do not turn the guide card into a scored event: EPG can be a replay, a preview, or a different fixture.
+     */
+    fun pastMatch(art: GuideArtwork, history: List<Game>, programmeStart: Long): GuideArtwork {
+        val ids = setOf(art.first.id, art.second.id)
+        val matches = history.filter { it.league == art.league && it.state == GameState.POST &&
+            it.startMs <= programmeStart - 3 * 3_600_000L &&
+            it.startMs >= programmeStart - 7 * 24 * 3_600_000L &&
+            setOf(it.home?.id, it.away?.id) == ids }.distinctBy { it.id }
+        return art.copy(previousGameId = matches.singleOrNull()?.id)
     }
 }
 
@@ -139,9 +178,12 @@ internal class SportsArtworkDirectory(private val http: OkHttpClient, private va
             for (batch in stale.chunked(2)) {
                 val results = coroutineScope { batch.map { id -> async {
                     id to try { fetch(id, now) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (_: Exception) { null }
+                    catch (e: Exception) { SportsDiagnostics.failure("directory", id, e); null }
                 } }.awaitAll() }
-                for ((id, value) in results) cache[id] = Entry(now, value ?: cache[id]?.value, value != null)
+                for ((id, value) in results) {
+                    cache[id] = Entry(now, value ?: cache[id]?.value, value != null)
+                    if (value != null) SportsDiagnostics.info("directory $id teams=${value.teams.size} logos=${value.teams.count { it.logoUrl != null }}")
+                }
             }
             while (cache.size > 24) cache.remove(cache.keys.first())
             requested.mapNotNull { id -> cache[id]?.value?.let { id to it } }.toMap()
@@ -152,6 +194,7 @@ internal class SportsArtworkDirectory(private val http: OkHttpClient, private va
         if (id == Leagues.KHL) return LeagueArtwork(khl.teams(now))
         val url = "${SportsEndpoints.espn.trimEnd('/')}/$id/teams?limit=500"
         return http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+            SportsDiagnostics.info("directory $id HTTP ${r.code}")
             check(r.isSuccessful) { "Team directory HTTP ${r.code}" }
             val source = r.body.source()
             check(!source.request(2L * 1024 * 1024 + 1)) { "Team directory too large" }

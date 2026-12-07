@@ -933,5 +933,9 @@
 "Starting soon": "Скоро начнётся",
 "More on air": "Другие события в эфире",
 "More upcoming games": "Другие предстоящие матчи",
-"On air": "В эфире"
+"On air": "В эфире",
+"Club and league emblems": "Эмблемы клубов и лиг",
+"Loads club directories and recent match metadata for TV guide artwork independently of scores. Only league identifiers and dates are sent.": "Загружает справочники клубов и данные недавних матчей для оформления телегида независимо от счёта. Отправляются только идентификаторы лиг и даты.",
+"Replay": "Повтор",
+"Possible replay": "Возможный повтор"
 }

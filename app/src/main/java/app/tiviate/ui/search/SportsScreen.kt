@@ -244,12 +244,19 @@ fun SportsScreen() {
         }
         onStopOrDispose { job.cancel() }
     }
-    val rawEvents = remember(board, guide, day) { events(board, guide, day) }
+    val artworkEnabled = settings.sportsArtwork ?: settings.sportsScores
+    val rawEvents = remember(board, guide, day, artworkEnabled) {
+        events(board, guide, day).map { event ->
+            val g = event.board
+            if (artworkEnabled || g == null) event else event.copy(board = g.copy(game = g.game.copy(
+                home = g.game.home?.copy(logoUrl = null), away = g.game.away?.copy(logoUrl = null))))
+        }
+    }
     // A repeat may not be in today's scoreboard. Look up only competition directories, not programme titles.
-    val guideLeagues by produceState<Map<String, String>>(emptyMap(), rawEvents, settings.sportsScores) {
-        value = if (!settings.sportsScores) emptyMap() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+    val guideLeagues by produceState<Map<String, String>>(emptyMap(), rawEvents, artworkEnabled) {
+        value = if (!artworkEnabled) emptyMap() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             rawEvents.mapNotNull { event -> event.guide?.programme?.let { p ->
-                SportsArtwork.league(p.title, p.category)?.let { event.key to it }
+                SportsArtwork.guideLeague(p.title, p.subtitle, p.category, event.channels.map { it.name })?.let { event.key to it }
             } }.toMap()
         }
     }
@@ -257,21 +264,40 @@ fun SportsScreen() {
         (guideLeagues.values + SportsScores.followed(settings).map { it.league } +
             rawEvents.mapNotNull { it.board?.game?.league }).distinct().take(24)
     }
-    var directory by remember(settings.sportsScores, settings.sportsLeagues) { mutableStateOf<Map<String, LeagueArtwork>>(emptyMap()) }
-    LifecycleStartEffect(settings.sportsScores, settings.sportsLeagues, requestedArtwork) {
+    var directory by remember(artworkEnabled, settings.sportsLeagues) { mutableStateOf<Map<String, LeagueArtwork>>(emptyMap()) }
+    LifecycleStartEffect(artworkEnabled, settings.sportsLeagues, requestedArtwork) {
         val job = scope.launch {
-            if (settings.sportsScores && requestedArtwork.isNotEmpty()) {
+            if (artworkEnabled && requestedArtwork.isNotEmpty()) {
                 while (true) {
-                    directory = graph.scores.teamArtwork(requestedArtwork)
+                    try { directory = graph.scores.teamArtwork(requestedArtwork) }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (e: Exception) { SportsDiagnostics.failure("directory", "refresh", e) }
                     delay(30_000)
                 }
             }
         }
         onStopOrDispose { job.cancel() }
     }
-    val decorated by produceState(emptyList<EventTile>(), rawEvents, guideLeagues, directory) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            val matchers = directory.mapValues { (id, art) -> SportsArtwork.guideMatcher(id, art.teams) }
+    val historyLeagues = remember(guideLeagues) { guideLeagues.values.distinct() }
+    var history by remember(artworkEnabled, settings.sportsLeagues, historyLeagues) {
+        mutableStateOf<Map<String, List<app.tiviate.core.sports.Game>>>(emptyMap())
+    }
+    LifecycleStartEffect(artworkEnabled, settings.sportsLeagues, historyLeagues) {
+        val job = scope.launch {
+            if (artworkEnabled && historyLeagues.isNotEmpty()) while (true) {
+                try { history = graph.scores.guideHistory(historyLeagues) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { SportsDiagnostics.failure("history", "refresh", e) }
+                delay(30_000)
+            }
+        }
+        onStopOrDispose { job.cancel() }
+    }
+    val decorated by produceState(emptyList<EventTile>(), rawEvents, guideLeagues, directory, history, artworkEnabled) {
+        value = if (!artworkEnabled) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val matchers = (directory.keys + history.keys).associateWith { id ->
+                SportsArtwork.guideMatcher(id, SportsArtwork.combinedTeams(directory[id]?.teams.orEmpty(), history[id].orEmpty()))
+            }
             val byId = directory.mapValues { (_, art) -> art.teams.associateBy { it.id } }
             rawEvents.map { event ->
                 val board = event.board
@@ -284,22 +310,31 @@ fun SportsScreen() {
                         leagueLogo = directory[game.league]?.logoUrl)
                 } else {
                     val league = guideLeagues[event.key]
-                    val art = league?.let { matchers[it]?.invoke(event.name) }
+                    val programme = event.guide?.programme
+                    val art = league?.let { id ->
+                        val matcher = matchers[id]
+                        val titleMatch = matcher?.invoke(event.name)
+                        val subtitleMatch = programme?.subtitle?.let { matcher?.invoke(it) }
+                        val agreed = if (titleMatch != null && subtitleMatch != null &&
+                            setOf(titleMatch.first.id, titleMatch.second.id) != setOf(subtitleMatch.first.id, subtitleMatch.second.id)) null
+                            else titleMatch ?: subtitleMatch
+                        agreed?.let { SportsArtwork.pastMatch(it, history[id].orEmpty(), event.startMs) }
+                    }
                     event.copy(guideArt = art, leagueLogo = league?.let { directory[it]?.logoUrl })
                 }
             }
         }
     }
     // Rendering of the schedule never waits for artwork. Retain the latest events if a refresh is being decorated.
-    val all = remember(rawEvents, decorated, settings.sportsScores, directory, guideLeagues) {
-        if (!settings.sportsScores) rawEvents else {
+    val all = remember(rawEvents, decorated, artworkEnabled, directory, history, guideLeagues) {
+        if (!artworkEnabled) rawEvents else {
             val art = decorated.associateBy { it.key }
             rawEvents.map { event ->
                 val d = art[event.key]
                 if (event.board == null) {
                     val artLeague = d?.guideArt?.league
                     val valid = d?.name == event.name && artLeague != null && artLeague == guideLeagues[event.key] &&
-                        directory.containsKey(artLeague)
+                        (directory.containsKey(artLeague) || history.containsKey(artLeague))
                     event.copy(guideArt = d?.guideArt?.takeIf { valid }, leagueLogo = guideLeagues[event.key]?.let { directory[it]?.logoUrl })
                 }
                 else {
@@ -311,6 +346,12 @@ fun SportsScreen() {
                 }
             }
         }
+    }
+    val diagnostics = listOf(rawEvents.count { it.guide != null }, guideLeagues.size,
+        all.count { it.guideArt != null }, all.count { it.guideArt?.previousGameId != null },
+        directory.values.sumOf { it.teams.size }, history.values.sumOf { it.size })
+    LaunchedEffect(artworkEnabled, diagnostics) {
+        SportsDiagnostics.info("artwork enabled=$artworkEnabled guide=${diagnostics[0]} recognizedLeagues=${diagnostics[1]} matchedTeams=${diagnostics[2]} historicalMatches=${diagnostics[3]} clubs=${diagnostics[4]} historicalGames=${diagnostics[5]}")
     }
     val favorites = remember(settings.sportsScores, settings.sportsTeams, all, directory) {
         if (!settings.sportsScores) emptyList() else {
@@ -339,7 +380,7 @@ fun SportsScreen() {
                 Leagues.family(g.game.league) == Leagues.family(selectedTeam.team.league) &&
                 selectedTeam.team.teamId in listOf(g.game.home?.id, g.game.away?.id))
             (sport.isEmpty() || event.sport == sport) &&
-                (!liveOnly || event.state == GameState.LIVE) &&
+                (!liveOnly || (event.state == GameState.LIVE && event.board != null)) &&
                 (!upcomingOnly || event.state == GameState.PRE) &&
                 (!availableOnly || event.channels.isNotEmpty()) &&
                 (!hideFinished || event.state != GameState.POST) &&
@@ -568,6 +609,14 @@ private fun SportsCaption(text: String, modifier: Modifier = Modifier) {
 @Composable
 private fun eventStatus(event: EventTile, hidden: Boolean): String {
     val game = event.board?.game
+    if (event.guide != null && event.state == GameState.LIVE) {
+        val subtitle = event.guide.programme.subtitle
+        return t(when {
+            SportsArtwork.replay(event.name, subtitle) -> "Replay"
+            event.guideArt?.previousGameId != null && !SportsArtwork.explicitlyLive(event.name, subtitle) -> "Possible replay"
+            else -> "On air"
+        })
+    }
     return when (event.state) {
         GameState.LIVE -> if (hidden) t("Live") else game?.status ?: t("Live")
         GameState.POST -> if (hidden) t("Score hidden") else game?.status ?: t("Finished")
@@ -594,7 +643,8 @@ private fun TeamBadge(side: Side, size: androidx.compose.ui.unit.Dp) {
         if (url != null && !failed) AsyncImage(
             model = remember(url, context) { ImageRequest.Builder(context).data(url).diskCachePolicy(CachePolicy.DISABLED).build() },
             contentDescription = null, modifier = Modifier.fillMaxSize().padding(1.dp), contentScale = ContentScale.Fit,
-            onSuccess = { loaded = true }, onError = { failed = true })
+            onSuccess = { loaded = true; SportsDiagnostics.info("club logo loaded") },
+            onError = { failed = true; SportsDiagnostics.info("club logo failed") })
     }
 }
 
@@ -609,7 +659,8 @@ private fun LeagueBadge(url: String?, sport: String, size: androidx.compose.ui.u
         if (url != null && !failed) AsyncImage(
             model = remember(url, context) { ImageRequest.Builder(context).data(url).diskCachePolicy(CachePolicy.DISABLED).build() },
             contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
-            onSuccess = { loaded = true }, onError = { failed = true })
+            onSuccess = { loaded = true; SportsDiagnostics.info("league logo loaded") },
+            onError = { failed = true; SportsDiagnostics.info("league logo failed") })
     }
 }
 
@@ -628,7 +679,7 @@ private fun MatchHeader(event: EventTile, hidden: Boolean, large: Boolean = fals
     val sides = event.displayTeams
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(listOfNotNull((board?.league?.name ?: event.guideArt?.league?.let { Leagues.byId(it)?.name })?.let(::t),
-            if (board == null && event.state == GameState.LIVE) t("On air") else eventStatus(event, hidden)).joinToString(" · "),
+            eventStatus(event, hidden)).joinToString(" · "),
             maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = TextStyle(color = if (event.state == GameState.LIVE) Tokens.Live else Tokens.Cyan, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold))
         if (sides.size == 2) {
@@ -762,7 +813,7 @@ private fun HomeMatchCard(event: EventTile, hidden: Boolean, featured: Boolean, 
                         style = TextStyle(color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold))
                     if (!hidden && status != t("Live")) Text(status, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize))
-                } else Text(if (event.state == GameState.LIVE) t("On air") else status,
+                } else Text(status,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize))
             }
             if (teams.size == 2 && featured) {

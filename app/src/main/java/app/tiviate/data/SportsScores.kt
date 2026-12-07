@@ -97,6 +97,10 @@ class SportsScores(
     private var matchedFor: Triple<Long, Long, Boolean>? = null
     // One board at a time, so two refreshes never ask for the same days.
     private val lock = Mutex()
+    // History has its own lock/cache: it never holds up today's board or club directories.
+    private val historyLock = Mutex()
+    private val historyCache = LinkedHashMap<String, Fetched>(64, .75f, true)
+    private var historyEndpoints = ""
 
     /** The board for [day], or null while scores are off (then nothing is asked). Without [playlistId] no channels are looked up. */
     suspend fun board(playlistId: Long?, day: SportsDay): SportsBoard? = withContext(Dispatchers.IO) {
@@ -110,12 +114,51 @@ class SportsScores(
      */
     suspend fun teamArtwork(leagueIds: List<String>): Map<String, LeagueArtwork> {
         val s = settings.settings.first()
-        if (!s.sportsScores) return emptyMap()
+        if (!(s.sportsArtwork ?: s.sportsScores)) return emptyMap()
         val picked = leagues(s, country())
         return artwork.load(leagueIds.filter {
             Leagues.byId(it)?.event == false && it != Leagues.CRICKET_INTL &&
                 (it !in setOf(Leagues.KHL, Leagues.RPL) || it in picked)
         })
+    }
+
+    /** Recent results used only to enrich guide artwork; never promoted to live playback events.
+     * Four date requests per call, newest first, bounded to eight relevant competitions and seven days.
+     */
+    suspend fun guideHistory(leagueIds: List<String>): Map<String, List<Game>> = withContext(Dispatchers.IO) {
+        val s = settings.settings.first()
+        if (!(s.sportsArtwork ?: s.sportsScores)) return@withContext emptyMap()
+        val picked = leagues(s, country())
+        val ids = leagueIds.distinct().filter {
+            Leagues.byId(it)?.event == false && it != Leagues.CRICKET_INTL &&
+                (it !in setOf(Leagues.KHL, Leagues.RPL) || it in picked)
+        }.take(8)
+        historyLock.withLock {
+            val endpoints = SportsEndpoints.espn + "|" + SportsEndpoints.khl
+            if (historyEndpoints != endpoints) { historyCache.clear(); historyEndpoints = endpoints }
+            val now = clock()
+            val from = now - 7 * 24 * HOUR
+            val dates = EspnDays.covering(from, now).reversed()
+            val keys = dates.flatMap { date -> ids.map { "$it|$date" } }
+            val today = dates.firstOrNull().orEmpty()
+            fun fresh(f: Fetched?, date: String) = f != null && now - f.atMs < (if (!f.ok) 15 * MIN else ttl(f, date, today, now))
+            for (key in keys) {
+                val live = fetched[key]
+                if (fresh(live, key.substringAfter('|')) && live?.ok == true) historyCache[key] = live
+            }
+            val stale = keys.filter { !fresh(historyCache[it], it.substringAfter('|')) }.take(4)
+            for (key in stale) {
+                val result = runCatching { fetch(key, now) }
+                result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+                historyCache[key] = Fetched(now, result.getOrNull() ?: historyCache[key]?.games.orEmpty(), result.isSuccess)
+                SportsDiagnostics.fetch("history", key, result)
+            }
+            historyCache.keys.retainAll(keys.toSet())
+            while (historyCache.size > 72) historyCache.remove(historyCache.keys.first())
+            ids.associateWith { id -> keys.filter { it.substringBefore('|') == id }.mapNotNull { historyCache[it] }
+                .flatMap { it.games }.filter { it.state == GameState.POST && it.timeValid && it.startMs in from..now }
+                .distinctBy { it.id } }
+        }
     }
 
     /** A game's page (hold OK → Game details, an imd-tv idea): ESPN's summary, asked only now; null while scores are off or when it can't be had. */
@@ -206,12 +249,17 @@ class SportsScores(
                             result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
                             k to result
                         } }.awaitAll() }
-                        for ((k, r) in results) fetched[k] = Fetched(now, r.getOrNull() ?: fetched[k]?.games.orEmpty(), r.isSuccess)
+                        for ((k, r) in results) {
+                            fetched[k] = Fetched(now, r.getOrNull() ?: fetched[k]?.games.orEmpty(), r.isSuccess)
+                            SportsDiagnostics.fetch("scoreboard", k, r)
+                        }
                         if (results.any { it.second.exceptionOrNull() is IOException }) break
                     }
                 }
             }.awaitAll()
         }
+        // A long-running process must not retain old seasons or an unbounded number of scoreboards.
+        fetched.keys.removeAll { it.substringAfter('|') < EspnDays.covering(now - 8 * 24 * HOUR, now).first() }
         return keys.any { fetched[it]?.ok != true }
     }
 
@@ -233,8 +281,10 @@ class SportsScores(
         val panel = league == Leagues.CRICKET_INTL
         // limit=1000 cuts a college football day to 25 games; 300 keeps them all.
         val url = if (panel) "${SportsEndpoints.cricket}?dates=$date"
+            else if (league == Leagues.RPL) "${SportsEndpoints.espn}/$league/scoreboard?dates=$date"
             else "${SportsEndpoints.espn}/$league/scoreboard?dates=$date&limit=300${Leagues.byId(league)?.query.orEmpty()}"
         return http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+            SportsDiagnostics.info("scoreboard $league $date HTTP ${r.code}")
             check(r.isSuccessful) { "HTTP ${r.code}" }
             if (league == Leagues.RPL) {
                 // A missing/unsupported scoreboard is a failed source, not a successful empty match day.

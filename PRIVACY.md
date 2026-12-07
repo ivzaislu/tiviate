@@ -48,3 +48,8 @@ sees the address the report comes from, like any web server.
 goes.
 
 To have a report deleted, open an issue or write to the developer with its report number.
+
+Sports artwork can be enabled independently of internet scores. For recognized competitions in the TV guide, it may
+request recent scoreboards (up to seven days) for club identity and artwork only. EPG titles are matched locally;
+historical scores are not displayed on guide cards. Logcat's TiviateSports tag records counts, competition identifiers,
+HTTP statuses and error classes, not channel names, URLs, credentials or programme titles.
