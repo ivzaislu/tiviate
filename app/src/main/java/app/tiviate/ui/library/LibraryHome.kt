@@ -140,7 +140,7 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
     val graph = LocalGraph.current
     val tv = LocalFormFactor.current == FormFactor.TV
     val phone = !tv && LocalFormFactor.current == FormFactor.PHONE
-    var home by rememberSaveable(pid) { mutableStateOf(!tv) }
+    var home by rememberSaveable(pid) { mutableStateOf(true) }
     val onDemand by remember(pid) { graph.playlists.portalOnDemand(pid) }.collectAsStateWithLifecycle(null)
     val remoteData = rememberOnlineLibrary(pid, seriesTab)
     LaunchedEffect(pid, onDemand) { if (onDemand != null) graph.playlists.loadStalkerLibraryIfEmpty(pid) }
@@ -150,7 +150,7 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
     val importing by graph.playlists.libraryImporting.collectAsStateWithLifecycle()
     val busyImport = importing.isNotEmpty()
     val first = remember { FocusRequester() }
-    LaunchedEffect(home) { if (search.isBlank()) focusSoon(first) }
+    LaunchedEffect(Unit) { if (search.isBlank()) focusSoon(first) }
     // TV: Left from the rows or the Movies tab opens the groups beside the menu (like Live TV); closing it goes back there.
     var drawer by remember { mutableStateOf(false) }
     var drawerUsed by remember { mutableStateOf(false) }
@@ -166,7 +166,7 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
 
     Box(Modifier.fillMaxSize().testTag("library_screen")) {
         // The highlighted title's picture, behind the top of the screen, fading into the background.
-        if (home && !phone && search.isEmpty() && !busyImport) {
+        if (!phone && search.isEmpty() && !busyImport) {
             Crossfade(heroImage, animationSpec = if (ThemeState.animations) tween(450) else snap(), label = "hero") { image ->
                 if (image != null) {
                     Box(Modifier.fillMaxWidth().fillMaxHeight(0.62f)) {
@@ -197,8 +197,8 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
                             Chip(source.name, source.id == pid, "library_source_${source.id}") { onSource(source.id) }
                         }
                     }
-                    Chip(t(if (home) "All" else "Home"), !home,
-                        if (tv) "library_view_home" else "library_view_all") { home = !home }
+                    // TV already has All in the left-hand category drawer. Keep the touch-device shortcut.
+                    if (!tv) Chip(t(if (home) "All" else "Home"), !home, "library_view_all") { home = !home }
                     if (!phone) {
                         Box(Modifier.width(if (tv) 150.dp else 240.dp)) { SearchField(query) { query = it } }
                     }
@@ -206,10 +206,6 @@ private fun LibraryContent(pid: Long, seriesTab: Boolean, sources: List<app.tivi
                 if (phone) SearchField(query) { query = it }
                 if (search.isNotEmpty()) {
                     LibraryGrid(pid, seriesTab, all = true, category = null, search = search, sort = VodSort.PROVIDER, modifier = Modifier.weight(1f), remoteData = remoteData)
-                } else if (tv && !home) {
-                    LibraryGrid(pid, seriesTab, all = true, category = null, search = "", sort = VodSort.PROVIDER,
-                        modifier = Modifier.weight(1f), remoteData = remoteData, focus = rowsFocus,
-                        onLeft = { openDrawer(fromTabs = false) })
                 } else if (!tv && !home) {
                     LocalCatalogue(pid, seriesTab, Modifier.weight(1f), rowsFocus, remoteData)
                 } else {

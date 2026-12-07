@@ -10,16 +10,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.runtime.key
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.paging.cachedIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -148,8 +141,6 @@ fun LibraryAllScreen(series: Boolean, category: String?, all: Boolean, newestFir
 internal fun LibraryGrid(
     pid: Long, series: Boolean, all: Boolean, category: String?, search: String, sort: Int, genre: String? = null, modifier: Modifier = Modifier,
     remoteData: OnlineLibraryData? = null,
-    focus: FocusRequester? = null,
-    onLeft: (() -> Unit)? = null,
 ) {
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
@@ -192,7 +183,6 @@ internal fun LibraryGrid(
     var selectedKey by key(pid, series, all, category, search, sort, genre) { rememberSaveable { mutableStateOf<String?>(null) } }
     var restoring by remember(viewKey) { mutableStateOf(selectedKey != null) }
     val selectedFocus = remember { FocusRequester() }
-    var focusedIndex by remember(viewKey) { mutableStateOf(-1) }
     val targetIndex = when {
         selectedKey == null -> -1
         useRemote -> remotePages?.itemSnapshotList?.let { snapshot ->
@@ -224,10 +214,7 @@ internal fun LibraryGrid(
         val playlist = graph.playlists.get(pid) ?: return@LaunchedEffect
         filmDetails[id] = graph.library.movieDetails(playlist, id)
     }
-    fun focusOn(item: Any?, index: Int) = { focused: Boolean ->
-        if (focused) { highlighted = item; focusedIndex = index }
-        else if (highlighted == item) highlighted = null
-    }
+    fun focusOn(item: Any?) = { focused: Boolean -> if (focused) highlighted = item else if (highlighted == item) highlighted = null }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val count = if (useRemote) remotePages?.itemCount ?: 0 else if (series) shows?.itemCount ?: 0 else movies?.itemCount ?: 0
         if (useRemote && remoteData?.failed == true) app.tiviate.ui.components.ActionButton(t("Try again"), {
@@ -252,33 +239,22 @@ internal fun LibraryGrid(
             val empty = if (loading) t("Loading…") else if (search.isNotEmpty()) t("No titles match this search.") else t("Nothing here yet. Movies and series load after the channels; check again in a minute.")
             Text(empty, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
         }
-        LazyVerticalGrid(
-                columns = if (tv) GridCells.Fixed(8) else GridCells.Adaptive(if (phone) 104.dp else 130.dp),
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            LazyVerticalGrid(
+                // Posters stay shorter than the grid, so a highlighted one never needs to scroll itself into view.
+                columns = GridCells.Adaptive(if (phone) 104.dp else 130.dp),
                 state = gridState,
-                modifier = Modifier.weight(1f).fillMaxWidth()
-                    .then(if (focus != null) Modifier.focusRequester(focus).focusGroup() else Modifier)
-                    .onPreviewKeyEvent { e ->
-                        if (tv && onLeft != null && e.type == KeyEventType.KeyDown &&
-                            e.key == Key.DirectionLeft && focusedIndex >= 0 &&
-                            gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == focusedIndex }?.column == 0) {
-                            onLeft(); true
-                        } else false
-                    }.testTag("library_grid"),
-                contentPadding = FocusRoom,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f).testTag("library_grid"),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 if (useRemote) {
-                    if (remotePages != null) items(remotePages.itemCount, key = remotePages.itemKey { it.key },
-                        span = { index ->
-                            if (remotePages.peek(index)?.entry is app.tiviate.data.catalog.VodCatalogEntry.Title) GridItemSpan(1)
-                            else GridItemSpan(maxLineSpan)
-                        }) { i ->
+                    if (remotePages != null) items(remotePages.itemCount, key = remotePages.itemKey { it.key }) { i ->
                         val item = remotePages[i] ?: return@items
                         when (val entry = item.entry) {
                             is app.tiviate.data.catalog.VodCatalogEntry.Title -> online?.feed?.sessionFor(entry)?.let { session ->
                                 val card = OnlineTitle(session, entry)
-                                PosterCard(entry.title, entry.poster, "library_item_$i", focusOn(card, i),
+                                PosterCard(entry.title, entry.poster, "library_item_$i", focusOn(card),
                                     modifier = RestorePosterFocus(tv && restoring && selectedKey == item.key, selectedFocus) { restoring = false }) {
                                     selectedKey = item.key
                                     openOnline(card, false)
@@ -293,7 +269,7 @@ internal fun LibraryGrid(
                 } else if (series && shows != null) {
                     items(shows.itemCount, key = shows.itemKey { "s${it.seriesId}" }) { i ->
                         val s = shows[i]
-                        PosterCard(s?.name.orEmpty(), s?.cover, "library_item_$i", focusOn(s, i), newTag = s?.seriesId?.takeIf { it in newEpisodes }?.let { "library_new_$it" },
+                        PosterCard(s?.name.orEmpty(), s?.cover, "library_item_$i", focusOn(s), newTag = s?.seriesId?.takeIf { it in newEpisodes }?.let { "library_new_$it" },
                             modifier = RestorePosterFocus(tv && restoring && s != null && selectedKey == "s${s.seriesId}", selectedFocus) { restoring = false }) {
                             s?.let { selectedKey = "s${it.seriesId}"; nav.push(Screen.SeriesDetails(pid, it.seriesId)) }
                         }
@@ -301,14 +277,15 @@ internal fun LibraryGrid(
                 } else if (movies != null) {
                     items(movies.itemCount, key = movies.itemKey { "m${it.streamId}" }) { i ->
                         val m = movies[i]
-                        PosterCard(m?.name.orEmpty(), m?.poster, "library_item_$i", focusOn(m, i),
+                        PosterCard(m?.name.orEmpty(), m?.poster, "library_item_$i", focusOn(m),
                             modifier = RestorePosterFocus(tv && restoring && m != null && selectedKey == "m${m.streamId}", selectedFocus) { restoring = false }) {
                             m?.let { selectedKey = "m${it.streamId}"; nav.push(Screen.MovieDetails(pid, it.streamId)) }
                         }
                     }
                 }
             }
-        if (tv) InfoPanel(highlighted, (highlighted as? MovieEntity)?.let { filmDetails[it.streamId] })
+            if (tv) InfoPanel(highlighted, (highlighted as? MovieEntity)?.let { filmDetails[it.streamId] })
+        }
     }
 }
 
@@ -331,11 +308,11 @@ internal fun SearchField(query: String, onChange: (String) -> Unit) =
 /** What the highlighted film or series is about (TV): name, year, genre, rating and the description. */
 @Composable
 private fun InfoPanel(item: Any?, film: XtreamDetails?) {
-    Column(Modifier.fillMaxWidth().height(104.dp).testTag("library_info"), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    Column(Modifier.width(300.dp).fillMaxHeight().testTag("library_info"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when (item) {
-            is MovieEntity -> TitleInfo(item.name, filmParts(film ?: XtreamDetails()), film?.rating ?: item.rating, film?.plot, 2)
-            is SeriesEntity -> TitleInfo(item.name, seriesParts(item), item.rating, item.plot, 2)
-            is OnlineTitle -> TitleInfo(item.title.title, listOfNotNull(item.title.metadata["year"], item.title.metadata["genre"]), item.title.metadata["rating"], item.title.plot, 2)
+            is MovieEntity -> TitleInfo(item.name, filmParts(film ?: XtreamDetails()), film?.rating ?: item.rating, film?.plot, 12)
+            is SeriesEntity -> TitleInfo(item.name, seriesParts(item), item.rating, item.plot, 12)
+            is OnlineTitle -> TitleInfo(item.title.title, listOfNotNull(item.title.metadata["year"], item.title.metadata["genre"]), item.title.metadata["rating"], item.title.plot, 12)
         }
     }
 }

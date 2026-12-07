@@ -86,9 +86,9 @@ class AddPlaylistFlowTest {
         org.junit.Assert.assertEquals("fixture-key", p.xtreamPass)
         org.junit.Assert.assertFalse(p.loadLive)
         org.junit.Assert.assertTrue(runBlocking { graph.playlists.portalOnDemand(p.id).first() })
-        rule.waitUntil(15_000) { rule.onAllNodesWithTagExists("library_item_0") }
+        rule.waitUntil(15_000) { rule.onAllNodesWithTagExists("library_row_Films_item_0") }
         org.junit.Assert.assertEquals(0, runBlocking { graph.db.vod().libraryCount(p.id).first() })
-        rule.onNodeWithTag("library_item_0").activate()
+        rule.onNodeWithTag("library_row_Films_item_0").activate()
         rule.waitUntil(10_000) { rule.onAllNodesWithTagExists("library_details") && rule.onAllNodesWithTagExists("details_favorite") }
         org.junit.Assert.assertEquals(0, runBlocking { graph.db.vod().libraryCount(p.id).first() })
         rule.onNodeWithTag("details_favorite").activate()
