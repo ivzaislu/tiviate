@@ -92,23 +92,43 @@ internal class VPortalRemoteSession(
             if (exact.size > 1) return RemoteVodSelection.Unresolved.AMBIGUOUS
             exact.singleOrNull()?.let { return RemoteVodSelection.Series(it) }
         }
+        val searchKey = VPortalIdentity.searchSeriesMembership(e.title, e.locator)
+            ?: return RemoteVodSelection.Unresolved.CATEGORY_REQUIRED
+        // A season can share a provider ID with other seasons. Reuse a stored title only
+        // for its exact episode request and title, never just a shared provider-ID alias.
         val candidates = aliases.flatMap { dao.remoteSeriesAlias(p.id, it) }.distinctBy { it.seriesId }
-        if (candidates.size > 1) return RemoteVodSelection.Unresolved.AMBIGUOUS
-        if (dao.hasLegacyRemoteSeries(p.id)) return RemoteVodSelection.Unresolved.LEGACY_IDENTITIES
-        if (membership == null) {
-            val old = candidates.singleOrNull() ?: return RemoteVodSelection.Unresolved.CATEGORY_REQUIRED
-            return if (old.name.trim().equals(e.title.trim(), ignoreCase = true)) RemoteVodSelection.Series(old)
-                else RemoteVodSelection.Unresolved.AMBIGUOUS
+        val exactRoute = candidates.filter {
+            VPortalIdentity.searchSeriesMembership(it.name, it.portalCommand) == searchKey
         }
-        if (candidates.isNotEmpty()) return RemoteVodSelection.Unresolved.AMBIGUOUS
+        if (exactRoute.size > 1) return RemoteVodSelection.Unresolved.AMBIGUOUS
+        if (membership == null) {
+            exactRoute.singleOrNull()?.let { return RemoteVodSelection.Series(it) }
+            val saved = dao.remoteSeriesMembership(p.id, searchKey)
+            if (saved.size > 1) return RemoteVodSelection.Unresolved.AMBIGUOUS
+            saved.singleOrNull()?.let {
+                return if (VPortalIdentity.searchSeriesMembership(it.name, it.portalCommand) == searchKey)
+                    RemoteVodSelection.Series(it) else RemoteVodSelection.Unresolved.RESERVED_KEY
+            }
+            if (candidates.any { it.name.trim().equals(e.title.trim(), ignoreCase = true) })
+                return RemoteVodSelection.Unresolved.AMBIGUOUS
+        } else {
+            // A title saved from search may later be opened from its category, retaining
+            // the same history key. Do not merge two real category memberships.
+            exactRoute.singleOrNull()?.takeIf {
+                VPortalIdentity.isSearchSeriesMembership(it.portalId, searchKey)
+            }?.let { return RemoteVodSelection.Series(it) }
+            if (candidates.isNotEmpty()) return RemoteVodSelection.Unresolved.AMBIGUOUS
+        }
+        if (dao.hasLegacyRemoteSeries(p.id)) return RemoteVodSelection.Unresolved.LEGACY_IDENTITIES
         if (aliases.isEmpty()) return RemoteVodSelection.Unresolved.CATEGORY_REQUIRED
-        val id = StalkerLibrary.stableId("vportal-series", membership)
+        val durableMembership = membership ?: searchKey
+        val id = StalkerLibrary.stableId("vportal-series", durableMembership)
         if (dao.seriesItem(p.id, id) != null || dao.remoteKeyHasUserState(p.id, "series:$id", id))
             return RemoteVodSelection.Unresolved.RESERVED_KEY
         val row = SeriesEntity(p.id, id, e.title, e.categoryPath, e.poster, e.plot, e.metadata["rating"],
             e.metadata["genre"], e.metadata["year"], Int.MAX_VALUE, System.currentTimeMillis(),
             castNames = e.metadata["actors"], director = e.metadata["director"],
-            portalId = VPortalIdentity.encode(membership, aliases.toSet()), portalCommand = e.locator)
+            portalId = VPortalIdentity.encode(durableMembership, aliases.toSet()), portalCommand = e.locator)
         if (persist && dao.insertRemoteSeries(row) == -1L) return RemoteVodSelection.Unresolved.RESERVED_KEY
         return RemoteVodSelection.Series(row)
     }

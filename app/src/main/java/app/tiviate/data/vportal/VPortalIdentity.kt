@@ -38,6 +38,20 @@ object VPortalIdentity {
         (id(route, "fid") ?: id(route, "id"))?.let { add(digest("provider:$it")) }
     }
 
+    /** Search has no category membership. A series/season's exact provider episode request
+     * plus title identifies it without inventing a category or merging provider-ID aliases. */
+    internal fun searchSeriesMembership(title: String, locator: String?): String? {
+        if (locator == null) return null
+        return try {
+            val route = JSONObject(locator)
+            if (route.length() == 0) null
+            else digest("search-series:" + title.trim().lowercase(java.util.Locale.ROOT) + "\u0000" + canonical(route))
+        } catch (_: org.json.JSONException) { null }
+    }
+
+    internal fun isSearchSeriesMembership(portalId: String?, membership: String): Boolean =
+        portalId?.split(':')?.let { it.size >= 2 && it[0] == VERSION && it[1] == membership } == true
+
     fun encode(legacy: String, aliases: Set<String>): String =
         (listOf(VERSION, legacy) + aliases.sorted()).joinToString(":")
 

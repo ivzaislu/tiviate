@@ -480,6 +480,51 @@ class VPortalSyncTest {
         assertEquals(1, h.server.requestCount)
     }
 
+    @Test fun searchSeasonsOpenWithoutCategoryMembershipAndKeepDistinctKeys() = runBlocking {
+        h.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val body = JSONObject(request.body.readUtf8())
+                return when (body.optString("cmd")) {
+                    "" -> text("""{"type":"videoportal","items":[{"type":"category","title":"Shows","request":{"cmd":"shows"}}]}""")
+                    "search" -> text("""{"type":"category","items":[
+                        {"type":"multistream","fid":"shared","title":"Show Season 1","request":{"cmd":"season","fid":"shared","season":1}},
+                        {"type":"multistream","fid":"shared","title":"Show Season 2","request":{"cmd":"season","fid":"shared","season":2}}]}""")
+                    "shows" -> text("""{"type":"category","items":[
+                        {"type":"multistream","fid":"shared","title":"Show Season 1","request":{"cmd":"season","fid":"shared","season":1}}]}""")
+                    "season" -> text("""{"type":"multistream","items":[
+                        {"type":"stream","fid":"ep-${body.optInt("season")}","title":"Episode 1","request":{"cmd":"play","fid":"ep-${body.optInt("season")}"}}]}""")
+                    else -> text("unexpected", 400)
+                }
+            }
+        }
+        val p = playlist()
+        val remote = requireNotNull(library.openRemoteCatalogue(p))
+        val seasons = remote.search("Show").entries.filterIsInstance<VodCatalogEntry.Title>()
+        assertEquals(2, seasons.size)
+        assertTrue(seasons.all { it.membershipId == null })
+        val first = remote.select(seasons[0], persist = false) as app.tiviate.data.catalog.RemoteVodSelection.Series
+        val second = remote.select(seasons[1], persist = false) as app.tiviate.data.catalog.RemoteVodSelection.Series
+        assertNotEquals(first.row.seriesId, second.row.seriesId)
+        assertEquals(1, library.seriesInfo(p, first.row.seriesId, transient = first.row).episodes.size)
+        assertEquals(1, library.seriesInfo(p, second.row.seriesId, transient = second.row).episodes.size)
+        assertEquals(0, h.db.vod().libraryCount(p.id).first())
+        val repo = h.repo()
+        val saved1 = repo.persistRemoteVod(app.tiviate.data.catalog.RemoteTitleHandle(remote, seasons[0], first))
+            as app.tiviate.data.catalog.RemoteVodSelection.Series
+        val saved2 = repo.persistRemoteVod(app.tiviate.data.catalog.RemoteTitleHandle(remote, seasons[1], second))
+            as app.tiviate.data.catalog.RemoteVodSelection.Series
+        assertEquals(first.row.seriesId, saved1.row.seriesId)
+        assertEquals(second.row.seriesId, saved2.row.seriesId)
+        assertEquals(2, h.db.vod().libraryCount(p.id).first())
+        val reopened = remote.select(seasons[0], persist = false) as app.tiviate.data.catalog.RemoteVodSelection.Series
+        assertEquals(saved1.row.seriesId, reopened.row.seriesId)
+        val category = remote.root().entries.filterIsInstance<VodCatalogEntry.Category>().single()
+        val categorySeason = remote.page(category.cursor).entries.filterIsInstance<VodCatalogEntry.Title>().single()
+        val categoryPreview = remote.select(categorySeason, persist = false) as app.tiviate.data.catalog.RemoteVodSelection.Series
+        assertEquals(saved1.row.seriesId, categoryPreview.row.seriesId)
+        assertEquals(2, h.db.vod().libraryCount(p.id).first())
+    }
+
     @Test fun remoteSelectionKeepsLocalKeysAndNeverImportsUnselectedTitles() = runBlocking {
         h.server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
