@@ -77,6 +77,8 @@ fun TvTextField(
     onSearch: (() -> Unit)? = null,
     /** Touch devices only: a clear button while the field has text. */
     clearable: Boolean = false,
+    leadingIcon: ImageVector? = null,
+    compact: Boolean = false,
 ) {
     val focusManager = LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -126,10 +128,20 @@ fun TvTextField(
                             else -> false
                         }
                     }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 8.dp else 12.dp),
                 decorationBox = { inner ->
-                    if (value.isEmpty() && hint.isNotEmpty()) Text(hint, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
-                    inner()
+                    if (leadingIcon == null && !compact) {
+                        if (value.isEmpty() && hint.isNotEmpty()) Text(hint, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+                        inner()
+                    } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        leadingIcon?.let { Icon(it, contentDescription = null, tint = Tokens.TextSecondary, modifier = Modifier.size(18.dp)) }
+                        Box(Modifier.weight(1f)) {
+                            if (value.isEmpty() && hint.isNotEmpty()) Text(hint,
+                                maxLines = if (compact) 1 else Int.MAX_VALUE,
+                                style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+                            inner()
+                        }
+                    }
                 },
             )
     }
