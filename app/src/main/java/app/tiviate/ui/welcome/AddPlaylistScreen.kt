@@ -70,7 +70,6 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
     var password by remember { mutableStateOf("") }
     var fileUri by remember { mutableStateOf<String?>(null) }
     var preferHls by remember { mutableStateOf(false) }
-    var onDemand by remember { mutableStateOf(false) }
     var showBrowser by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
@@ -126,10 +125,10 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                 PlaylistType.M3U_URL -> repo.addM3uUrl(name.ifBlank { defaultName(url) }, url, epgUrl, userAgent)
                 PlaylistType.M3U_FILE -> repo.addM3uFile(name.ifBlank { t("Local playlist") }, fileUri!!, epgUrl)
                 PlaylistType.XTREAM -> repo.addXtream(name.ifBlank { defaultName(server) }, XtreamCredentials(server, username, password), preferHls, userAgent)
-                PlaylistType.STALKER -> repo.addStalker(name.ifBlank { defaultName(url) }, url, StalkerUrls.mac(username)!!, userAgent, onDemand = onDemand)
+                PlaylistType.STALKER -> repo.addStalker(name.ifBlank { defaultName(url) }, url, StalkerUrls.mac(username)!!, userAgent)
                 PlaylistType.VPORTAL -> {
                     val connection = requireNotNull(vportalConnection(url, password))
-                    repo.addVPortal(name.ifBlank { defaultName(connection.endpoint) }, connection, onDemand = onDemand)
+                    repo.addVPortal(name.ifBlank { defaultName(connection.endpoint) }, connection)
                 }
             }
             nav.push(Screen.Syncing(id))
@@ -167,7 +166,7 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                 val portal = f["portal"].orEmpty().trim()
                 if (portal.isBlank()) { error = t("Enter the portal address your provider gave you"); return }
                 val mac = StalkerUrls.mac(f["mac"].orEmpty()) ?: run { error = t("Enter the MAC address, for example 00:1A:79:12:34:56"); return }
-                repo.addStalker(given.ifBlank { defaultName(portal) }, portal, mac, onDemand = onDemand)
+                repo.addStalker(given.ifBlank { defaultName(portal) }, portal, mac)
             }
             else -> return
         }
@@ -225,10 +224,6 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                     TvTextField(t("Name (optional)"), name, { name = it }, tag = "field_name", keyboardType = KeyboardType.Text)
                     TvTextField(t("TV guide address (optional)"), epgUrl, { epgUrl = it }, toSave, tag = "field_epg")
                 }
-            }
-            if (editId == null && (type == PlaylistType.STALKER || type == PlaylistType.VPORTAL)) {
-                ToggleRow("On-demand VOD (experimental)", onDemand, { onDemand = !onDemand }, toSave, tag = "field_on_demand")
-                Text("Load categories and counts instead of importing the full VOD catalogue. You can change this later in Settings.", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
             }
             error?.let { Text(it, style = TextStyle(color = Tokens.Danger, fontSize = Tokens.BodySize)) }
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {

@@ -39,6 +39,27 @@ class SettingsTest {
     }
 
     @Test
+    fun globalPortalPolicyDefaultsMigratesAndRoundTripsBackups() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = SettingsStore.forFile(File(context.filesDir, "portal-${System.nanoTime()}.preferences_pb"))
+        assertTrue(store.settings.first().portalOnDemand)
+        // Old settings have no global key, regardless of per-playlist Room opt-ins.
+        store.importRaw(mapOf("tunneling" to true))
+        assertTrue(store.settings.first().portalOnDemand)
+        assertTrue(store.settings.first().tunneling)
+        store.update { it.copy(portalOnDemand = false) }
+        store.turnOnNewDefaults()
+        assertFalse(store.settings.first().portalOnDemand)
+        val backup = store.exportRaw()
+        store.importRaw(emptyMap()) // reset / old backup
+        assertTrue(store.settings.first().portalOnDemand)
+        store.importRaw(backup)
+        assertFalse(store.settings.first().portalOnDemand)
+        store.update { it.copy(showClock = false) }
+        assertFalse(store.settings.first().portalOnDemand)
+    }
+
+    @Test
     fun defaultsThenUpdatePersists() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val file = File(context.filesDir, "settings-test-${System.nanoTime()}.preferences_pb")

@@ -53,8 +53,8 @@ class StalkerLibrarySyncTest {
         h.db.playlists().update(p.copy(loadLive = false))
         val schedule = PortalRefreshSchedule()
         val repo = app.tiviate.data.PlaylistRepository(h.db, h.http, h.playlistSyncer(), h.epgSyncer(),
-            clock = { h.now }, librarySyncer = syncer, portalSchedule = schedule, summaryStalker = portal)
-        assertTrue(repo.setPortalOnDemand(p.id, true))
+            clock = { h.now }, librarySyncer = syncer, settingsStore = h.settings, portalSchedule = schedule, summaryStalker = portal)
+        assertTrue(repo.setPortalOnDemand(true))
         val mode = app.tiviate.data.PlaylistUpdate.DAILY
         repo.scheduledUpdate(mode, atStart = true, guideOnStart = false)
         // Cold MAG login + two category lists and two first-page requests.

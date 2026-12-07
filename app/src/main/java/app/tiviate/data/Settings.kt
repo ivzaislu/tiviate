@@ -115,6 +115,8 @@ fun rememberSearch(recent: List<String>, query: String): List<String> {
 }
 
 data class AppSettings(
+    /** Global portal policy; absent in older installs/backups means enabled. */
+    val portalOnDemand: Boolean = true,
     val activePlaylistId: Long? = null,
     val moviesPlaylistId: Long? = null,
     val seriesPlaylistId: Long? = null,
@@ -411,6 +413,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         store.edit { p ->
             val current = read(p)
             val next = transform(current)
+            p[PORTAL_ON_DEMAND] = next.portalOnDemand
             p.setOrRemove(ACTIVE_PLAYLIST, next.activePlaylistId)
             p.setOrRemove(MOVIES_PLAYLIST, next.moviesPlaylistId)
             p.setOrRemove(SERIES_PLAYLIST, next.seriesPlaylistId)
@@ -564,6 +567,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         activePlaylistId = p[ACTIVE_PLAYLIST],
         moviesPlaylistId = p[MOVIES_PLAYLIST],
         seriesPlaylistId = p[SERIES_PLAYLIST],
+        portalOnDemand = p[PORTAL_ON_DEMAND] ?: true,
         bufferPreset = BufferPreset.fromStored(p[BUFFER]),
         preferSoftwareDecoder = p[SOFTWARE_DECODER] ?: false,
         tunneling = p[TUNNELING] ?: false,
@@ -725,6 +729,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val ACTIVE_PLAYLIST = longPreferencesKey("active_playlist")
         private val MOVIES_PLAYLIST = longPreferencesKey("movies_playlist")
         private val SERIES_PLAYLIST = longPreferencesKey("series_playlist")
+        private val PORTAL_ON_DEMAND = booleanPreferencesKey("portal_on_demand")
         private val BUFFER = stringPreferencesKey("buffer_preset")
         private val SOFTWARE_DECODER = booleanPreferencesKey("prefer_software_decoder")
         private val TUNNELING = booleanPreferencesKey("tunneling")

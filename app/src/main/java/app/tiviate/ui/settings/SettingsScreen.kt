@@ -725,6 +725,19 @@ private fun PlaylistsSection() {
 
     SectionColumn {
         Heading(t("Playlists"))
+        var modeFailed by remember { mutableStateOf(false) }
+        var changingMode by remember { mutableStateOf(false) }
+        ToggleRow(t("On-demand VOD"), settings.portalOnDemand, {
+            if (!changingMode) {
+                changingMode = true
+                graph.appScope.launch {
+                    try { modeFailed = !graph.playlists.setPortalOnDemand(!settings.portalOnDemand) }
+                    finally { changingMode = false }
+                }
+            }
+        }, tag = "setting_portal_on_demand")
+        Caption(t("For all Stalker and VPortal playlists. Automatic VOD updates refresh categories/counts only. Full VOD refresh remains manual. Local library is retained."))
+        if (modeFailed) Caption(t("Mode not changed: synchronization busy. Try again after it finishes."))
         ToggleRow(t("Tidier channel names"), settings.plainChannelNames, {
             val on = !settings.plainChannelNames
             scope.launch { graph.settings.update { it.copy(plainChannelNames = on) }; graph.playlists.applyPlainNames(on) }
@@ -851,9 +864,6 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
     var probing by remember(p.id) { mutableStateOf(false) }
     var probeMessage by remember(p.id) { mutableStateOf<String?>(null) }
     val countSnapshot by remember(p.id) { graph.playlists.portalCategorySummary(p.id) }.collectAsStateWithLifecycle(null)
-    val onDemand by remember(p.id) { graph.playlists.portalOnDemand(p.id) }.collectAsStateWithLifecycle(false)
-    var changingMode by remember(p.id) { mutableStateOf(false) }
-    var modeFailed by remember(p.id) { mutableStateOf(false) }
     var refreshingCounts by remember(p.id, p.url, p.xtreamPass) { mutableStateOf(false) }
     var countsFailed by remember(p.id, p.url, p.xtreamPass) { mutableStateOf(false) }
     var namesEditor by remember(p.id) { mutableStateOf(false) }
@@ -930,20 +940,6 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
                 if (p.type == PlaylistType.VPORTAL)
                     Caption("Server categories: ${snapshot.categories.size} · Category entries (sum, not unique): ${snapshot.membershipSum ?: "unknown"} · $date")
                 else Caption("Server categories: ${snapshot.categories.size} · VOD entries: ${snapshot.vodEndpointCount ?: "unknown"} · Native series: ${snapshot.seriesEndpointCount ?: "unknown"} · $date")
-            }
-            if (p.enabled && (p.loadMovies || p.loadSeries)) {
-                ToggleRow("On-demand VOD (experimental)", onDemand, {
-                    if (!changingMode) {
-                        changingMode = true
-                        modeFailed = false
-                        scope.launch {
-                            try { modeFailed = !graph.playlists.setPortalOnDemand(p.id, !onDemand) }
-                            finally { changingMode = false }
-                        }
-                    }
-                }, tag = "playlist_on_demand_$index")
-                if (onDemand) Caption("Automatic VOD updates refresh categories/counts only. Full VOD refresh remains manual. Local library is retained.")
-                if (modeFailed) Caption("Mode not changed: synchronization busy or playlist unavailable.")
             }
             if (countsFailed) Caption("Counts not refreshed: provider unavailable, incomplete response or synchronization busy. Previous counts kept.")
         }
@@ -1601,8 +1597,9 @@ internal fun restoreBackup(graph: app.tiviate.AppGraph, activity: android.app.Ac
 /** A backup's data, settings and channels; then the guides and films in the background. */
 internal suspend fun restoreJson(graph: app.tiviate.AppGraph, json: String) {
     graph.player.stop()
-    app.tiviate.data.backup.Backup(graph.db, graph.settings, BuildConfig.VERSION_NAME).restore(json) { id -> graph.playlists.syncChannels(id) }
-    graph.playlists.resetPortalRefreshSchedule()
+    graph.playlists.restoreBackup { reload ->
+        app.tiviate.data.backup.Backup(graph.db, graph.settings, BuildConfig.VERSION_NAME).restore(json, reload)
+    }
     graph.playlists.loadGuidesAndLibraries()
 }
 

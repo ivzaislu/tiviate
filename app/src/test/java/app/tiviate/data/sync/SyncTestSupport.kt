@@ -19,6 +19,9 @@ class SyncHarness {
     val db: TiviateDatabase = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), TiviateDatabase::class.java)
         .allowMainThreadQueries()
         .build()
+    val settings = app.tiviate.data.SettingsStore.forFile(File(
+        ApplicationProvider.getApplicationContext<android.content.Context>().filesDir,
+        "sync-${System.nanoTime()}.preferences_pb"))
     val server = MockWebServer()
     val routes = HashMap<String, () -> MockResponse>()
     val http = OkHttpClient()
@@ -42,7 +45,7 @@ class SyncHarness {
     fun epgSyncer(channelOffsets: Map<String, Int> = emptyMap()) =
         EpgSyncer(db, http, newPullParser = { Xml.newPullParser() }, clock = { now }, channelOffsets = { channelOffsets })
 
-    fun repo() = app.tiviate.data.PlaylistRepository(db, http, playlistSyncer(), epgSyncer(), clock = { now })
+    fun repo() = app.tiviate.data.PlaylistRepository(db, http, playlistSyncer(), epgSyncer(), clock = { now }, settingsStore = settings)
 
     fun close() {
         server.shutdown()

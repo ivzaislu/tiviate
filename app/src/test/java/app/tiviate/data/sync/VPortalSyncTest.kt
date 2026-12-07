@@ -12,6 +12,7 @@ import app.tiviate.data.vportal.VPortalLink
 import app.tiviate.data.vportal.VPortalLinks
 import app.tiviate.data.Logs
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -82,10 +83,10 @@ class VPortalSyncTest {
         return requireNotNull(h.db.playlists().get(id))
     }
 
-    @Test fun newPortalCanSelectOnDemandBeforeAnyNetworkOrImport() = runBlocking {
+    @Test fun newPortalsUseGlobalOnDemandBeforeAnyNetworkOrImport() = runBlocking {
         val repo = h.repo()
-        val id = repo.addVPortal("VPortal", connection, onDemand = true)
-        val stalkerId = repo.addStalker("Stalker", h.url("/c/"), "00:1A:79:00:00:01", onDemand = true)
+        val id = repo.addVPortal("VPortal", connection)
+        val stalkerId = repo.addStalker("Stalker", h.url("/c/"), "00:1A:79:00:00:01")
         assertTrue(h.repo().portalOnDemand(id).first())
         assertTrue(h.repo().portalOnDemand(stalkerId).first())
         assertEquals(0, h.server.requestCount)
@@ -93,6 +94,96 @@ class VPortalSyncTest {
         repo.delete(id)
         assertFalse(repo.portalOnDemand(id).first())
         assertTrue(repo.portalOnDemand(stalkerId).first())
+    }
+
+    @Test fun globalPolicyIgnoresLegacyOptInsAndDoesNotAffectOtherSources() = runBlocking {
+        val repo = h.repo()
+        val v = repo.addVPortal("V", connection)
+        val s = repo.addStalker("S", h.url("/c/"), "00:1A:79:00:00:01")
+        val m = repo.addM3uUrl("M", "https://example.test/list", null, null)
+        val x = repo.addXtream("X", app.tiviate.core.xtream.XtreamCredentials("https://example.test", "u", "p"), false)
+        h.db.vod().cache(app.tiviate.data.db.MetaCacheEntity(
+            app.tiviate.data.catalog.PortalOnDemandStore.KIND, v.toString(), "{}", h.now))
+        assertTrue(repo.portalOnDemand(v).first())
+        assertTrue(repo.portalOnDemand(s).first()) // absence of the old opt-in is no longer false
+        assertFalse(repo.portalOnDemand(m).first())
+        assertFalse(repo.portalOnDemand(x).first())
+        assertTrue(repo.setPortalOnDemand(false))
+        assertFalse(h.repo().portalOnDemand(v).first())
+        assertFalse(h.repo().portalOnDemand(s).first())
+        val later = repo.addVPortal("Later", connection)
+        assertFalse(repo.portalOnDemand(later).first())
+        assertTrue(repo.setPortalOnDemand(true))
+        assertTrue(repo.portalOnDemand(later).first())
+        assertEquals(0, h.server.requestCount)
+    }
+
+    @Test fun activeSummaryRejectsGlobalModeChange() = runBlocking {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        h.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                entered.countDown()
+                check(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                return text("""{"type":"videoportal","items":[]}""")
+            }
+        }
+        val p = playlist()
+        val repo = app.tiviate.data.PlaylistRepository(h.db, h.http, h.playlistSyncer(), h.epgSyncer(),
+            clock = { h.now }, librarySyncer = syncer, settingsStore = h.settings)
+        val work = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).async {
+            repo.syncAll()
+        }
+        try {
+            assertTrue(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                entered.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            })
+            assertFalse(repo.setPortalOnDemand(false))
+            assertTrue(h.settings.settings.first().portalOnDemand)
+        } finally { release.countDown() }
+        work.await()
+        assertTrue(repo.setPortalOnDemand(false))
+        assertFalse(repo.portalOnDemand(p.id).first())
+    }
+
+    @Test fun explicitFullRefreshStillImportsInGlobalOnDemandMode() = runBlocking {
+        serve()
+        val p = playlist()
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+        try {
+            val repo = app.tiviate.data.PlaylistRepository(h.db, h.http, h.playlistSyncer(), h.epgSyncer(),
+                clock = { h.now }, librarySyncer = syncer, settingsStore = h.settings, scope = scope)
+            assertTrue(repo.portalOnDemand(p.id).first())
+            h.server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val body = JSONObject(request.body.readUtf8())
+                    return when (body.optString("cmd")) {
+                        "" -> text("""{"type":"videoportal","items":[
+                            {"type":"category","title":"Films","request":{"cmd":"films"}},
+                            {"type":"category","title":"Shows","request":{"cmd":"shows"}}]}""")
+                        "films" -> {
+                            assertEquals(10, body.getInt("limit"))
+                            text("""{"type":"category","count":3,"items":[{"type":"stream","fid":"a","title":"Film A","request":{"cmd":"play","fid":"a"}}]}""")
+                        }
+                        "shows" -> text("""{"type":"category","count":1,"items":[{"type":"multistream","fid":"s","title":"Show","request":{"cmd":"show","fid":"s"}}]}""")
+                        else -> text("unexpected", 400)
+                    }
+                }
+            }
+            // Opening an empty library refreshes summaries; Update now does the same.
+            repo.loadStalkerLibraryIfEmpty(p.id)
+            kotlinx.coroutines.withTimeout(10_000) { repo.libraryLoading.first { it.isEmpty() } }
+            assertNotNull(repo.portalCategorySummary(p.id).first())
+            assertEquals(0, h.db.vod().libraryCount(p.id).first())
+            repo.sync(p.id).collect { }
+            kotlinx.coroutines.withTimeout(10_000) { repo.libraryLoading.first { it.isEmpty() } }
+            assertEquals(0, h.db.vod().libraryCount(p.id).first())
+            serve()
+            repo.reloadLibrary(p.id)
+            kotlinx.coroutines.withTimeout(10_000) { repo.libraryLoading.first { it.isEmpty() } }
+            assertEquals(4, h.db.vod().libraryCount(p.id).first())
+            assertTrue(repo.portalOnDemand(p.id).first())
+        } finally { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel() }
     }
 
     @Test fun optedInVPortalUpdatesOnlySummariesAndKeepsLocalUserState() = runBlocking {
@@ -105,8 +196,8 @@ class VPortalSyncTest {
         h.db.vod().saveProgress(app.tiviate.data.db.WatchProgressEntity(p.id, key, movie.name, null, 123, 500, h.now))
         val schedule = PortalRefreshSchedule()
         val repo = app.tiviate.data.PlaylistRepository(h.db, h.http, h.playlistSyncer(), h.epgSyncer(),
-            clock = { h.now }, librarySyncer = syncer, portalSchedule = schedule)
-        assertTrue(repo.setPortalOnDemand(p.id, true))
+            clock = { h.now }, librarySyncer = syncer, settingsStore = h.settings, portalSchedule = schedule)
+        assertTrue(repo.setPortalOnDemand(true))
         assertTrue(h.repo().portalOnDemand(p.id).first())
         h.server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -147,7 +238,7 @@ class VPortalSyncTest {
         assertEquals(movie, h.db.vod().movie(p.id, movie.streamId))
         assertTrue(h.db.vod().isMarked(p.id, key, 1).first())
         assertEquals(123L, h.db.vod().progress(p.id, key)?.positionMs)
-        assertTrue(repo.setPortalOnDemand(p.id, false))
+        assertTrue(repo.setPortalOnDemand(false))
         assertFalse(repo.portalOnDemand(p.id).first())
         serve()
         repo.scheduledUpdate(mode, atStart = false, guideOnStart = false)
@@ -160,7 +251,8 @@ class VPortalSyncTest {
         assertEquals(4, syncer.sync(p.id))
         val schedule = PortalRefreshSchedule()
         val repo = app.tiviate.data.PlaylistRepository(h.db, h.http, h.playlistSyncer(), h.epgSyncer(),
-            clock = { h.now }, librarySyncer = syncer, portalSchedule = schedule)
+            clock = { h.now }, librarySyncer = syncer, settingsStore = h.settings, portalSchedule = schedule)
+        assertTrue(repo.setPortalOnDemand(false))
         val mode = app.tiviate.data.PlaylistUpdate.DAILY
         val before = h.server.requestCount
         assertFalse(repo.needsStartSync(mode, guideOnStart = false))
@@ -179,12 +271,13 @@ class VPortalSyncTest {
         assertEquals(h.now - PortalRefreshSchedule.FULL_INTERVAL, schedule.state(p.id).full)
     }
 
-    @Test fun emptyCatalogueStillLoadsAtStartup() = runBlocking {
+    @Test fun localModeEmptyCatalogueStillLoadsAtStartup() = runBlocking {
         serve()
         val p = playlist()
         val schedule = PortalRefreshSchedule()
         val repo = app.tiviate.data.PlaylistRepository(h.db, h.http, h.playlistSyncer(), h.epgSyncer(),
-            clock = { h.now }, librarySyncer = syncer, portalSchedule = schedule)
+            clock = { h.now }, librarySyncer = syncer, settingsStore = h.settings, portalSchedule = schedule)
+        assertTrue(repo.setPortalOnDemand(false))
         val mode = app.tiviate.data.PlaylistUpdate.DAILY
         assertTrue(repo.needsStartSync(mode, guideOnStart = false))
         repo.scheduledUpdate(mode, atStart = true, guideOnStart = false)

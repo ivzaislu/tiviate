@@ -94,6 +94,19 @@ class BackupTest {
         assertEquals(setOf("option_stats"), s.hiddenOptionCards)
     }
 
+    @Test
+    fun globalPortalPolicyIsRestoredAndOldBackupsDefaultToOnDemand() = runBlocking {
+        val settings = newSettings()
+        settings.update { it.copy(portalOnDemand = false) }
+        val backup = JSONObject(Backup(source, settings, "0.8.0").toJson(nowMs = 42))
+        val restored = newSettings()
+        Backup(target, restored, "0.8.0").restore(backup.toString()) { }
+        assertEquals(false, restored.settings.first().portalOnDemand)
+        backup.getJSONObject("settings").remove("portal_on_demand")
+        Backup(target, restored, "0.8.0").restore(backup.toString()) { }
+        assertTrue(restored.settings.first().portalOnDemand)
+    }
+
     /** GitHub #45: a restore cut short (the app closed, the provider slow) leaves its playlists to load at the next start. */
     @Test
     fun aRestoredPlaylistLoadsAgainWhenItsReloadDidNotFinish() = runBlocking {

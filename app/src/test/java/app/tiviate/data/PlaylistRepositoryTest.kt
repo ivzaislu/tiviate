@@ -61,7 +61,7 @@ class PlaylistRepositoryTest {
             )
         }
         val id = h.db.playlists().insert(PlaylistEntity(name = "P", type = PlaylistType.M3U_URL, url = h.url("/list.m3u")))
-        val repo = PlaylistRepository(h.db, h.http, h.playlistSyncer(), h.epgSyncer(), clock = { h.now })
+        val repo = PlaylistRepository(h.db, h.http, h.playlistSyncer(), h.epgSyncer(), clock = { h.now }, settingsStore = h.settings)
 
         coroutineScope {
             launch(Dispatchers.IO) { repo.syncAll() } // the overdue periodic job…
@@ -123,7 +123,7 @@ class PlaylistRepositoryTest {
         assertEquals(2, guideHits.get())
     }
 
-    private fun repo() = PlaylistRepository(h.db, h.http, h.playlistSyncer(), h.epgSyncer(), clock = { h.now })
+    private fun repo() = PlaylistRepository(h.db, h.http, h.playlistSyncer(), h.epgSyncer(), clock = { h.now }, settingsStore = h.settings)
 
     @Test
     fun editingAPlaylistKeepsItsFavoritesAndUsesTheNewDetails() = runBlocking {
