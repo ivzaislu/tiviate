@@ -161,16 +161,26 @@ internal class ChampionatScores(private val http: OkHttpClient, private val cloc
         if (checked.add(k)) disk?.readMatchTvDay(k)?.let { (at, day) -> entries.putIfAbsent(k, Entry(at, day)) }
         return entries[k]
     }
-    private fun ttl(date: String, now: Long, open: Boolean): Long {
+    /** Moscow midnight must not freeze a fixture that is still in progress on the device's day. */
+    private fun active(g: Game, now: Long): Boolean =
+        g.state != GameState.POST && g.timeValid && g.startMs in (now - 8 * 3_600_000L)..(now + 15 * 60_000L)
+    private fun activeDate(date: String, e: Entry?, now: Long): Boolean {
         val today = SportsCalendar.date(now, ChampionatJson.moscow)
-        return when {
-            date < today -> 6 * 3_600_000L
-            date == today -> if (open) 60_000L else 5 * 60_000L
+        if (date == today) return true
+        // Bootstrap yesterday during the midnight overlap; once loaded, only unfinished
+        // matches need the short refresh interval, not all completed results.
+        val overlaps = date == SportsCalendar.day(today, -1) &&
+            now - SportsCalendar.start(now, 0, ChampionatJson.moscow) < 4 * 3_600_000L
+        return if (e == null) overlaps else e.day.games.any { active(it, now) }
+    }
+    private fun ttl(date: String, now: Long, open: Boolean, e: Entry?): Long =
+        when {
+            activeDate(date, e, now) -> if (open) 60_000L else 5 * 60_000L
+            date < SportsCalendar.date(now, ChampionatJson.moscow) -> 6 * 3_600_000L
             else -> 30 * 60_000L
         }
-    }
     /** At most one request per pass and five seconds between calls, without sleeping on UI refresh. */
-    suspend fun refresh(easternDays: List<String>, open: Boolean): Boolean = withContext(Dispatchers.IO) {
+    suspend fun refresh(easternDays: List<String>, open: Boolean, preferredMoscowDay: String? = null): Boolean = withContext(Dispatchers.IO) {
         lock.withLock {
             val now = clock()
             val endpoint = SportsEndpoints.championat
@@ -181,10 +191,15 @@ internal class ChampionatScores(private val http: OkHttpClient, private val cloc
             if (now < blockedUntil || lastRequest?.let { now - it < 5_000L } == true) return@withLock false
             val today = SportsCalendar.date(now, ChampionatJson.moscow)
             val requested = easternDays.flatMap(::days).distinct().take(34)
-            val ordered = requested.sortedBy { if (it == today) 0 else 1 }
+            val ordered = requested.sortedBy { d -> when {
+                d == preferredMoscowDay -> 0
+                d != today && activeDate(d, entry(d), now) -> 1
+                d == today -> 2
+                else -> 3
+            } }
             val date = ordered.firstOrNull { d ->
                 failures[key(d)]?.let { now - it >= 15 * 60_000L } != false &&
-                    (entry(d)?.let { now - it.at !in 0 until ttl(d, now, open) } ?: true)
+                    (entry(d)?.let { now - it.at !in 0 until ttl(d, now, open, it) } ?: true)
             } ?: return@withLock false
             lastRequest = now
             val k = key(date)
@@ -221,13 +236,23 @@ internal class ChampionatScores(private val http: OkHttpClient, private val cloc
         val (from, to) = range(easternDay)
         val values = days(easternDay).map { d ->
             val e = entry(d) ?: return null
-            if (now - e.at !in 0 until ttl(d, now, open)) return null
+            val age = now - e.at
+            // A neighbouring day with only stable fixtures does not invalidate a live day.
+            // Still require both dates, and fall back when a relevant live result is stale.
+            val relevant = e.day.games.filter { it.league == league && it.startMs in from until to }
+            val liveLimit = if (open) 2 * 60_000L else 5 * 60_000L
+            val usable = if (relevant.any { active(it, now) }) liveLimit
+                else if (d < SportsCalendar.date(now, ChampionatJson.moscow)) 6 * 3_600_000L
+                else 30 * 60_000L
+            if (age !in 0 until usable) return null
+            if (relevant.any { it.state == GameState.PRE && it.startMs < now - 2 * 60_000L && active(it, now) }) return null
             e
         }
         val out = values.flatMap { e -> e.day.games.filter { g ->
             g.league == league && g.startMs in from until to &&
-                (g.state == GameState.POST || now - e.at <= 2 * 60_000L ||
-                    (g.state == GameState.PRE && g.startMs >= now))
+                (g.state == GameState.POST ||
+                    g.state == GameState.LIVE && active(g, now) && now - e.at < (if (open) 2 * 60_000L else 5 * 60_000L) ||
+                    g.state == GameState.PRE && g.startMs >= now - 2 * 60_000L)
         } }.distinctBy { it.id }
         return out.takeIf { it.isNotEmpty() || allowEmpty }
     }

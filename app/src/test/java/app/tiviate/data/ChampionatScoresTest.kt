@@ -47,6 +47,35 @@ class ChampionatScoresTest {
         assertNull(future.away?.score)
     }
 
+    @Test fun moscowMidnightKeepsYesterdayLiveAndUsesBothDays() = runBlocking {
+        val original = SportsEndpoints.championat
+        val server = MockWebServer()
+        server.start()
+        try {
+            SportsEndpoints.championat = server.url("/").toString().trimEnd('/')
+            // 22:30 CET on Dec 7, 00:30 Moscow on Dec 8.
+            var now = 1796673600000L + 90 * 60_000L
+            val scores = ChampionatScores(OkHttpClient(), { now })
+            server.enqueue(MockResponse().setBody(body))
+            server.enqueue(MockResponse().setBody("""{"nav":{"prev":{"date":"2026-12-07"},"next":{"date":"2026-12-09"}},"matches":{}}"""))
+            server.enqueue(MockResponse().setBody(body))
+            assertTrue(scores.refresh(listOf(day), true, day))
+            assertEquals("/2026-12-07", server.takeRequest().path)
+            assertNull(scores.games("soccer/esp.1", day, true))
+            now += 5_000L
+            assertTrue(scores.refresh(listOf(day), true, day))
+            assertEquals("/2026-12-08", server.takeRequest().path)
+            assertEquals(GameState.LIVE, scores.games("soccer/esp.1", day, true)?.single()?.state)
+            now += 60_000L
+            assertTrue(scores.refresh(listOf(day), true, day))
+            assertEquals("/2026-12-07", server.takeRequest().path)
+            assertEquals(GameState.LIVE, scores.games("soccer/esp.1", day, true)?.single()?.state)
+        } finally {
+            SportsEndpoints.championat = original
+            server.shutdown()
+        }
+    }
+
     @Test fun rateLimitPausesAllDates() = runBlocking {
         val original = SportsEndpoints.championat
         val server = MockWebServer()

@@ -116,6 +116,11 @@ internal class SportsCardsRepository(
                 state!!.copy(pages = state.pages.filterKeys { it in resident(scope) } + (page to safe))
             else state
         }
+        if (scope.key.championat && page != SportsCalendar.ARCHIVE && old != safe) {
+            val count = safe.events.count { it.board?.game?.id?.startsWith("championat:") == true }
+            val art = safe.events.count { event -> event.displayTeams.any { it.logoUrl?.contains("img.championat.com/") == true } }
+            SportsDiagnostics.info("Championat cards page=$page events=$count artwork=$art total=${safe.events.size} resident=${page in resident(scope)} complete=$complete")
+        }
         if (complete) diskLock.withLock {
             if (current(scope) && (old != safe || !store.hasCurrentPage(scope, page))) {
                 store.write(scope, page, safe)

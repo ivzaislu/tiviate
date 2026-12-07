@@ -329,7 +329,11 @@ class SportsScores(
             (dayDates.filter { it in nhlDates } + nhlDates).distinct(), cachedOnly, open)
             .mapKeys { (date, _) -> "${NhlJson.LEAGUE}|$date" }
         val champKeys = if (s.sportsChampionat) keys.filter { it !in native && ChampionatJson.supports(it.substringBefore('|')) } else emptyList()
-        if (!cachedOnly && champKeys.isNotEmpty()) championat.refresh((dayDates + allDates).distinct(), open)
+        if (!cachedOnly && champKeys.isNotEmpty()) {
+            val center = midnight(day) + (midnight(day + 1) - midnight(day)) / 2
+            val preferred = SportsCalendar.date(center, ChampionatJson.moscow)
+            championat.refresh((dayDates + allDates.filter { follows.isNotEmpty() }).distinct(), open, preferred)
+        }
         val champ = champKeys.mapNotNull { key ->
             val id = key.substringBefore('|')
             championat.games(id, key.substringAfter('|'), open, allowEmpty = Leagues.matchTvOnly(id) && !s.sportsMatchTv)
@@ -427,6 +431,11 @@ class SportsScores(
         }.orEmpty()
         fun card(g: Game) = BoardGame(g, league(g), channels[g.id].orEmpty(), followedIn(g), local.parse(dayOf(g))!!.time + 12 * HOUR)
         SportsDiagnostics.info("board games=${mine.size + rows.sumOf { it.second.size }} requests=${batch.size} pending=$pending elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
+        if (s.sportsChampionat && !cachedOnly) {
+            val shown = (mine + rows.flatMap { it.second }).distinctBy { it.id }
+            val selected = shown.filter { it.id.startsWith("championat:") }
+            SportsDiagnostics.info("Championat board day=${days[day]} candidates=${champKeys.size} suppliedKeys=${champ.size} cards=${selected.size} linked=${selected.count { channels[it.id].orEmpty().isNotEmpty() }} total=${shown.size}")
+        }
         return SportsBoard(
             mine = mine.map(::card),
             leagues = rows.map { (l, games) -> l to games.map(::card) },
