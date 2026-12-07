@@ -88,6 +88,14 @@ class GameMatcherTest {
     }
 
     @Test
+    fun sportsShowsAndBandyNeverLinkIceHockeyScores() {
+        val ice = game(Leagues.KHL, side("Динамо Москва"), side("СКА"))
+        assertNull(seen(ice, "Хоккей с мячом. Динамо Москва – СКА"))
+        assertNull(seen(ice, "КХЛ. Динамо Москва – СКА. Обзор"))
+        assertEquals(Seen.SURE, seen(ice, "КХЛ. Динамо Москва – СКА"))
+    }
+
+    @Test
     fun wholeWordsOnly() {
         val heatCavaliers = game("basketball/nba", side("Cleveland Cavaliers", "Cavaliers"), side("Miami Heat", "Heat"))
         assertNull(seen(heatCavaliers, "Heathrow: Britain's Busiest Airport"))

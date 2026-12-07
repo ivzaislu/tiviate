@@ -1,6 +1,7 @@
 package app.tiviate.data
 
 import app.tiviate.core.match.GameMatcher
+import app.tiviate.core.match.SportsDetector
 import app.tiviate.core.sports.Leagues
 import app.tiviate.core.sports.Game
 import app.tiviate.core.sports.GameState
@@ -78,9 +79,8 @@ internal object SportsArtwork {
     private val prefixBoundary = Regex("[.:,;]\\s+|\\s*\\(\\s*|\\s+[-–—]\\s+")
     private val suffixBoundary = Regex("[.,;:]\\s+|\\s+\\(|\\s+[-–—]\\s+")
     private val roundSuffix = Regex("(?iu)\\s+(?:etapa|spieltag|matchday|round|тур)\\s*\\d{1,3}\\s*[.)]?$")
-    private val dateSuffix = Regex("(?iu)\\s+\\d{1,2}\\.\\d{1,2}(?:\\.\\d{2,4})?\\)?(?:\\s*,\\s*\\d+\\s*min\\.?)?\\s*$")
+    private val dateSuffix = Regex("(?iu)\\s+\\(?\\d{1,2}\\.\\d{1,2}(?:\\.\\d{2,4})?\\)?(?:\\s*,\\s*\\d+\\s*min\\.?)?\\s*$")
     private val metadataSuffix = Regex("(?iu)^(?:\\(?\\d{1,3}[.]?\\s*(?:spieltag|тур|round|matchday)\\b|\\d+\\s*min\\b|etapa\\s+\\d+|\\d{4}/\\d{2,4}).*")
-    private val nonMatchShow = Regex("(?iu)(?:^|[^\\p{L}])(?:highlights(?:show)?|shot clock|podcast|rezumat(?:e)?|обзор|подкаст)(?:$|[^\\p{L}])")
     private data class MatcherKey(val league: String, val teams: List<Side>)
     private val matcherCache = LinkedHashMap<MatcherKey, (String) -> GuideArtwork?>(24, .75f, true)
     private val matcherLock = Any()
@@ -91,6 +91,8 @@ internal object SportsArtwork {
 
     /** Prefer explicit competition metadata; only dedicated KHL channel labels are a safe fallback. */
     fun guideLeague(title: String, subtitle: String?, category: String?, channelNames: List<String>): String? {
+        // Bandy is not an ice-hockey competition, even on a KHL-labelled channel.
+        if (SportsDetector.isBandy(title + " " + subtitle.orEmpty()) || SportsDetector.isNonMatchProgramme(title)) return null
         // An explicitly named competition takes precedence over a broad EPG category.
         return league(title + " " + subtitle.orEmpty(), null)
             ?: league(title + " " + subtitle.orEmpty(), category) ?: if (
@@ -99,6 +101,7 @@ internal object SportsArtwork {
     }
 
     fun league(title: String, category: String?): String? {
+        if (SportsDetector.isBandy(title + " " + category.orEmpty())) return null
         val text = " " + fold(title + " " + category.orEmpty()) + " "
         val matches = hints().filter { it.second in text }
         // Do not mistake "2. Bundesliga" for Bundesliga or a nested name for another league.
@@ -171,7 +174,8 @@ internal object SportsArtwork {
             }
         }
         return match@{ title ->
-            if (title.length > 512 || nonMatchShow.containsMatchIn(title)) return@match null
+            if (title.length > 512 || SportsDetector.isNonMatchProgramme(title) ||
+                leagueId.startsWith("hockey/") && SportsDetector.isBandy(title)) return@match null
             val splits = separators.findAll(title).take(13).toList()
             if (splits.isEmpty() || splits.size > 12) return@match null
             fun exact(raw: String): List<Side> = listOf(fold(raw), bare(raw)).distinct()

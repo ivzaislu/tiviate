@@ -43,6 +43,23 @@ class SportsDetectorTest {
     }
 
     @Test
+    fun sportsShowsAreNotMatchesButFullReplaysRemain() {
+        for (title in listOf("МХЛ удивляет", "Неделя КХЛ", "МХЛ удивляет (Специальный выпуск)",
+            "Hokej: Maxa liga – souhrn", "LALIGA Highlightshow 26/27", "NBA Shot Clock – Games of the Night",
+            "Fußball – Hamann und Stankovic – Der Sky-Fußball-Podcast", "Bundesliga: Rezumat Etapa 12",
+            "Piłka nożna: skróty", "Bundesliga Zusammenfassung", "Обзор матчей КХЛ")) {
+            assertFalse(title, sport(title, "Sport", channel = "KHL Prime"))
+        }
+        for (title in listOf("Хоккей. ВХЛ. АКМ – Омские крылья (07.12.2026)",
+            "Хоккей с мячом. Суперлига. СКА-Нефтяник – Водник. I этап (28.11.2026)",
+            "KHL: Ak Bars – Traktor. Replay", "Bundesliga: Bayern – Mainz. Wiederholung")) {
+            assertTrue(title, sport(title, "Sport", channel = "Sport 1"))
+        }
+        assertTrue(SportsDetector.isBandy("Хоккей с мячом. Суперлига"))
+        assertFalse(SportsDetector.isBandy("Хоккей. ВХЛ"))
+    }
+
+    @Test
     fun aLeagueInTheTitleCountsOnSportsChannelsOnly() {
         assertTrue(sport("Formula 1: Qualifying", channel = "Sky Sports F1"))
         assertTrue(sport("NFL RedZone", channel = "DAZN 1"))

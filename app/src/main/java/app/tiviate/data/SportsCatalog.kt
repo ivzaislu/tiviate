@@ -3,6 +3,7 @@ package app.tiviate.data
 import android.content.Context
 import android.util.AtomicFile
 import app.tiviate.core.catchup.Catchup
+import app.tiviate.core.match.SportsDetector
 import app.tiviate.core.sports.Leagues
 import app.tiviate.data.db.ChannelEntity
 import app.tiviate.data.db.TiviateDatabase
@@ -107,7 +108,7 @@ internal class SportsCatalog(
         val rows = db.channels().sportsStamps(pid)
         val visibility = hash(rows.map { it.toString() } + listOf(key.profile.toString()))
         // Match-only revision: migrate already indexed rows, never repeat the full EPG scan.
-        val stamp = hash(listOf("sports-catalog-v4", pid.toString(), visibility, guideVersion().toString(), key.past.toString(), key.future.toString()) + key.offsets.sorted()) + ":names2"
+        val stamp = hash(listOf("sports-catalog-v4", pid.toString(), visibility, guideVersion().toString(), key.past.toString(), key.future.toString()) + key.offsets.sorted()) + ":names3"
         val now = System.currentTimeMillis()
         if (before != null && before.stamp == stamp && before.complete && now - before.builtAt in 0 until SPORTS_WEEK) return
         if (before?.visibility != visibility) publish(null)
@@ -119,7 +120,9 @@ internal class SportsCatalog(
         }
         val start = android.os.SystemClock.elapsedRealtime()
         val recognized = HashMap<Long, Pair<Int, String?>>()
-        fun prepare(games: List<SportsGame>): List<SportsGame> = games.map { g ->
+        fun prepare(games: List<SportsGame>): List<SportsGame> = games.filterNot {
+            SportsDetector.isNonMatchProgramme(it.programme.title)
+        }.map { g ->
             val p = g.programme
             val old = recognized[p.id]
             val id = if (old != null && old.first == g.channels.size) old.second else {
@@ -163,7 +166,8 @@ internal class SportsCatalog(
             val obj = JSONObject(file.readFully().toString(Charsets.UTF_8))
             val at = obj.getLong("at")
             val oldStamp = obj.getString("stamp")
-            val migrateNames = oldStamp == stamp.removeSuffix(":names2")
+            val originalStamp = stamp.removeSuffix(":names3")
+            val migrateNames = oldStamp == originalStamp || oldStamp == originalStamp + ":names2"
             if (obj.getInt("v") != 2 || (oldStamp != stamp && !migrateNames) || now - at !in 0 until SPORTS_WEEK) return null
             val rows = obj.getJSONArray("rows")
             check(rows.length() <= 12_000)
@@ -179,6 +183,7 @@ internal class SportsCatalog(
             if (entries.isNotEmpty() && programmes.isEmpty()) return null
             val games = entries.mapNotNull { (p, ids, league) ->
                 val programme = programmes[p] ?: return@mapNotNull null
+                if (SportsDetector.isNonMatchProgramme(programme.title)) return@mapNotNull null
                 val matched = ids.mapNotNull(channels::get)
                 if (matched.isEmpty()) null else SportsGame(programme, matched, if (migrateNames)
                     SportsArtwork.guideLeague(programme.title, programme.subtitle, programme.category, matched.map { it.name }) else league)

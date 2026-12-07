@@ -17,6 +17,7 @@ import java.security.MessageDigest
  */
 internal class SportsPublicCache(root: File, private val clock: () -> Long) {
     private val dir = root.resolve("public")
+    private fun maxAge(kind: String) = if (kind == "champclubs") 30L * 86_400_000L else SPORTS_WEEK
     private fun maxEntry(kind: String) = if (kind == "aggregate") 2 * 1024 * 1024 else 512 * 1024
     private fun file(kind: String, key: String): AtomicFile {
         val hash = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
@@ -27,7 +28,7 @@ internal class SportsPublicCache(root: File, private val clock: () -> Long) {
         val f = file(kind, key)
         if (!f.baseFile.exists() || f.baseFile.length() > maxEntry(kind)) null else {
             val o = JSONObject(f.readFully().toString(Charsets.UTF_8))
-            o.takeIf { it.optInt("v") == 1 && it.optString("key") == key && clock() - it.optLong("at") in 0 until SPORTS_WEEK }
+            o.takeIf { it.optInt("v") == 1 && it.optString("key") == key && clock() - it.optLong("at") in 0 until maxAge(kind) }
         }
     } catch (_: Exception) { null }
 
@@ -47,7 +48,7 @@ internal class SportsPublicCache(root: File, private val clock: () -> Long) {
             var used = 0L
             for ((i, entry) in files.withIndex()) {
                 used += entry.length()
-                if (i >= 384 || used > 32L * 1024 * 1024 || now - entry.lastModified() > SPORTS_WEEK) AtomicFile(entry).delete()
+                if (i >= 384 || used > 32L * 1024 * 1024 || now - entry.lastModified() > maxAge(entry.name.substringBefore('-'))) AtomicFile(entry).delete()
             }
         } catch (e: Exception) { SportsDiagnostics.failure("public cache", kind, e) }
     }
@@ -91,14 +92,14 @@ internal class SportsPublicCache(root: File, private val clock: () -> Long) {
         if (day.games.size <= 1000) write("matchtv", key, at, JSONArray(day.games.map(::game)), leagueLogos = day.logos)
     }
 
-    fun readDirectory(key: String): Pair<Long, LeagueArtwork>? = try {
-        read("clubs", key)?.let { o ->
+    fun readDirectory(key: String, longLived: Boolean = false): Pair<Long, LeagueArtwork>? = try {
+        read(if (longLived) "champclubs" else "clubs", key)?.let { o ->
             val rows = o.getJSONArray("rows"); check(rows.length() in 1..500)
             o.getLong("at") to LeagueArtwork((0 until rows.length()).map { side(rows.getJSONObject(it)) },
                 SportsArtwork.httpsImage(string(o, "logo")))
         }
     } catch (_: Exception) { null }
-    fun writeDirectory(key: String, at: Long, value: LeagueArtwork) {
-        if (value.teams.size in 1..500) write("clubs", key, at, JSONArray(value.teams.map(::side)), value.logoUrl)
+    fun writeDirectory(key: String, at: Long, value: LeagueArtwork, longLived: Boolean = false) {
+        if (value.teams.size in 1..500) write(if (longLived) "champclubs" else "clubs", key, at, JSONArray(value.teams.map(::side)), value.logoUrl)
     }
 }

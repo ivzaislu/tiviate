@@ -18,6 +18,7 @@ object GameMatcher {
 
     /** How sure the programme [title] (with [subtitle]) is to show [game]; null when it doesn't. */
     fun programme(game: Game, league: League, title: String, subtitle: String?): Seen? {
+        if (SportsDetector.isNonMatchProgramme(title)) return null
         val text = fold("$title ${subtitle.orEmpty()}")
         if (elsewhere(text, game, league)) return null
         val leagueWord = words(league.words).foundIn(text)
@@ -318,6 +319,7 @@ object GameMatcher {
     /** A replay, another series or sport, or a women's or youth game when [game] isn't one. */
     private fun elsewhere(text: String, game: Game, league: League?): Boolean {
         if (REPLAY.foundIn(text) && !LIVE.foundIn(text)) return true
+        if (game.league.startsWith("hockey/") && SportsDetector.isBandy(text)) return true
         if (league != null && words(league.notWords).foundIn(text)) return true
         if (game.league in hockeyCompetitions) {
             val explicit = hockeyCompetitions.filterValues { it.foundIn(text) }.keys

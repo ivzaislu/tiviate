@@ -101,6 +101,24 @@ class SportsArtworkTest {
         assertNull(SportsArtwork.guide("Barcelona – Unknown", "soccer/esp.1", teams))
     }
 
+    @Test fun vhlDatedRepeatsUseCrestsWithoutMatchingBandy() {
+        fun team(id: String, name: String) = Side(id, name, name, emptyList(), null, false, "https://example.test/$id.png")
+        val games = listOf(
+            Triple("Хоккей. ВХЛ. Буран – СКА-ВМФ (28.11.2026)", "Буран", "СКА-ВМФ"),
+            Triple("Хоккей. ВХЛ. Южный Урал – Магнитка (06.12.2026)", "Южный Урал", "Магнитка"),
+            Triple("Хоккей. ВХЛ. АКМ – Омские крылья (07.12.2026)", "АКМ", "Омские Крылья"))
+        for ((title, home, away) in games) {
+            assertEquals(title, Leagues.VHL, SportsArtwork.guideLeague(title, null, null, listOf("Хоккей ТВ HD")))
+            val art = SportsArtwork.guide(title, Leagues.VHL, listOf(team("a", home), team("b", away)))
+            assertEquals(title, "a", art?.first?.id)
+            assertEquals(title, "b", art?.second?.id)
+            assertNull(art?.first?.score)
+        }
+        val bandy = "Хоккей с мячом. Суперлига. СКА-Нефтяник – Водник. I этап (28.11.2026)"
+        assertNull(SportsArtwork.guideLeague(bandy, null, "Хоккей", listOf("KHL FHD")))
+        assertNull(SportsArtwork.guide(bandy, Leagues.KHL, listOf(team("a", "СКА"), team("b", "Водник"))))
+    }
+
     @Test fun historicalClubsEnrichGuideWithoutLeakingScores() {
         val a = Side("a", "Барыс", "Барыс", listOf("Барыс"), "2", false, "https://example.test/a.png")
         val b = Side("b", "Спартак", "Спартак", listOf("Спартак"), "5", true, "https://example.test/b.png")

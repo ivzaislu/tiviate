@@ -81,6 +81,32 @@ class ChampionatScoresTest {
         }
     }
 
+    @Test fun learnedClubDirectorySurvivesExpiryOfDailyGamesAndRestart() = runBlocking {
+        val original = SportsEndpoints.championat
+        val server = MockWebServer()
+        val folder = java.nio.file.Files.createTempDirectory("champclubs").toFile()
+        server.start()
+        try {
+            SportsEndpoints.championat = server.url("/").toString().trimEnd('/')
+            var now = 1796673600000L
+            val disk = SportsPublicCache(folder) { now }
+            val first = ChampionatScores(OkHttpClient(), { now }, disk)
+            server.enqueue(MockResponse().setBody(body))
+            assertTrue(first.refresh(listOf(day), true, day))
+            assertEquals(2, first.artwork(listOf("soccer/esp.1"))["soccer/esp.1"]?.teams?.size)
+            now += 8 * 86_400_000L
+            val restarted = ChampionatScores(OkHttpClient(), { now }, disk)
+            val art = restarted.artwork(listOf("soccer/esp.1"))["soccer/esp.1"]!!
+            assertEquals(2, art.teams.size)
+            assertTrue(art.teams.all { it.score == null && !it.winner })
+            assertEquals(1, server.requestCount)
+        } finally {
+            SportsEndpoints.championat = original
+            server.shutdown()
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun rateLimitPausesAllDates() = runBlocking {
         val original = SportsEndpoints.championat
         val server = MockWebServer()

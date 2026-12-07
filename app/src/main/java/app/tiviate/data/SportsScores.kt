@@ -166,7 +166,19 @@ class SportsScores(
                 }
             }
         // Fast cold-start path: team directories and the current daily cache, no history.
-        if (directoryOnly) return mergeRussian(artwork.load(other.filterNot(Leagues::matchTvOnly), cachedOnly, budget) + nativeMap)
+        if (directoryOnly) {
+            val base = artwork.load(other.filterNot(Leagues::matchTvOnly), cachedOnly, budget) + nativeMap
+            val tv = if (s.sportsMatchTv) withContext(Dispatchers.IO) { matchTv.artwork(allowed) } else emptyMap()
+            val merged = (base.keys + tv.keys).associateWith { id ->
+                val a = base[id]; val b = tv[id]
+                when {
+                    a == null -> b!!
+                    b == null -> a
+                    else -> LeagueArtwork(SportsArtwork.mergeTeams(id, a.teams, b.teams), a.logoUrl ?: b.logoUrl)
+                }
+            }
+            return mergeRussian(merged)
+        }
         if (s.sportsMatchTv && !cachedOnly && allowed.any(MatchTvJson::supports)) {
             matchTv.refresh(EspnDays.covering(clock(), clock() + 1), maxRequests = 1, open = open)
         }

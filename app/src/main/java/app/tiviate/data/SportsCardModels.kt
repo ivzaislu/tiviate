@@ -64,7 +64,10 @@ internal data class FavoriteTile(val team: FollowedTeam, val side: Side?) {
 internal fun sportsEvents(board: SportsBoard?, guide: SportsNow?, day: Int, archiveOnly: Boolean = false): List<EventTile> {
     val result = ArrayList<EventTile>()
     val seen = HashSet<String>()
-    fun add(tile: EventTile) { if (seen.add(tile.key)) result += tile }
+    fun add(tile: EventTile) {
+        if (tile.guide != null && app.tiviate.core.match.SportsDetector.isNonMatchProgramme(tile.name)) return
+        if (seen.add(tile.key)) result += tile
+    }
     if (archiveOnly) {
         guide?.archive.orEmpty().forEachIndexed { index, g ->
             add(EventTile("guide:${g.programme.id}", "Sports archive", guideSport(g), GameState.POST,

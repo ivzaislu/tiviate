@@ -33,6 +33,22 @@ object SportsDetector {
     private val SPORTS_CHANNELS = words("sport", "sports", "espn", "bein", "dazn", "eurosport", "tsn", "supersport", "спорт", "матч", "кхл", "khl")
     private val FILLERS = words("no event", "no events", "off air", "tba", "to be announced", "check back", "coming up", "нет трансляции", "нет события")
 
+    // Specific non-match formats, across common guide languages. Never reject a
+    // full replay merely for saying "повтор", "replay", or "Wiederholung".
+    private val NON_MATCH = words(
+        "мхл удивляет", "неделя кхл", "обзор", "обзоры", "лучшие моменты", "подкаст",
+        "highlights", "highlightshow", "highlights show", "shot clock", "podcast",
+        "recap", "season review", "match review", "goals of the week",
+        "zusammenfassung", "zusammenfassungen", "sportmagazin", "fußball podcast",
+        "souhrn", "sestřih", "sestřihy", "skróty", "skrót", "magazyn ligowy",
+        "rezumat", "rezumate", "resumen", "resúmenes", "résumé", "résumés",
+        "samenvatting", "samenvattingen", "hoogtepunten", "melhores momentos",
+        "özet", "maç özetleri",
+    )
+    private val BANDY = words("хоккей с мячом", "бенди", "bandy", "bandyhockey", "russischer hockey")
+    fun isNonMatchProgramme(title: String): Boolean = NON_MATCH.foundIn(fold(title))
+    fun isBandy(title: String): Boolean = BANDY.foundIn(fold(title))
+
     private val VERSUS = Regex("""\S\s+(?:vs?\.?|@|at|x|против)\s+\S""", RegexOption.IGNORE_CASE)
     private val DASH = Regex("""\S\s+[-–—/]\s+\S""")
     /** Words that only say "against" or "live", left out of [gameKey]. */
@@ -53,7 +69,7 @@ object SportsDetector {
 
     fun verdict(title: String, categories: List<String>): Verdict {
         val words = fold(title)
-        if (FILLERS.foundIn(words)) return Verdict.NO
+        if (FILLERS.foundIn(words) || NON_MATCH.foundIn(words)) return Verdict.NO
         val folded = categories.map(::fold)
         if (folded.any(::saysFilm)) return Verdict.NO
         if (folded.any(::namesSport)) return Verdict.YES

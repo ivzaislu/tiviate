@@ -137,6 +137,39 @@ internal class ChampionatScores(private val http: OkHttpClient, private val cloc
     private val disk: SportsPublicCache? = null) {
     private data class Entry(val at: Long, val day: MatchTvDay)
     private val entries = ConcurrentHashMap<String, Entry>()
+    private data class Clubs(val at: Long, val value: LeagueArtwork)
+    private val clubs = ConcurrentHashMap<String, Clubs>()
+    private val clubsChecked = ConcurrentHashMap.newKeySet<String>()
+    private fun clubKey(id: String) = "championat|" + SportsEndpoints.championat + "|" + id
+    private fun knownClubs(id: String): Clubs? {
+        val k = clubKey(id)
+        clubs[k]?.let { if (clock() - it.at in 0 until 30L * 86_400_000L) return it }
+        if (clubsChecked.add(k)) disk?.readDirectory(k, longLived = true)?.let { (at, value) ->
+            clubs.putIfAbsent(k, Clubs(at, value))
+        }
+        return clubs[k]?.takeIf { clock() - it.at in 0 until 30L * 86_400_000L }
+    }
+    private fun mergeClubs(old: LeagueArtwork?, sides: List<Side>, logo: String?): LeagueArtwork {
+        val teams = (sides + old?.teams.orEmpty()).filter { it.id != null }.groupBy { it.id }.values.map { group ->
+            val first = group.first()
+            first.copy(names = group.flatMap { it.names + it.name + it.short }.distinct().take(24),
+                logoUrl = group.firstNotNullOfOrNull { it.logoUrl }, score = null, winner = false)
+        }.take(500)
+        return LeagueArtwork(teams, logo ?: old?.logoUrl)
+    }
+    private fun rememberClubs(day: MatchTvDay, now: Long) {
+        for ((id, games) in day.games.groupBy { it.league }) {
+            val old = knownClubs(id)
+            val value = mergeClubs(old?.value, games.flatMap { listOfNotNull(it.home, it.away) }, day.logos[id])
+            // Team order may change between matches: compare by identity, not ordering.
+            val same = old?.value?.let { it.logoUrl == value.logoUrl &&
+                it.teams.associateBy { side -> side.id } == value.teams.associateBy { side -> side.id } } == true
+            if (value.teams.isNotEmpty() && (!same || old == null || now - old.at >= 86_400_000L)) {
+                clubs[clubKey(id)] = Clubs(now, value)
+                disk?.writeDirectory(clubKey(id), now, value, longLived = true)
+            }
+        }
+    }
     private val checked = ConcurrentHashMap.newKeySet<String>()
     private val failures = ConcurrentHashMap<String, Long>()
     private val lock = Mutex()
@@ -185,7 +218,7 @@ internal class ChampionatScores(private val http: OkHttpClient, private val cloc
             val now = clock()
             val endpoint = SportsEndpoints.championat
             if (lastEndpoint != endpoint) {
-                lastEndpoint = endpoint; entries.clear(); checked.clear(); failures.clear()
+                lastEndpoint = endpoint; entries.clear(); checked.clear(); failures.clear(); clubs.clear(); clubsChecked.clear()
                 lastRequest = null; blockedUntil = 0L
             }
             if (now < blockedUntil || lastRequest?.let { now - it < 5_000L } == true) return@withLock false
@@ -218,6 +251,7 @@ internal class ChampionatScores(private val http: OkHttpClient, private val cloc
                 }
                 entries[k] = Entry(now, result); failures.remove(k)
                 disk?.writeMatchTvDay(k, now, result)
+                rememberClubs(result, now)
                 SportsDiagnostics.info("Championat day=$date games=" + result.games.size + " leagues=" + result.games.map { it.league }.distinct().size)
             } catch (x: CancellationException) { throw x }
             catch (x: Exception) { failures[k] = now; SportsDiagnostics.failure("Championat", date, x) }
@@ -287,9 +321,10 @@ internal class ChampionatScores(private val http: OkHttpClient, private val cloc
             .map { it.value }.sortedByDescending { it.at }.map { it.day }
         val byLeague = values.flatMap { it.games }.groupBy { it.league }
         return ids.mapNotNull { id ->
+            if (!ChampionatJson.supports(id)) return@mapNotNull null
             val sides = byLeague[id].orEmpty().flatMap { listOfNotNull(it.home, it.away) }
-                .distinctBy { it.id }.map { it.copy(score = null, winner = false) }
-            if (sides.isEmpty()) null else id to LeagueArtwork(sides, values.firstNotNullOfOrNull { it.logos[id] })
+            val value = mergeClubs(knownClubs(id)?.value, sides, values.firstNotNullOfOrNull { it.logos[id] })
+            if (value.teams.isEmpty()) null else id to value
         }.toMap()
     }
 }
