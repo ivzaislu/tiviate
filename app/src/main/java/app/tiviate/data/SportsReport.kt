@@ -81,7 +81,10 @@ internal object SportsReport {
                 continue
             }
             if (!scope.key.artwork) { add("ARTWORK_DISABLED"); continue }
-            if (league == null) { add("NO_LEAGUE", note); continue }
+            if (league == null) {
+                add(if (SportsArtwork.individualOrOtherSport(p.title)) "NON_CLUB_DISCIPLINE" else "NO_LEAGUE", note)
+                continue
+            }
             val matcher = matchers.getOrPut(league) {
                 val local = SportsArtwork.combinedTeams(directory[league]?.teams.orEmpty(), history[league].orEmpty(), league)
                 SportsArtwork.diagnosticMatcher(league, SportsArtwork.footballFallback(league, local, pool[league].orEmpty()))

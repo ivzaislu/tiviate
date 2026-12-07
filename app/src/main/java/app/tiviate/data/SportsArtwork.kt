@@ -46,13 +46,13 @@ internal object SportsArtwork {
         Leagues.KHL to listOf("кхл", "khl"),
         Leagues.RPL to listOf("рпл", "мир рпл", "российская премьер лига"),
         "soccer/uefa.europa.conf" to listOf("liga konferencji uefa", "liga konferencji", "лига конференций", "uefa conference league"),
-        "soccer/uefa.champions" to listOf("liga mistrzow", "лига чемпионов", "uefa champions league"),
+        "soccer/uefa.champions" to listOf("liga mistrzow", "лига чемпионов", "uefa champions league", "лч"),
         "soccer/uefa.europa" to listOf("liga europy", "лига европы", "uefa europa league"),
         "soccer/caf.champions" to listOf("caf champions league", "африканская лига чемпионов"),
-        "soccer/afc.champions" to listOf("afc champions league elite", "afc champions league", "азиатская лига чемпионов"),
+        "soccer/afc.champions" to listOf("afc champions league elite", "afc champions league", "азиатская лига чемпионов", "афк лига чемпионов элита", "афк лига чемпионов"),
         "soccer/ger.1" to listOf("бундеслига", "чемпионат германии", "german bundesliga"),
-        "soccer/fra.1" to listOf("чемпионат франции", "французская лига 1", "french ligue 1"),
-        "soccer/sco.1" to listOf("scottish premiership", "spfl", "чемпионат шотландии"),
+        "soccer/fra.1" to listOf("чемпионат франции", "французская лига 1", "french ligue 1", "футбол лига 1"),
+        "soccer/sco.1" to listOf("scottish premiership", "spfl", "чемпионат шотландии", "шотландская премьер лига", "liga szkocka"),
         "soccer/por.1" to listOf("primeira liga", "чемпионат португалии"),
         "basketball/nba" to listOf("нба", "nba", "puchar nba"),
         "basketball/mens-college-basketball" to listOf("ncaa men s basketball", "ncaa mens basketball"),
@@ -61,10 +61,20 @@ internal object SportsArtwork {
         "soccer/esp.1" to listOf("ла лига", "чемпионат испании", "футбол испания", "spanish laliga"),
         "soccer/esp.2" to listOf("сегунда"),
         "soccer/ita.2" to listOf("серия b", "серия б"),
+        Leagues.VTB to listOf("баскетбол единая лига", "единая лига втб"),
         "soccer/ger.2" to listOf("вторая бундеслига", "2 бундеслига"),
         "soccer/eng.fa" to listOf("кубок англии"),
         "soccer/usa.1" to listOf("млс"),
         "hockey/nhl" to listOf("нхл"),
+        "soccer/ned.1" to listOf("чемпионат нидерландов", "эредивизи", "liga holenderska"),
+        "soccer/ned.cup" to listOf("puchar holandii", "knvb beker", "кубок нидерландов"),
+        "soccer/tur.1" to listOf("чемпионат турции", "турецкая суперлига", "turkish super league"),
+        "soccer/aut.1" to listOf("osterreich admiral bundesliga", "admiral bundesliga", "австрийская бундеслига"),
+        "soccer/eng.2" to listOf("англия чемпионшип", "английский чемпионшип", "efl championship"),
+        "soccer/caf.confed" to listOf("caf confederations cup", "caf confederation cup"),
+        "soccer/afc.champions_qual" to listOf("afc champions league qualifying"),
+        "soccer/fifa.wworldq.uefa" to listOf("pilka nozna kobiet eliminacje mistrzostw swiata"),
+        "soccer/uefa.wchampions" to listOf("женская лига чемпионов", "women s champions league"),
     )
     @Volatile private var hintSource: List<app.tiviate.core.sports.League>? = null
     @Volatile private var hintsCache = emptyList<Pair<String, String>>()
@@ -85,6 +95,7 @@ internal object SportsArtwork {
     private val roundSuffix = Regex("(?iu)\\s+(?:etapa|spieltag|matchday|round|тур)\\s*\\d{1,3}\\s*[.)]?$")
     // "Яркий матч" is an editorial prefix for a full replay, not part of a club name.
     private val presentationPrefix = Regex("(?iu)^(?:яркий матч|лучший матч|классический матч|матч дня|classic match|match of the day)\\.\\s+")
+    private val nbaWrapper = Regex("(?iu)^(?:live\\s+)?nba basketball\\s*\\((.+?)\\s+\\d{1,2}\\.\\d{1,2}\\)\\s*(?:,\\s*\\d+\\s*min\\.?)?$")
     private val recordedDate = Regex("\\((\\d{2}\\.\\d{2}\\.\\d{4})\\)\\s*$")
     fun datedReplay(title: String, programmeStart: Long): Boolean {
         val raw = recordedDate.find(title)?.groupValues?.get(1) ?: return false
@@ -110,14 +121,47 @@ internal object SportsArtwork {
         // An explicitly named competition takes precedence over a broad EPG category.
         return league(title + " " + subtitle.orEmpty(), null)
             ?: league(title + " " + subtitle.orEmpty(), category) ?: if (
+            (discipline(" " + fold(title) + " ") in setOf(null, "hockey")) &&
             league(title, null) == null && channelNames.any { fold(it).split(' ').any { word -> word == "кхл" || word == "khl" } }
         ) Leagues.KHL else null
     }
 
+    // Explicit non-football discipline markers veto generic football competition words
+    // such as Championship, Bundesliga, Serie A and Champions League.
+    private val disciplineHints = listOf(
+        "field-hockey" to listOf("field hockey", "хоккей на траве", "feldhockey"),
+        "volleyball" to listOf("волейбол", "volleyball", "siatkowka", "volejbal"),
+        "handball" to listOf("гандбол", "handball", "hazena", "pilka reczna", "hadzana"),
+        "basketball" to listOf("баскетбол", "basketball", "basquetebol", "koszykowka", "pallacanestro", "baschet", "basketbols", "nba"),
+        "hockey" to listOf("хоккей", "hockey", "hokej", "hokejs", "eishockey", "nhl", "кхл"),
+        "rugby-league" to listOf("rugby league"),
+        "rugby" to listOf("rugby", "регби", "ragby"),
+        "football" to listOf("nfl", "american football", "американский футбол"),
+        "cricket" to listOf("cricket", "крикет"),
+        "futsal" to listOf("футзал", "futsal"),
+        "floorball" to listOf("florbal", "floorball"),
+        "racing" to listOf("formula 1", "формула 1", "f1", "nascar", "motogp"),
+        "mma" to listOf("ufc", "mma", "смешанные единоборства", "бокс", "boxing", "boks", "sporty walki"),
+        "tennis" to listOf("tennis", "теннис", "wta", "atp", "davis cup", "laver cup"),
+        "golf" to listOf("golf", "гольф"),
+        "other" to listOf("timbersports", "darts", "snowboard", "short track", "padel", "biathlon", "биатлон"),
+    ).map { (sport, words) -> sport to words.map { " " + fold(it) + " " } }
+
+    private fun discipline(text: String): String? =
+        disciplineHints.firstOrNull { (_, words) -> words.any { it in text } }?.first
+
+    fun individualOrOtherSport(title: String): Boolean =
+        discipline(" " + fold(title) + " ") in setOf("racing", "mma", "tennis", "golf", "other")
+
     fun league(title: String, category: String?): String? {
-        if (SportsDetector.isBandy(title + " " + category.orEmpty())) return null
+        if (SportsDetector.isBandy(title + " " + category.orEmpty()) || SportsDetector.isNonMatchProgramme(title)) return null
         val text = " " + fold(title + " " + category.orEmpty()) + " "
-        val matches = hints().filter { it.second in text }
+        val sport = discipline(" " + fold(title) + " ") ?: discipline(text)
+        val matches = hints().filter { (id, word) ->
+            (sport == null || id.substringBefore('/') == sport) && word in text &&
+                // Bare Championship is not an identifier of the English second division.
+                !(id == "soccer/eng.2" && word == " championship ")
+        }
         // Do not mistake "2. Bundesliga" for Bundesliga or a nested name for another league.
         val specific = matches.filter { m -> matches.none { n -> n.first != m.first && m.second in n.second && n.second.length > m.second.length } }
         val ids = specific.map { it.first }.distinct()
@@ -198,7 +242,8 @@ internal object SportsArtwork {
                     names.getOrPut(name) { ArrayList() }.add(team)
             }
         }
-        return match@{ title ->
+        return match@{ input ->
+            val title = input.trimStart { it.isWhitespace() || it in "⋗›»>" }
             if (SportsDetector.isNonMatchProgramme(title)) { diagnostic?.invoke("NON_MATCH"); return@match null }
             if (title.length > 512) { diagnostic?.invoke("TITLE_FORMAT"); return@match null }
             if (leagueId.startsWith("hockey/") && SportsDetector.isBandy(title)) { diagnostic?.invoke("NO_LEAGUE"); return@match null }
@@ -238,13 +283,18 @@ internal object SportsArtwork {
                 }
                 return variants.flatMap(::exact).distinctBy { it.id ?: it.name }
             }
+            // A known NBA wrapper encloses the team pair and date. Strip only that wrapper.
+            val body = if (leagueId == "basketball/nba") {
+                val wrapped = nbaWrapper.matchEntire(title)
+                wrapped?.groupValues?.get(1) ?: title
+            } else title
             val candidates = LinkedHashMap<Pair<String?, String?>, Pair<Side, Side>>()
             var ambiguous = false
             var noLogo = false
-            for (sep in splits) {
-                val left = leftMatches(title.substring(0, sep.range.first))
+            for (sep in separators.findAll(body).take(12)) {
+                val left = leftMatches(body.substring(0, sep.range.first))
                 if (left.isEmpty() || diagnostic == null && left.size != 1) continue
-                val right = rightMatches(title.substring(sep.range.last + 1))
+                val right = rightMatches(body.substring(sep.range.last + 1))
                 if (diagnostic != null && right.isNotEmpty() && (left.size > 1 || right.size > 1)) ambiguous = true
                 val a = left.singleOrNull() ?: continue
                 val b = right.singleOrNull() ?: continue

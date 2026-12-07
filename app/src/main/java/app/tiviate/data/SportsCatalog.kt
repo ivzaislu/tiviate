@@ -110,7 +110,7 @@ internal class SportsCatalog(
         val rows = db.channels().sportsStamps(pid)
         val visibility = hash(rows.map { it.toString() } + listOf(key.profile.toString()))
         // Match-only revision: migrate already indexed rows, never repeat the full EPG scan.
-        val stamp = hash(listOf("sports-catalog-v4", pid.toString(), visibility, guideVersion().toString(), key.past.toString(), key.future.toString()) + key.offsets.sorted()) + ":names5"
+        val stamp = hash(listOf("sports-catalog-v4", pid.toString(), visibility, guideVersion().toString(), key.past.toString(), key.future.toString()) + key.offsets.sorted()) + ":names6"
         val now = System.currentTimeMillis()
         if (before != null && before.stamp == stamp && before.complete && now - before.builtAt in 0 until SPORTS_WEEK) return
         if (before?.visibility != visibility) publish(null)
@@ -177,8 +177,8 @@ internal class SportsCatalog(
             val obj = JSONObject(file.readFully().toString(Charsets.UTF_8))
             val at = obj.getLong("at")
             val oldStamp = obj.getString("stamp")
-            val originalStamp = stamp.removeSuffix(":names5")
-            val migrateNames = oldStamp == originalStamp || (2..4).any { oldStamp == originalStamp + ":names$it" }
+            val originalStamp = stamp.removeSuffix(":names6")
+            val migrateNames = oldStamp == originalStamp || (2..5).any { oldStamp == originalStamp + ":names$it" }
             if (obj.getInt("v") != 2 || (oldStamp != stamp && !migrateNames) || now - at !in 0 until SPORTS_WEEK) return null
             val rows = obj.getJSONArray("rows")
             check(rows.length() <= 12_000)

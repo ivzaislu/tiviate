@@ -68,6 +68,17 @@ class SportsDetectorTest {
     }
 
     @Test
+    fun reportShowsAreNotMatches() {
+        for (title in listOf("Fußball: UEFA Europa League – UEL & UECL Magazin",
+            "NFL Monday Night Countdown", "NBA Action", "Hokej – Zostrihy Tipsport ligy",
+            "Sintesi – Feyenoord-Inter UCL 26/27", "Boks: Gala w Los Angeles – podsumowanie",
+            "Every Goal – Inter Women 25/26")) {
+            assertFalse(title, sport(title, "Sport", channel = "Sport 1"))
+        }
+        assertTrue(sport("UFC Reloaded", "Sport", channel = "Sport 1"))
+    }
+
+    @Test
     fun aLeagueInTheTitleCountsOnSportsChannelsOnly() {
         assertTrue(sport("Formula 1: Qualifying", channel = "Sky Sports F1"))
         assertTrue(sport("NFL RedZone", channel = "DAZN 1"))

@@ -148,6 +148,27 @@ class SportsArtworkTest {
         assertTrue(SportsArtwork.reusableFootballTeams(conflict)["soccer/uefa.europa"].orEmpty().none { it.id == "vil" })
     }
 
+    @Test fun reportExamplesResolveSpecificCompetitionsWithoutCrossSportGuessing() {
+        assertEquals("soccer/aut.1", SportsArtwork.league("Fußball: Österreich, Admiral Bundesliga – TSV Egger Glas Hartberg – Grazer AK 1902, 15. Runde", null))
+        assertEquals("soccer/ned.1", SportsArtwork.league("Футбол. Эредивизи. 14 тур. Фейеноорд – Аякс", null))
+        assertEquals("soccer/sco.1", SportsArtwork.league("Футбол. Шотландская Премьер-Лига. 26 с-н/27. Данди – Селтик", null))
+        assertEquals("soccer/eng.2", SportsArtwork.league("Футбол. Англия. Чемпионшип. Престон Норт Энд – Норвич Сити", null))
+        assertEquals(Leagues.VTB, SportsArtwork.league("Баскетбол. Единая Лига. Автодор – Зенит", null))
+        assertEquals("soccer/afc.champions", SportsArtwork.league("Футбол. АФК Лига Чемпионов Элита. Эстеглал – Нефтчи", null))
+        assertNull(SportsArtwork.league("Eisbären Berlin – HC Dynamo Pardubice. Hokej: Liga Mistrzów", null))
+        assertNull(SportsArtwork.league("Волейбол. Чемпионат Италии А1. Веро Воллей – Кьери", null))
+        assertNull(SportsArtwork.league("2025 STIHL Timbersports: Men's Canadian Championship – Hot Saw", null))
+        assertTrue(SportsArtwork.individualOrOtherSport("Formula 1: Abu Dhabi Grand Prix"))
+        assertTrue(SportsArtwork.individualOrOtherSport("UFC Fight Night"))
+        assertFalse(SportsArtwork.individualOrOtherSport("Футбол. Первая лига. КАМАЗ – Енисей"))
+        val teams = listOf(
+            Side("mia", "Miami Heat", "Heat", emptyList(), null, false, "https://example.test/m.png"),
+            Side("ind", "Indiana Pacers", "Pacers", emptyList(), null, false, "https://example.test/i.png"))
+        val art = SportsArtwork.guide("Live NBA Basketball (Miami @ Indiana 07.12), 90min.", "basketball/nba", teams)
+        assertEquals("mia", art?.first?.id)
+        assertEquals("ind", art?.second?.id)
+    }
+
     @Test fun vhlDatedRepeatsUseCrestsWithoutMatchingBandy() {
         fun team(id: String, name: String) = Side(id, name, name, emptyList(), null, false, "https://example.test/$id.png")
         val games = listOf(

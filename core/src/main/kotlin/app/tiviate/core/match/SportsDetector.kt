@@ -41,6 +41,11 @@ object SportsDetector {
         "recap", "season review", "match review", "goals of the week",
         "review show", "magazine", "match preview", "matchday preview", "preview show",
         "предматчевый обзор", "спортивный журнал",
+        "magazin", "sport magazin", "podsumowanie", "zostrihy", "zostrih",
+        "sintesi", "every goal", "goals of the season", "nba action",
+        "nfl monday night countdown", "nfl gameday final", "punkt für punkt mit",
+        "the rebuild inside the montreal canadiens", "brothers of the world",
+        "off the pitch", "player zone u23", "uno di noi", "das herz des deutschen fußballs",
         "zusammenfassung", "zusammenfassungen", "sportmagazin", "fußball podcast",
         "souhrn", "sestřih", "sestřihy", "skróty", "skrót", "magazyn ligowy",
         "rezumat", "rezumate", "resumen", "resúmenes", "résumé", "résumés",
@@ -48,7 +53,8 @@ object SportsDetector {
         "özet", "maç özetleri",
     )
     private val BANDY = words("хоккей с мячом", "бенди", "bandy", "bandyhockey", "russischer hockey")
-    fun isNonMatchProgramme(title: String): Boolean = NON_MATCH.foundIn(fold(title))
+    private val SERIES_PREFIX = Regex("(?iu)^\\s*[тд]/с\\s")
+    fun isNonMatchProgramme(title: String): Boolean = SERIES_PREFIX.containsMatchIn(title) || NON_MATCH.foundIn(fold(title))
     fun isBandy(title: String): Boolean = BANDY.foundIn(fold(title))
 
     private val VERSUS = Regex("""\S\s+(?:vs?\.?|@|at|x|против)\s+\S""", RegexOption.IGNORE_CASE)
@@ -71,7 +77,7 @@ object SportsDetector {
 
     fun verdict(title: String, categories: List<String>): Verdict {
         val words = fold(title)
-        if (FILLERS.foundIn(words) || NON_MATCH.foundIn(words)) return Verdict.NO
+        if (FILLERS.foundIn(words) || NON_MATCH.foundIn(words) || SERIES_PREFIX.containsMatchIn(title)) return Verdict.NO
         val folded = categories.map(::fold)
         if (folded.any(::saysFilm)) return Verdict.NO
         if (folded.any(::namesSport)) return Verdict.YES
