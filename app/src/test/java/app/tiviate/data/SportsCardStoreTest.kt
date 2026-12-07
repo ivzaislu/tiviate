@@ -34,12 +34,14 @@ class SportsCardStoreTest {
     @Test fun readyCardRestoresWithoutProgrammeQueryAndNeverStoresPlaybackSecrets() = runBlocking {
         val store = SportsCardStore(folder.root) { now }
         val expected = page()
-        store.write(scope, "TODAY", expected)
-        val file = folder.root.resolve("cards-v1/today.json")
+        store.write(scope, "20261129", expected)
+        val file = folder.root.resolve("cards-v2/20261129.json")
         assertTrue(file.exists())
+        assertTrue(store.hasCurrentPage(scope, "20261129"))
+        assertFalse(store.hasCurrentPage(scope.copy(stamp = "other"), "20261129"))
         assertFalse(file.readText().contains("secret-token"))
         assertFalse(file.readText().contains("secret-archive"))
-        val restored = store.read(scope, "TODAY") { ids ->
+        val restored = store.read(scope, "20261129") { ids ->
             assertEquals(listOf(1L, 2L), ids)
             listOf(channel(1), channel(2)).associateBy { it.id }
         }
@@ -48,19 +50,44 @@ class SportsCardStoreTest {
 
     @Test fun hiddenAndReusedSourcesAreRemovedButOtherVisibleSourcesRemain() = runBlocking {
         val store = SportsCardStore(folder.root) { now }
-        store.write(scope, "TODAY", page())
-        val restored = store.read(scope, "TODAY") { mapOf(1L to channel(1), 2L to channel(2, "replacement")) }!!
+        store.write(scope, "20261129", page())
+        val restored = store.read(scope, "20261129") { mapOf(1L to channel(1), 2L to channel(2, "replacement")) }!!
         assertEquals(listOf(1L), restored.events.single().channels.map { it.id })
-        assertTrue(store.read(scope, "TODAY") { emptyMap() }!!.events.isEmpty())
-        assertNull(store.read(scope.copy(stamp = "new-guide"), "TODAY") { error("must not resolve stale scope") })
-        assertNull(store.read(scope.copy(date = "20261130"), "TODAY") { error("must not resolve stale day") })
+        assertTrue(store.read(scope, "20261129") { emptyMap() }!!.events.isEmpty())
+        assertNull(store.read(scope.copy(stamp = "new-guide"), "20261129") { error("must not resolve stale scope") })
+        assertTrue(store.read(scope.copy(stamp = "new-guide"), "20261129", publicFallback = true) { error("old guide must not resolve channels") }!!.events.isEmpty())
+        assertEquals(restored, store.read(scope.copy(date = "20261130"), "20261129") { mapOf(1L to channel(1), 2L to channel(2, "replacement")) })
+        assertNull(store.read(scope, "20261130") { error("must not resolve absent day") })
         val other = scope.copy(key = scope.key.copy(profile = 2))
-        assertNull(store.read(other, "TODAY") { error("must not resolve another profile") })
+        assertNull(store.read(other, "20261129") { error("must not resolve another profile") })
+    }
+
+    @Test fun retentionRemovesDatesOutsideConfiguredWindow() = runBlocking {
+        val store = SportsCardStore(folder.root) { now }
+        val limited = scope.copy(key = scope.key.copy(pastDays = 1, futureDays = 1))
+        store.write(limited, "20261127", page())
+        store.write(limited, "20261129", page())
+        store.write(limited, "20261201", page())
+        store.prune(limited)
+        assertFalse(folder.root.resolve("cards-v2/20261127.json").exists())
+        assertFalse(folder.root.resolve("cards-v2/20261201.json").exists())
+        assertTrue(folder.root.resolve("cards-v2/20261129.json").exists())
+    }
+
+    @Test fun calendarRespectsMonthBoundaryAndDst() {
+        assertEquals("20261201", SportsCalendar.day("20261129", 2))
+        assertEquals("20261130", SportsCalendar.day("20261201", -1))
+        assertEquals(listOf(0, -1, 1, 2, 3), SportsCalendar.offsets(1, 3))
+        val zone = java.util.TimeZone.getTimeZone("Europe/Berlin")
+        val noon = java.util.Calendar.getInstance(zone).apply {
+            clear(); set(2026, java.util.Calendar.MARCH, 29, 12, 0)
+        }.timeInMillis
+        assertEquals(23 * 3_600_000L, SportsCalendar.start(noon, 1, zone) - SportsCalendar.start(noon, 0, zone))
     }
 
     @Test fun expiredGuideCardsAreNotRestoredAsLive() = runBlocking {
         val store = SportsCardStore(folder.root) { now + 120_000 }
-        store.write(scope, "TODAY", page())
-        assertTrue(store.read(scope, "TODAY") { listOf(channel(1), channel(2)).associateBy { it.id } }!!.events.isEmpty())
+        store.write(scope, "20261129", page())
+        assertTrue(store.read(scope, "20261129") { listOf(channel(1), channel(2)).associateBy { it.id } }!!.events.isEmpty())
     }
 }

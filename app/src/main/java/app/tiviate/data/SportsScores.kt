@@ -118,11 +118,16 @@ class SportsScores(
 
     /** The board for [day], or null while scores are off (then nothing is asked). Without [playlistId] no channels are looked up. */
     suspend fun board(playlistId: Long?, day: SportsDay, progressive: Boolean = false,
-        priority: List<String> = emptyList(), cachedOnly: Boolean = false, open: Boolean = true): SportsBoard? = withContext(Dispatchers.IO) {
+        priority: List<String> = emptyList(), cachedOnly: Boolean = false, open: Boolean = true): SportsBoard? =
+        boardForOffset(playlistId, day.offset, progressive, priority, cachedOnly, open, catalogueOnly = false)
+
+    internal suspend fun boardForOffset(playlistId: Long?, day: Int, progressive: Boolean = true,
+        priority: List<String> = emptyList(), cachedOnly: Boolean = false, open: Boolean = true,
+        catalogueOnly: Boolean = true): SportsBoard? = withContext(Dispatchers.IO) {
         val s = settings.settings.first()
         if (!s.sportsScores) return@withContext null
-        if (cachedOnly) build(s, playlistId, day, progressive, priority, true, open)
-        else lock.withLock { build(s, playlistId, day, progressive, priority, false, open) }
+        if (cachedOnly) build(s, playlistId, day, progressive, priority, true, open, catalogueOnly)
+        else lock.withLock { build(s, playlistId, day, progressive, priority, false, open, catalogueOnly) }
     }
 
     /** Opt-in artwork is separate from scores: no channel names, titles or playlists leave the device.
@@ -175,7 +180,7 @@ class SportsScores(
                 (it !in setOf(Leagues.KHL, Leagues.RPL) || it in picked)
         }.take(64)
         val now = clock()
-        val from = now - SPORTS_WEEK
+        val from = SportsCalendar.start(now, -s.sportsPastDays.coerceIn(1, 14))
         val dates = EspnDays.covering(from, now).reversed()
         if (s.sportsMatchTv && !cachedOnly && ids.any(MatchTvJson::supports))
             matchTv.refresh(dates, maxRequests = 2, open = open)
@@ -264,7 +269,7 @@ class SportsScores(
         return following
     }
 
-    private suspend fun build(s: AppSettings, playlistId: Long?, day: SportsDay, progressive: Boolean, priority: List<String>, cachedOnly: Boolean, open: Boolean): SportsBoard {
+    private suspend fun build(s: AppSettings, playlistId: Long?, day: Int, progressive: Boolean, priority: List<String>, cachedOnly: Boolean, open: Boolean, catalogueOnly: Boolean): SportsBoard {
         val started = android.os.SystemClock.elapsedRealtime()
         val now = clock()
         val tz = zone()
@@ -279,14 +284,15 @@ class SportsScores(
             add(Calendar.DAY_OF_MONTH, days)
             timeInMillis
         }
-        val dayDates = EspnDays.covering(midnight(day.offset), midnight(day.offset + 1))
-        val allDates = EspnDays.covering(midnight(-1), midnight(2)) // My teams: yesterday to tomorrow
+        val dayDates = EspnDays.covering(midnight(day), midnight(day + 1))
+        val allDates = if (day in -1..1) EspnDays.covering(midnight(-1), midnight(2)) else dayDates
         val followLeagues = followLeagues(follows)
         val keys = (picked.flatMap { l -> dayDates.map { "${l.id}|$it" } } + followLeagues.flatMap { l -> allDates.map { "$l|$it" } })
             .distinct().filter { s.sportsMatchTv || !Leagues.matchTvOnly(it.substringBefore('|')) }
         val matchKeys = if (s.sportsMatchTv) keys.filter { MatchTvJson.supports(it.substringBefore('|')) } else emptyList()
         if (!cachedOnly && matchKeys.isNotEmpty()) {
-            val mainDate = EspnDays.covering(now + day.offset * 24 * HOUR, now + day.offset * 24 * HOUR + 1).first()
+            val center = midnight(day) + (midnight(day + 1) - midnight(day)) / 2
+            val mainDate = EspnDays.covering(center, center + 1).first()
             val requested = (listOf(mainDate).filter { it in dayDates } + dayDates + allDates.filter { follows.isNotEmpty() }).distinct()
             // A local TV day can straddle two Eastern days and three Moscow dates. Prioritize its main date.
             matchTv.refresh(requested, maxRequests = 3, open = open)
@@ -331,10 +337,10 @@ class SportsScores(
             (!progressive && !cachedOnly && originalKeys.any { fetched[it] == null })
 
         val local = SimpleDateFormat("yyyyMMdd", Locale.US).apply { timeZone = tz }
-        val days = SportsDay.entries.associateWith { local.format(Date(midnight(it.offset))) }
+        val days = (-14..14).associateWith { local.format(Date(midnight(it))) }
         // A game with no set time, or a tournament, is dated midnight in New York: its day is that date wherever the viewer is.
         fun dayOf(g: Game) = if (g.timeValid && !g.allDay) local.format(Date(g.startMs)) else EspnDays.covering(g.startMs, g.startMs + 1).first()
-        fun on(g: Game, d: SportsDay) = dayOf(g) == days[d] || (d == SportsDay.TODAY && g.state == GameState.LIVE)
+        fun on(g: Game, d: Int) = dayOf(g) == days[d] || (d == 0 && g.state == GameState.LIVE)
         // A Test or a race weekend comes back for every date it spans: once, as last told.
         fun games(league: String, dates: List<String>) =
             dates.sortedByDescending { date -> fetched["$league|$date"]?.atMs ?: 0L }.flatMap { date ->
@@ -351,16 +357,21 @@ class SportsScores(
         }.mapNotNullTo(LinkedHashSet()) { it.id }
         val mine = if (follows.isEmpty()) emptyList() else (picked.map { it.id } + followLeagues).distinct()
             .flatMap { games(it, allDates) }.distinctBy { it.id }
-            .filter { g -> followedIn(g).isNotEmpty() && SportsDay.entries.any { on(g, it) } }
+            .filter { g -> followedIn(g).isNotEmpty() && (if (day in -1..1) (-1..1).any { on(g, it) } else on(g, day)) }
             .sortedWith(ORDER)
         val rows = picked.mapNotNull { l -> games(l.id, dayDates).filter { on(it, day) }.sortedWith(ORDER).takeIf { it.isNotEmpty() }?.let { l to it } }
             .sortedBy { (_, games) -> games.none { it.state == GameState.LIVE } }
 
-        val toMatch = (mine + rows.flatMap { it.second }).distinctBy { it.id }.filter { matchable(it, now) }
+        val horizon = SportsCalendar.start(now, s.sportsFutureDays.coerceIn(1, 14) + 1, tz)
+        val toMatch = (mine + rows.flatMap { it.second }).distinctBy { it.id }.filter {
+            if (catalogueOnly) it.timeValid && (it.state == GameState.LIVE ||
+                it.state == GameState.PRE && it.startMs >= now - 2 * MIN && it.startMs < horizon)
+            else matchable(it, now)
+        }
         val channels = if (cachedOnly) emptyMap() else playlistId?.let {
             // In broad mode, match against the already prepared EPG catalogue first; do not launch
             // hundreds of new SQL guide searches in a single board refresh.
-            if (bulk) matchCatalogue(it, toMatch, now, s.sportsBestQuality)
+            if (bulk || catalogueOnly) matchCatalogue(it, toMatch, now, s.sportsBestQuality)
             else match(it, toMatch, now, s.sportsBestQuality)
         }.orEmpty()
         fun card(g: Game) = BoardGame(g, league(g), channels[g.id].orEmpty(), followedIn(g), local.parse(dayOf(g))!!.time + 12 * HOUR)
@@ -375,15 +386,34 @@ class SportsScores(
     }
 
     @Volatile internal var catalogueSnapshot: SportsCatalogSnapshot? = null
+    private data class CatalogueMatchKey(val id: String, val league: String, val start: Long, val state: GameState,
+        val title: String, val home: List<String>, val away: List<String>, val quality: Boolean, val minute: Long)
+    private val catalogueMatches = LinkedHashMap<CatalogueMatchKey, List<GameChannel>>(128, .75f, true)
+    private var indexedCatalogue: SportsCatalogSnapshot? = null
+    private var indexedGuide: Map<String?, List<SportsGame>> = emptyMap()
+    private var indexedUnknown: Map<Long, List<SportsGame>> = emptyMap()
     private suspend fun matchCatalogue(pid: Long, games: List<Game>, now: Long, bestQuality: Boolean): Map<String, List<GameChannel>> {
         val s = settings.settings.first()
         val snapshot = catalogueSnapshot?.takeIf { it.playlistId == pid && it.profileId == s.activeProfileId } ?: return emptyMap()
-        val guide = snapshot.games.filter { it.programme.stopMs > now && it.programme.startMs < now + 48 * HOUR }
-        val byLeague = guide.groupBy { it.leagueId }
-        val unknown = byLeague[null].orEmpty()
+        if (indexedCatalogue !== snapshot) {
+            indexedCatalogue = snapshot
+            catalogueMatches.clear()
+            indexedGuide = snapshot.games.groupBy { it.leagueId }
+            indexedUnknown = indexedGuide[null].orEmpty().groupBy { it.programme.startMs / HOUR }
+        }
+        val byLeague = indexedGuide
         val out = LinkedHashMap<String, List<GameChannel>>()
-        val unknownHours = unknown.groupBy { it.programme.startMs / HOUR }
+        val unknownHours = indexedUnknown
         for (g in games) {
+            val key = CatalogueMatchKey(g.id, g.league, g.startMs, g.state, g.title,
+                g.home?.let { listOf(it.name, it.short) + it.names }.orEmpty(),
+                g.away?.let { listOf(it.name, it.short) + it.names }.orEmpty(),
+                bestQuality, if (g.state == GameState.LIVE) now / MIN else 0L)
+            val cached = catalogueMatches[key]
+            if (cached != null) {
+                if (cached.isNotEmpty()) out[g.id] = cached
+                continue
+            }
             val l = league(g)
             val fromHour = (if (g.state == GameState.LIVE) now - 12 * HOUR else g.startMs - 120 * MIN) / HOUR
             val toHour = (if (g.state == GameState.LIVE) now else g.startMs + l.lateMin * MIN) / HOUR
@@ -397,6 +427,8 @@ class SportsScores(
                 GameMatcher.programme(g, l, p.title, p.subtitle)?.let { seen -> item.channels.map { GameChannel(it, seen, p) } }
             }.flatten().distinctBy { it.channel.id }.sortedWith(compareBy(
                 { it.seen != Seen.SURE }, { if (bestQuality) -QualityTag.rank(it.channel.name) else 0 }, { it.channel.sortIndex })).take(12).toList()
+            catalogueMatches[key] = hits
+            while (catalogueMatches.size > 2_500) catalogueMatches.remove(catalogueMatches.keys.first())
             if (hits.isNotEmpty()) out[g.id] = hits
         }
         return out
@@ -428,7 +460,8 @@ class SportsScores(
         lock.withLock {
             val now = clock()
             val today = EspnDays.covering(now, now + 1).first()
-            val dates = EspnDays.covering(now - SPORTS_WEEK, now + SPORTS_WEEK).distinct()
+            val dates = EspnDays.covering(SportsCalendar.start(now, -s.sportsPastDays.coerceIn(1, 14)),
+                SportsCalendar.start(now, s.sportsFutureDays.coerceIn(1, 14) + 1)).distinct()
             val near = EspnDays.covering(now - 86_400_000L, now + 2 * 86_400_000L).toSet()
             val orderedDates = listOf(today) + dates.filter { it in near && it != today }.sortedDescending() +
                 dates.filter { it !in near }.sortedBy { kotlin.math.abs(dates.indexOf(it) - dates.indexOf(today)) }
@@ -494,7 +527,7 @@ class SportsScores(
             }.awaitAll()
         }
         // A long-running process must not retain old seasons or an unbounded number of scoreboards.
-        val floor = EspnDays.covering(now - 8 * 24 * HOUR, now).first()
+        val floor = EspnDays.covering(now - 15 * 24 * HOUR, now).first()
         fetched.keys.removeAll { it.substringAfter('|') < floor }
         diskChecked.removeAll { it.substringAfter('|') < floor }
         // Keep RAM bounded even with every competition selected. Empty responses cost only a small entry.

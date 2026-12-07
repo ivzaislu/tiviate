@@ -9,13 +9,13 @@ import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
-/** Activity-scoped producer of materialized cards. The screen only consumes these pages.
- * SQL, network, artwork matching and persistence all run off the main thread.
+/**
+ * Activity-scoped producer of materialized cards. Only the current three days, archive and
+ * the selected distant date are resident. Selecting a date only reads an already materialized page.
  */
 internal class SportsCardsRepository(
     private val db: TiviateDatabase, private val settings: SettingsStore,
@@ -23,18 +23,28 @@ internal class SportsCardsRepository(
     root: File, private val syncBusy: () -> Boolean, private val context: Context,
 ) {
     private val store = SportsCardStore(root)
+    private val diskLock = Mutex()
     private val mutable = MutableStateFlow<SportsCardsState?>(null)
     val state: StateFlow<SportsCardsState?> = mutable.asStateFlow()
+    private val selected = MutableStateFlow(0)
     private var job: Job? = null
+    private var loader: Job? = null
     private val prefetched = LinkedHashSet<String>()
 
-    private fun date() = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+    fun selectDay(offset: Int) { selected.value = offset.coerceIn(-14, 14) }
+    private fun date() = SportsCalendar.date(System.currentTimeMillis())
+    private fun resident(scope: SportsCardsState): Set<String> =
+        setOf(SportsCalendar.ARCHIVE, SportsCalendar.day(scope.date, -1), scope.date,
+            SportsCalendar.day(scope.date, 1),
+            SportsCalendar.day(scope.date, selected.value.coerceIn(-scope.key.pastDays, scope.key.futureDays)))
+    private fun same(a: SportsCardsState?, b: SportsCardsState) =
+        a != null && a.key == b.key && a.stamp == b.stamp && a.date == b.date
+
     fun start(scope: CoroutineScope) {
         if (job?.isActive == true) return
         job = scope.launch(Dispatchers.IO) {
             val keys = settings.settings.map { SportsCardKey.of(it) }.distinctUntilChanged()
-            // Invalidate before any new work on visibility/profile changes. Even restored channel IDs
-            // are re-resolved through the same VISIBLE DAO used by the sports catalogue.
+            // Invalidate immediately on channel/group/profile changes; all restored sources are checked again.
             val changes = db.invalidationTracker.createFlow("channel", "group_pref", "kids_group", "playlist")
                 .onEach { mutable.value = null }
             combine(keys, catalog.state, changes) { key, snap, _ -> key to snap }.collectLatest { (key, snap) ->
@@ -49,130 +59,237 @@ internal class SportsCardsRepository(
                 }
             }
         }
+        loader = scope.launch(Dispatchers.IO) {
+            combine(mutable.map { it?.copy(pages = emptyMap()) }.distinctUntilChanged(), selected) { key, offset ->
+                key to offset
+            }.collectLatest { (key, offset) ->
+                if (key == null) return@collectLatest
+                mutable.update { current ->
+                    if (same(current, key)) current!!.copy(pages = current.pages.filterKeys { it in resident(key) }) else current
+                }
+                val page = SportsCalendar.day(key.date, offset.coerceIn(-key.key.pastDays, key.key.futureDays))
+                if (mutable.value?.pages?.containsKey(page) == true || catalog.state.value?.complete != true) return@collectLatest
+                restore(key, page)
+            }
+        }
     }
-    fun stop() { job?.cancel(); job = null; mutable.value = null }
+    fun stop() { job?.cancel(); loader?.cancel(); job = null; loader = null; mutable.value = null }
 
     private suspend fun visible(pid: Long, ids: List<Long>): Map<Long, ChannelEntity> {
         if (db.playlists().get(pid)?.enabled != true) return emptyMap()
         return ids.distinct().chunked(800).flatMap { db.channels().sportsChannels(pid, it) }.associateBy { it.id }
     }
+    private suspend fun current(scope: SportsCardsState): Boolean =
+        SportsCardKey.of(settings.settings.first()) == scope.key &&
+            catalog.state.value?.stamp == scope.stamp && date() == scope.date &&
+            same(mutable.value, scope)
+
+    private suspend fun read(scope: SportsCardsState, page: String, publicFallback: Boolean = false): PreparedSportsPage? {
+        val pid = scope.key.playlist ?: return null
+        return diskLock.withLock { store.read(scope, page, publicFallback) { ids -> visible(pid, ids) } }
+    }
+    private suspend fun restore(scope: SportsCardsState, page: String): Boolean {
+        val restored = read(scope, page) ?: return false
+        currentCoroutineContext().ensureActive()
+        if (!current(scope)) return false
+        mutable.update { state ->
+            if (same(state, scope) && page in resident(scope) && page !in state!!.pages)
+                state.copy(pages = state.pages + (page to restored)) else state
+        }
+        return true
+    }
 
     private suspend fun publish(scope: SportsCardsState, page: String, data: PreparedSportsPage,
-        complete: Boolean) {
+        complete: Boolean, previous: PreparedSportsPage? = null) {
         val pid = scope.key.playlist ?: return
         if (db.playlists().get(pid)?.enabled != true) { mutable.value = null; return }
         val allowed = visible(pid, data.events.flatMap { it.channels }.map { it.id })
         val now = System.currentTimeMillis()
-        val currentEvents = data.events.mapNotNull { it.visibleSources(allowed, now, scope.key.catchupGuess) }
-        val safe = data.copy(events = currentEvents)
+        val safe = data.copy(events = data.events.mapNotNull {
+            it.visibleSources(allowed, now, scope.key.catchupGuess, scope.key.pastDays)
+        })
         currentCoroutineContext().ensureActive()
-        val latest = settings.settings.first()
-        if (SportsCardKey.of(latest) != scope.key || catalog.state.value?.stamp != scope.stamp || date() != scope.date) return
-        val current = mutable.value?.takeIf { it.key == scope.key && it.stamp == scope.stamp && it.date == scope.date } ?: scope
-        if (current.pages[page] != safe) {
-            mutable.value = current.copy(pages = current.pages + (page to safe))
-            if (complete) store.write(scope, page, safe)
+        if (!current(scope)) return
+        val old = mutable.value?.pages?.get(page) ?: previous
+        mutable.update { state ->
+            if (same(state, scope) && page in resident(scope))
+                state!!.copy(pages = state.pages.filterKeys { it in resident(scope) } + (page to safe))
+            else state
         }
+        if (complete) diskLock.withLock {
+            if (current(scope) && (old != safe || !store.hasCurrentPage(scope, page))) {
+                store.write(scope, page, safe)
+                store.prune(scope)
+            }
+        }
+    }
+
+    /** Old EPG generations may contribute only public results; never guide titles or old playback links. */
+    private fun retainPublic(data: PreparedSportsPage, old: PreparedSportsPage?, now: Long): PreparedSportsPage {
+        val keys = data.events.mapTo(HashSet()) { it.key }
+        val retained = old?.events.orEmpty().filter {
+            it.board != null && it.key !in keys && (it.state == app.tiviate.core.sports.GameState.POST ||
+                it.state == app.tiviate.core.sports.GameState.PRE && (!it.timeValid || it.startMs >= now))
+        }.map { it.copy(board = it.board!!.copy(channels = emptyList())) }
+        return data.copy(events = data.events + retained)
     }
 
     private suspend fun produce(key: SportsCardKey, snapshot: SportsCatalogSnapshot) {
         val pid = snapshot.playlistId
         if (db.playlists().get(pid)?.enabled != true) { mutable.value = null; return }
-        val builder = SportsCardBuilder()
+        var builder = SportsCardBuilder()
+        // One grouping for this EPG generation, not one full guide scan per day.
+        val byDate = withContext(Dispatchers.Default) {
+            val format = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
+            snapshot.games.groupBy { format.format(java.util.Date(it.programme.startMs)) }
+        }
+        fun dayGuide(now: Long, scope: SportsCardsState, offset: Int, s: AppSettings): SportsNow {
+            val day = SportsCalendar.day(scope.date, offset)
+            val rows = byDate[day].orEmpty()
+            val live = if (offset == 0) rows + byDate[SportsCalendar.day(scope.date, -1)].orEmpty()
+                else emptyList()
+            return SportsNow(
+                live.filter { it.programme.startMs <= now && it.programme.stopMs > now }.sortedBy { it.programme.startMs },
+                rows.filter { it.programme.startMs > now }.sortedBy { it.programme.startMs },
+                rows.asSequence().filter { it.programme.stopMs <= now }.mapNotNull { g ->
+                    val p = g.programme
+                    val channels = g.channels.filter { sportsArchiveAvailable(it, p.startMs, p.stopMs, now,
+                        s.catchupGuess, key.pastDays) }
+                    if (channels.isEmpty()) null else g.copy(channels = channels)
+                }.sortedByDescending { it.programme.startMs }.toList(),
+            )
+        }
         var scope = SportsCardsState(key, snapshot.stamp, date())
-        val dayOrder = listOf(SportsDay.TODAY, SportsDay.YESTERDAY, SportsDay.TODAY, SportsDay.TOMORROW)
+        val offsets = SportsCalendar.offsets(key.pastDays, key.futureDays)
+        // Every second pass is today; all other dates rotate fairly. No navigation-triggered HTTP burst.
+        val dayOrder = offsets.filter { it != 0 }.flatMap { listOf(0, it) }
         var turn = 0
-        val boards = HashMap<SportsDay, SportsBoard?>()
         var directory = emptyMap<String, LeagueArtwork>()
         var history = emptyMap<String, List<Game>>()
         var initial = true
+        var pendingToday = false
+        val initialized = HashSet<String>()
         while (currentCoroutineContext().isActive) {
             val s = settings.settings.first()
             if (SportsCardKey.of(s) != key || catalog.state.value?.stamp != scope.stamp) return
             if (scope.date != date()) {
                 scope = SportsCardsState(key, snapshot.stamp, date())
                 mutable.value = null
-                boards.clear(); directory = emptyMap(); history = emptyMap()
-                initial = true
+                builder = SportsCardBuilder()
+                initialized.clear(); turn = 0; initial = true
             }
             if (initial) {
-                val retained = mutable.value?.takeIf { it.key == key && it.stamp == scope.stamp && it.date == scope.date }
+                val retained = mutable.value?.takeIf { same(it, scope) }
                 mutable.value = retained ?: scope
-                if (snapshot.complete && retained == null) {
-                    for (page in listOf("TODAY", "ARCHIVE", "YESTERDAY", "TOMORROW")) {
-                        val restored = store.read(scope, page) { ids -> visible(pid, ids) } ?: continue
-                        currentCoroutineContext().ensureActive()
-                        val current = mutable.value ?: scope
-                        mutable.value = current.copy(pages = current.pages + (page to restored))
+                if (snapshot.complete) {
+                    diskLock.withLock { store.prune(scope) }
+                    for (page in listOf(scope.date, SportsCalendar.ARCHIVE,
+                        SportsCalendar.day(scope.date, -1), SportsCalendar.day(scope.date, 1))) {
+                        if (restore(scope, page)) initialized += page
                     }
                 }
-                val guide = withContext(Dispatchers.Default) { snapshot.at(System.currentTimeMillis(), s.catchupGuess) }
-                // First installation has no prepared file: publish EPG cards immediately, without awaiting any API.
-                for (day in SportsDay.entries.sortedBy { if (it == SportsDay.TODAY) 0 else 1 }) {
-                    if (mutable.value?.pages?.containsKey(day.name) != true) {
-                        val data = withContext(Dispatchers.Default) {
-                            builder.build(s, day, false, guide, null, emptyMap(), emptyMap(), s.sportsScores, false)
-                        }
-                        publish(scope, day.name, data, snapshot.complete && !s.sportsScores)
-                    }
-                }
-                if (mutable.value?.pages?.containsKey("ARCHIVE") != true) {
+                val now = System.currentTimeMillis()
+                // Prioritize EPG cards immediately. Distant date pages are filled in the background below.
+                for (offset in listOf(0, -1, 1)) {
+                    val page = SportsCalendar.day(scope.date, offset)
+                    if (page in initialized) continue
                     val data = withContext(Dispatchers.Default) {
-                        builder.build(s, SportsDay.TODAY, true, guide, null, emptyMap(), emptyMap(), false, false)
+                        builder.build(s, offset, false, dayGuide(now, scope, offset, s), null,
+                            emptyMap(), emptyMap(), s.sportsScores, false)
                     }
-                    publish(scope, "ARCHIVE", data, snapshot.complete && !key.artwork)
+                    val saved = if (snapshot.complete && key.scores) read(scope, page, publicFallback = true) else null
+                    publish(scope, page, retainPublic(data, saved, now), snapshot.complete)
+                    initialized += page
                 }
-                // Seed the enrichment from the existing parsed disk caches once, not from the network.
+                if (SportsCalendar.ARCHIVE !in initialized) {
+                    val data = withContext(Dispatchers.Default) {
+                        builder.build(s, 0, true, snapshot.at(now, s.catchupGuess, key.pastDays), null,
+                            emptyMap(), emptyMap(), false, false)
+                    }
+                    publish(scope, SportsCalendar.ARCHIVE, data, snapshot.complete)
+                    initialized += SportsCalendar.ARCHIVE
+                }
+                if (!snapshot.complete) return // Wait for the next partial or complete EPG snapshot.
                 if (key.artwork && !syncBusy()) {
-                    val ids = (guide.onNow + guide.later + guide.archive).mapNotNull { it.leagueId }.distinct()
-                    val chosen = (listOf(Leagues.KHL, Leagues.RPL).filter { it in ids } + ids +
+                    val chosen = snapshot.games.mapNotNull { it.leagueId }.distinct()
+                    val ids = (listOf(Leagues.KHL, Leagues.RPL).filter { it in chosen } + chosen +
                         SportsScores.followed(s).map { it.league }).distinct().take(96)
-                    directory = scores.teamArtwork(chosen, cachedOnly = true, open = false)
-                    history = scores.guideHistory(chosen, cachedOnly = true, open = false)
+                    directory = scores.teamArtwork(ids, cachedOnly = true, open = false)
+                    history = scores.guideHistory(ids, cachedOnly = true, open = false)
+                }
+                // Prepare the remaining EPG day pages in bounded portions before slow API rotation.
+                // Valid persisted pages are reused, without constructing their cards again.
+                for (offset in offsets.filter { it !in -1..1 }) {
+                    while (syncBusy()) delay(1_000)
+                    val page = SportsCalendar.day(scope.date, offset)
+                    if (page !in resident(scope) && diskLock.withLock { store.hasCurrentPage(scope, page) }) {
+                        initialized += page
+                        continue
+                    }
+                    if (restore(scope, page)) { initialized += page; continue }
+                    val data = withContext(Dispatchers.Default) {
+                        builder.build(s, offset, false, dayGuide(now, scope, offset, s), null,
+                            directory, history, s.sportsScores, false)
+                    }
+                    val saved = if (key.scores) read(scope, page, publicFallback = true) else null
+                    publish(scope, page, retainPublic(data, saved, now), true)
+                    initialized += page
+                    delay(40)
                 }
                 initial = false
             }
             if (syncBusy()) { delay(2_000); continue }
-            val guide = withContext(Dispatchers.Default) { snapshot.at(System.currentTimeMillis(), s.catchupGuess) }
+            val now = System.currentTimeMillis()
             val day = dayOrder[turn++ % dayOrder.size]
+            val page = SportsCalendar.day(scope.date, day)
+            val guide = withContext(Dispatchers.Default) { dayGuide(now, scope, day, s) }
             val guideIds = (guide.onNow + guide.later + guide.archive).mapNotNull { it.leagueId }.distinct()
             val priority = (listOf(Leagues.KHL, Leagues.RPL).filter { it in guideIds } + guideIds).distinct()
             val open = catalog.screenOpen
             try {
-                if (key.scores) {
-                    // A single day per pass. The previous materialized page remains visible until ready.
-                    boards[day] = scores.board(pid, day, progressive = true, priority = priority, open = open)
-                }
-                val board = boards[day]
-                val data = withContext(Dispatchers.Default) {
+                val old = mutable.value?.pages?.get(page) ?: read(scope, page, publicFallback = key.scores)
+                val board = if (key.scores) scores.boardForOffset(pid, day, priority = priority, open = open)
+                    else null
+                if (day == 0) pendingToday = board?.pending == true
+                var data = withContext(Dispatchers.Default) {
                     builder.build(s, day, false, guide, board, directory, history,
                         board?.pending == true, board?.failed == true)
                 }
-                publish(scope, day.name, data, snapshot.complete)
+                // Keep known finished results and future fixtures through incomplete/failed refreshes.
+                // Do not keep old LIVE scores or old channel identities when a source cannot be checked.
+                if (board?.pending == true || board?.failed == true) {
+                    data = retainPublic(data, old, now)
+                }
+                publish(scope, page, data, true, old)
                 if (key.artwork && !syncBusy()) {
                     val ids = (priority + SportsScores.followed(s).map { it.league } +
                         board?.leagues.orEmpty().map { it.first.id }).distinct().take(96)
                     directory = (directory + scores.teamArtwork(ids, open = open)).entries.toList().takeLast(96).associate { it.toPair() }
-                    if (!syncBusy() && (day == SportsDay.TODAY || history.isEmpty())) history = scores.guideHistory(priority, open = open)
+                    if (!syncBusy() && (day == 0 || history.isEmpty())) {
+                        val historical = snapshot.games.mapNotNull { it.leagueId }.distinct().take(64)
+                        history = scores.guideHistory(historical, open = open)
+                    }
                     val decorated = withContext(Dispatchers.Default) {
                         builder.build(s, day, false, guide, board, directory, history,
                             board?.pending == true, board?.failed == true)
                     }
-                    publish(scope, day.name, decorated, snapshot.complete)
-                    prefetch(decorated)
+                    val fresh = decorated.events.mapTo(HashSet()) { it.key }
+                    val merged = decorated.copy(events = decorated.events + data.events.filter { it.key !in fresh })
+                    publish(scope, page, merged, true, data)
+                    if (page in resident(scope)) prefetch(merged)
                 }
-                if (day == SportsDay.TODAY) {
+                if (day == 0 && !syncBusy()) {
                     val archive = withContext(Dispatchers.Default) {
-                        builder.build(s, day, true, guide, null, directory, history, false, false)
+                        builder.build(s, 0, true, snapshot.at(System.currentTimeMillis(), s.catchupGuess, key.pastDays),
+                            null, directory, history, false, false)
                     }
-                    publish(scope, "ARCHIVE", archive, snapshot.complete)
-                    if (key.artwork && !syncBusy()) prefetch(archive)
+                    publish(scope, SportsCalendar.ARCHIVE, archive, true)
+                    if (key.artwork && open) prefetch(archive)
                 }
-                if (!open && !syncBusy() && turn % 2 == 0) scores.warmWindow(priority)
+                if (!open && !syncBusy() && turn % 4 == 0) scores.warmWindow(priority)
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { SportsDiagnostics.failure("cards", day.name, e) }
-            // No screen-open refresh burst; all production is bounded and independent of navigation.
-            delay(if (open && boards[day]?.pending == true) 5_000 else if (open) 15_000 else 30_000)
+            catch (e: Exception) { SportsDiagnostics.failure("cards", day.toString(), e) }
+            delay(if (open && pendingToday) 5_000 else if (open) 15_000 else 30_000)
         }
     }
 

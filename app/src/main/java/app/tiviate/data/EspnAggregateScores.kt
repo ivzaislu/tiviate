@@ -94,8 +94,8 @@ internal class EspnAggregateScores(private val http: OkHttpClient, private val c
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { failed[key] = now; SportsDiagnostics.failure("ESPN aggregate", "$sport/$date", e) }
             }
-            val floor = EspnDays.covering(now - SPORTS_WEEK - 86_400_000L, now).first()
-            val ceiling = EspnDays.covering(now, now + SPORTS_WEEK + 86_400_000L).last()
+            val floor = EspnDays.covering(now - 15 * 86_400_000L, now).first()
+            val ceiling = EspnDays.covering(now, now + 15 * 86_400_000L).last()
             fun valid(key: String) = key.startsWith(SportsEndpoints.espn + "|") && key.substringAfterLast('|') in floor..ceiling
             entries.keys.removeAll { !valid(it) }; failed.keys.removeAll { !valid(it) }; checked.removeAll { !valid(it) }
             val oldest = entries.entries.sortedBy { it.value.at }

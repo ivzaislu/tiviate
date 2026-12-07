@@ -327,6 +327,8 @@ data class AppSettings(
     /** The leagues picked (ids from [app.tiviate.core.sports.Leagues]); null = the device country's, empty = none. */
     val sportsLeagues: Set<String>? = null,
     val sportsAllLeagues: Boolean = false,
+    val sportsPastDays: Int = 7,
+    val sportsFutureDays: Int = 7,
     /** Followed teams, each "league␟teamId␟name" (␟ = \u001F). */
     val sportsTeams: Set<String> = emptySet(),
     /** A game's channels list 4K first, then FHD, HD, the untagged and SD, as their names say. */
@@ -557,6 +559,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[SPORTS_MATCH_TV] = next.sportsMatchTv
             p.setOrRemove(SPORTS_LEAGUES, next.sportsLeagues)
             p[SPORTS_ALL_LEAGUES] = next.sportsAllLeagues
+            p[SPORTS_PAST_DAYS] = next.sportsPastDays.coerceIn(1, 14)
+            p[SPORTS_FUTURE_DAYS] = next.sportsFutureDays.coerceIn(1, 14)
             p[SPORTS_TEAMS] = next.sportsTeams
             p[SPORTS_BEST_QUALITY] = next.sportsBestQuality
             p[SPORTS_HIDE_SCORES] = next.sportsHideScores.name
@@ -717,6 +721,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         sportsMatchTv = p[SPORTS_MATCH_TV] ?: false,
         sportsLeagues = p[SPORTS_LEAGUES],
         sportsAllLeagues = p[SPORTS_ALL_LEAGUES] ?: false,
+        sportsPastDays = (p[SPORTS_PAST_DAYS] ?: 7).coerceIn(1, 14),
+        sportsFutureDays = (p[SPORTS_FUTURE_DAYS] ?: 7).coerceIn(1, 14),
         sportsTeams = p[SPORTS_TEAMS] ?: emptySet(),
         sportsBestQuality = p[SPORTS_BEST_QUALITY] ?: true,
         sportsHideScores = enumOr(p[SPORTS_HIDE_SCORES], ScoreSpoilers.OFF),
@@ -879,6 +885,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val SPORTS_MATCH_TV = booleanPreferencesKey("sports_match_tv")
         private val SPORTS_LEAGUES = stringSetPreferencesKey("sports_leagues")
         private val SPORTS_ALL_LEAGUES = booleanPreferencesKey("sports_all_leagues")
+        private val SPORTS_PAST_DAYS = intPreferencesKey("sports_past_days")
+        private val SPORTS_FUTURE_DAYS = intPreferencesKey("sports_future_days")
         private val SPORTS_TEAMS = stringSetPreferencesKey("sports_teams")
         private val SPORTS_BEST_QUALITY = booleanPreferencesKey("sports_best_quality")
         private val SPORTS_HIDE_SCORES = stringPreferencesKey("sports_hide_scores")

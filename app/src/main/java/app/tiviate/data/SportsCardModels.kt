@@ -61,7 +61,7 @@ private fun guideSport(game: SportsGame): String {
 internal data class FavoriteTile(val team: FollowedTeam, val side: Side?) {
     val key: String get() = "${Leagues.family(team.league)}:${team.teamId}"
 }
-internal fun sportsEvents(board: SportsBoard?, guide: SportsNow?, day: SportsDay, archiveOnly: Boolean = false): List<EventTile> {
+internal fun sportsEvents(board: SportsBoard?, guide: SportsNow?, day: Int, archiveOnly: Boolean = false): List<EventTile> {
     val result = ArrayList<EventTile>()
     val seen = HashSet<String>()
     fun add(tile: EventTile) { if (seen.add(tile.key)) result += tile }
@@ -77,13 +77,17 @@ internal fun sportsEvents(board: SportsBoard?, guide: SportsNow?, day: SportsDay
     leagueGames.filter { it.game.state == GameState.LIVE }.forEach { add(boardTile(it, "Live now")) }
     leagueGames.filter { it.game.state == GameState.PRE }.sortedBy { it.game.startMs }.forEach { add(boardTile(it, "Upcoming games")) }
     leagueGames.filter { it.game.state == GameState.POST }.sortedByDescending { it.game.startMs }.forEach { add(boardTile(it, "Finished games")) }
-    if (day == SportsDay.TODAY) {
+    run {
         val represented = board?.seenProgrammes.orEmpty()
         guide?.onNow.orEmpty().filter { it.programme.id !in represented }.forEachIndexed { index, g ->
             add(EventTile("guide:${g.programme.id}", "Sports on now", guideSport(g), GameState.LIVE, guide = g, guideIndex = index))
         }
         guide?.later.orEmpty().filter { it.programme.id !in represented }.forEachIndexed { index, g ->
             add(EventTile("guide:${g.programme.id}", "Sports later today", guideSport(g), GameState.PRE, guide = g, guideIndex = index))
+        }
+        guide?.archive.orEmpty().forEachIndexed { index, g ->
+            add(EventTile("guide:${g.programme.id}", "Sports archive", guideSport(g), GameState.POST,
+                guide = g, guideIndex = index, archive = true))
         }
     }
     return result
@@ -102,12 +106,14 @@ internal data class SportsCardKey(
     val playlist: Long?, val profile: Long?, val scores: Boolean, val artwork: Boolean,
     val matchTv: Boolean, val allLeagues: Boolean, val leagues: List<String>?, val teams: List<String>,
     val bestQuality: Boolean, val catchupGuess: Boolean, val locale: String, val zone: String,
+    val pastDays: Int, val futureDays: Int,
 ) {
     companion object {
         fun of(s: AppSettings) = SportsCardKey(s.activePlaylistId, s.activeProfileId, s.sportsScores,
             s.sportsArtwork ?: s.sportsScores, s.sportsMatchTv, s.sportsAllLeagues,
             s.sportsLeagues?.sorted(), s.sportsTeams.sorted(), s.sportsBestQuality, s.catchupGuess,
-            java.util.Locale.getDefault().toLanguageTag(), java.util.TimeZone.getDefault().id)
+            java.util.Locale.getDefault().toLanguageTag(), java.util.TimeZone.getDefault().id,
+            s.sportsPastDays.coerceIn(1, 14), s.sportsFutureDays.coerceIn(1, 14))
     }
 }
 
@@ -115,17 +121,17 @@ internal data class SportsCardsState(
     val key: SportsCardKey, val stamp: String, val date: String,
     val pages: Map<String, PreparedSportsPage> = emptyMap(),
 ) {
-    fun page(day: SportsDay, archive: Boolean) = pages[if (archive) "ARCHIVE" else day.name]
+    fun page(day: Int, archive: Boolean) = pages[if (archive) SportsCalendar.ARCHIVE else SportsCalendar.day(date, day)]
 }
 
 /** A hidden/stale source must never survive restoration or publication of a card. API-only fixtures remain results. */
-internal fun EventTile.visibleSources(channels: Map<Long, ChannelEntity>, now: Long, guess: Boolean): EventTile? {
+internal fun EventTile.visibleSources(channels: Map<Long, ChannelEntity>, now: Long, guess: Boolean, pastDays: Int = 7): EventTile? {
     fun visible(c: ChannelEntity) = channels[c.id]?.takeIf { it.stableKey == c.stableKey }
     val g = guide
     if (g != null) {
         val p = g.programme
         val sources = g.channels.mapNotNull(::visible).filter {
-            !archive || sportsArchiveAvailable(it, p.startMs, p.stopMs, now, guess)
+            !archive || sportsArchiveAvailable(it, p.startMs, p.stopMs, now, guess, pastDays)
         }
         if (sources.isEmpty() || (!archive && p.stopMs <= now)) return null
         val status = if (archive) GameState.POST else if (p.startMs <= now) GameState.LIVE else GameState.PRE
@@ -140,14 +146,14 @@ internal class SportsCardBuilder {
     // Per-page memo: only cards affected by changed inputs are enriched again.
     private data class Memo(val input: EventTile, val art: LeagueArtwork?, val history: List<app.tiviate.core.sports.Game>,
         val enabled: Boolean, val matchTv: Boolean, val output: EventTile)
-    private val pages = HashMap<String, Map<String, Memo>>()
+    private val pages = LinkedHashMap<String, Map<String, Memo>>(8, .75f, true)
 
-    fun build(s: AppSettings, day: SportsDay, archive: Boolean, guide: SportsNow,
+    fun build(s: AppSettings, day: Int, archive: Boolean, guide: SportsNow,
         board: SportsBoard?, directory: Map<String, LeagueArtwork>,
         history: Map<String, List<app.tiviate.core.sports.Game>>, pending: Boolean, failed: Boolean): PreparedSportsPage {
         val artwork = s.sportsArtwork ?: s.sportsScores
         val raw = sportsEvents(board, guide, day, archive)
-        val page = if (archive) "ARCHIVE" else day.name
+        val page = if (archive) SportsCalendar.ARCHIVE else day.toString()
         val previous = pages[page].orEmpty()
         val updated = HashMap<String, Memo>()
         val matchers = HashMap<String, (String) -> GuideArtwork?>()
@@ -190,6 +196,7 @@ internal class SportsCardBuilder {
             result
         }
         pages[page] = updated
+        while (pages.size > 5) pages.remove(pages.keys.first())
         val favorites = if (!s.sportsScores) emptyList() else {
             val sides = cards.flatMap { event ->
                 val game = event.board?.game

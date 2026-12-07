@@ -53,11 +53,12 @@ internal class SportsFinder(private val db: TiviateDatabase, private val clock: 
      * Category discovery for ordinary channels uses the existing EPG index, not the whole database.
      */
     suspend fun catalogue(playlistId: Long, now: Long, stamps: List<app.tiviate.data.db.SportsChannelStamp>,
-        idle: suspend () -> Unit, publish: suspend (List<SportsGame>) -> Unit): List<SportsGame> = withContext(Dispatchers.Default) {
+        idle: suspend () -> Unit, publish: suspend (List<SportsGame>) -> Unit,
+        pastDays: Int = 7, futureDays: Int = 7): List<SportsGame> = withContext(Dispatchers.Default) {
         val first = quickOnAir(playlistId, now)
         if (first.isNotEmpty()) publish(first)
-        val floor = now - SPORTS_WEEK
-        val ceiling = now + SPORTS_WEEK
+        val floor = SportsCalendar.start(now, -pastDays.coerceIn(1, 14))
+        val ceiling = SportsCalendar.start(now, futureDays.coerceIn(1, 14) + 1)
         val byRef = stamps.filter { it.epgRef != null }.groupBy { requireNotNull(it.epgRef) }
         val sportsRefs = byRef.filterValues { rows -> rows.any { SportsDetector.isSportsChannel(it.name, it.groupName) } }.keys
         val ordinaryRefs = byRef.keys - sportsRefs
@@ -101,8 +102,8 @@ internal class SportsFinder(private val db: TiviateDatabase, private val clock: 
                 kotlinx.coroutines.delay(50)
             }
         }
-        val nearFrom = now - WINDOW_MS
-        val nearTo = now + WINDOW_MS
+        val nearFrom = maxOf(floor, now - WINDOW_MS)
+        val nearTo = minOf(ceiling, now + WINDOW_MS)
         scan(sportsRefs, true, nearFrom, nearTo)
         publish(out.values.toList())
         scan(sportsRefs, true, floor, nearFrom)

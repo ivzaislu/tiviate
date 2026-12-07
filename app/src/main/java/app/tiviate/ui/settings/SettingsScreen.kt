@@ -1184,6 +1184,13 @@ private fun SportsSection() {
     LaunchedEffect(follows) { shownTeams = (shownTeams + follows).distinct() }
     SectionColumn {
         Heading(t("Sports"))
+        ValueRow(t("Keep sports history"), "${settings.sportsPastDays} ${t("days")}", "setting_sports_past_days") {
+            update { it.copy(sportsPastDays = listOf(1, 3, 7, 14).after(it.sportsPastDays)) }
+        }
+        ValueRow(t("Sports calendar ahead"), "${settings.sportsFutureDays} ${t("days")}", "setting_sports_future_days") {
+            update { it.copy(sportsFutureDays = listOf(1, 3, 7, 14).after(it.sportsFutureDays)) }
+        }
+        Caption(t("Prepared cards are saved on this device. TV schedules and archive playback still depend on your guide and provider."))
         ToggleRow(t("Scores and fixtures from the internet"), settings.sportsScores, { update { it.copy(sportsScores = !it.sportsScores) } }, tag = "setting_sports_scores")
         Caption(t("Downloads public scores and schedules for the selected leagues while Tiviate is in use, including outside Sports. Providers see your IP address and requested leagues and dates, not your channels or playlists."))
         Caption(t("On phones, Sports is at the top of Search, so scores load there too."))

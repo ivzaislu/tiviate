@@ -148,8 +148,9 @@ fun SportsScreen() {
     val pid = settings.activePlaylistId
     val current by graph.player.current.collectAsStateWithLifecycle()
     var videoRect by remember { mutableStateOf<Rect?>(null) }
-    var dayName by rememberSaveable { mutableStateOf(SportsDay.TODAY.name) }
-    val day = SportsDay.valueOf(dayName)
+    var selectedDay by rememberSaveable { mutableIntStateOf(0) }
+    val day = selectedDay.coerceIn(-settings.sportsPastDays.coerceIn(1, 14), settings.sportsFutureDays.coerceIn(1, 14))
+    var calendarOpen by remember { mutableStateOf(false) }
     var sport by rememberSaveable { mutableStateOf("") }
     var liveOnly by rememberSaveable { mutableStateOf(false) }
     var upcomingOnly by rememberSaveable { mutableStateOf(false) }
@@ -173,6 +174,8 @@ fun SportsScreen() {
     }
     val prepared by graph.sportsCards.state.collectAsStateWithLifecycle()
     val cardKey = remember(settings) { SportsCardKey.of(settings) }
+    LaunchedEffect(day, screenActive) { if (screenActive) graph.sportsCards.selectDay(day) }
+    val anchorDate = prepared?.date ?: SportsCalendar.date(System.currentTimeMillis())
     val page = prepared?.takeIf { it.key == cardKey && it.stamp == snapshot?.stamp }?.page(day, archiveOnly)
     val all = page?.events.orEmpty()
     val favorites = page?.favorites.orEmpty()
@@ -192,7 +195,7 @@ fun SportsScreen() {
             val followsTeam = selectedTeam == null || (g != null &&
                 listOfNotNull(g.game.home, g.game.away).any { SportsScores.followsSide(selectedTeam.team, g.game.league, it) })
             (sport.isEmpty() || event.sport == sport) &&
-                (!liveOnly || (event.state == GameState.LIVE && event.board != null)) &&
+                (!liveOnly || event.state == GameState.LIVE) &&
                 (!upcomingOnly || event.state == GameState.PRE) &&
                 (!availableOnly || event.channels.isNotEmpty()) &&
                 (archiveOnly || !hideFinished || event.state != GameState.POST) &&
@@ -338,18 +341,21 @@ fun SportsScreen() {
                 }
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    if (settings.sportsScores) SportsDay.entries.forEach { d ->
-                        HomeChip(d.label, d == day && !archiveOnly, "sports_day_${d.name.lowercase()}", if (d == SportsDay.TODAY) Icons.Rounded.CalendarToday else null,
+                    SportsDay.entries.forEach { d ->
+                        HomeChip(d.label, d.offset == day && !archiveOnly, "sports_day_${d.name.lowercase()}", if (d == SportsDay.TODAY) Icons.Rounded.CalendarToday else null,
                             if (d == SportsDay.TODAY) Modifier.focusRequester(todayFocus) else Modifier) {
-                            dayName = d.name; archiveOnly = false; resetScroll()
+                            selectedDay = d.offset; archiveOnly = false; resetScroll()
                         }
                     }
-                    HomeChip(t("Sports archive (7 days)"), archiveOnly, "sports_filter_archive", Icons.Rounded.History) {
+                    HomeChip(t("Sports calendar") + " · " + SportsCalendar.label(anchorDate, day), day !in -1..1 && !archiveOnly,
+                        "sports_calendar", Icons.Rounded.CalendarToday) { calendarOpen = true }
+                    HomeChip(if (settings.sportsPastDays == 7) t("Sports archive (7 days)") else
+                        t("Sports archive") + " (" + settings.sportsPastDays + " " + t("days") + ")", archiveOnly, "sports_filter_archive", Icons.Rounded.History) {
                         archiveOnly = !archiveOnly; liveOnly = false; upcomingOnly = false; favoritesOnly = false
-                        favoriteKey = null; dayName = SportsDay.TODAY.name; resetScroll()
+                        favoriteKey = null; selectedDay = 0; resetScroll()
                     }
                     HomeChip("LIVE", liveOnly, "sports_filter_live", Icons.Rounded.LiveTv,
-                        if (!settings.sportsScores) Modifier.focusRequester(todayFocus) else Modifier) {
+                        Modifier) {
                         archiveOnly = false; liveOnly = !liveOnly; if (liveOnly) upcomingOnly = false; resetScroll()
                     }
                     HomeChip(t("On your channels"), availableOnly, "sports_filter_available", Icons.Rounded.Tv) { availableOnly = !availableOnly; resetScroll() }
@@ -409,6 +415,15 @@ fun SportsScreen() {
             Text(it, Modifier.align(Alignment.BottomCenter).padding(24.dp).background(Tokens.Raised, Tokens.PillShape).padding(12.dp).testTag("search_toast"),
                 style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.BodySize))
         }
+    }
+    if (calendarOpen) {
+        ChoiceDialog(t("Sports calendar"), (-cardKey.pastDays..cardKey.futureDays).map { offset ->
+            Choice(SportsCalendar.label(anchorDate, offset), offset == day && !archiveOnly) {
+                selectedDay = offset; archiveOnly = false; calendarOpen = false
+                if (cells.isNotEmpty()) scope.launch { grid.scrollToItem(0) }
+            }
+        }, tag = "sports_calendar_dialog", onDismiss = { calendarOpen = false })
+        BackHandler(enabled = screenActive) { calendarOpen = false }
     }
     menu?.let { event ->
         val game = event.board

@@ -19,19 +19,22 @@ internal data class SportsCatalogSnapshot(
     val playlistId: Long, val profileId: Long?, val stamp: String, val visibility: String,
     val games: List<SportsGame>, val complete: Boolean, val builtAt: Long,
 ) {
-    fun at(now: Long, guess: Boolean): SportsNow = SportsNow(
+    fun at(now: Long, guess: Boolean, pastDays: Int = 7): SportsNow {
+        val floor = SportsCalendar.start(now, -pastDays.coerceIn(1, 14))
+        return SportsNow(
         games.filter { it.programme.startMs <= now && it.programme.stopMs > now }.sortedBy { it.programme.startMs },
         games.filter { it.programme.startMs > now && it.programme.startMs < now + 12 * 3_600_000L }.sortedBy { it.programme.startMs },
-        games.asSequence().filter { it.programme.stopMs <= now && it.programme.startMs >= now - SPORTS_WEEK }
+        games.asSequence().filter { it.programme.stopMs <= now && it.programme.startMs >= floor }
             .mapNotNull { g ->
-                val playable = g.channels.filter { c -> sportsArchiveAvailable(c, g.programme.startMs, g.programme.stopMs, now, guess) }
+                val playable = g.channels.filter { c -> sportsArchiveAvailable(c, g.programme.startMs, g.programme.stopMs, now, guess, pastDays) }
                 if (playable.isEmpty()) null else g.copy(channels = playable)
             }.sortedByDescending { it.programme.startMs }.toList(),
-    )
+        )
+    }
 }
 
-internal fun sportsArchiveAvailable(c: ChannelEntity, start: Long, stop: Long, now: Long, guess: Boolean): Boolean =
-    start < stop && start >= now - SPORTS_WEEK && Catchup.available(Catchup.effectiveType(c.catchupType, c.catchupSource, guess),
+internal fun sportsArchiveAvailable(c: ChannelEntity, start: Long, stop: Long, now: Long, guess: Boolean, pastDays: Int = 7): Boolean =
+    start < stop && start >= now - pastDays.coerceIn(1, 14) * 86_400_000L && Catchup.available(Catchup.effectiveType(c.catchupType, c.catchupSource, guess),
         c.catchupSource, c.catchupDays, start, stop, now)
 
 /** One bounded, private index of actual EPG row/channel IDs. Not a second EPG database; no playback URLs on disk. */
@@ -59,7 +62,7 @@ internal class SportsCatalog(
             preferences.edit().putBoolean("used", true).apply()
         }
     }
-    private data class Key(val pid: Long?, val profile: Long?, val offsets: Set<String>)
+    private data class Key(val pid: Long?, val profile: Long?, val offsets: Set<String>, val past: Int, val future: Int)
     private fun hash(values: Iterable<String>): String {
         val digest = MessageDigest.getInstance("SHA-256")
         for (v in values) {
@@ -74,7 +77,7 @@ internal class SportsCatalog(
         if (job?.isActive == true) return
         job = scope.launch(Dispatchers.IO) {
             val keys = combine(settings.settings, requested) { s, used ->
-                Key(s.activePlaylistId.takeIf { used || s.sportsScores || s.sportsArtwork == true }, s.activeProfileId, s.guideOffsets)
+                Key(s.activePlaylistId.takeIf { used || s.sportsScores || s.sportsArtwork == true }, s.activeProfileId, s.guideOffsets, s.sportsPastDays.coerceIn(1, 14), s.sportsFutureDays.coerceIn(1, 14))
             }.distinctUntilChanged()
             combine(keys, db.invalidationTracker.createFlow("channel", "group_pref", "kids_group", "epg_source", "playlist")) { key, _ -> key }
                 .debounce(750).collectLatest { key ->
@@ -103,7 +106,7 @@ internal class SportsCatalog(
         if (before == null || before.playlistId != pid || before.profileId != key.profile) publish(null)
         val rows = db.channels().sportsStamps(pid)
         val visibility = hash(rows.map { it.toString() } + listOf(key.profile.toString()))
-        val stamp = hash(listOf("sports-catalog-v3", pid.toString(), visibility, guideVersion().toString()) + key.offsets.sorted())
+        val stamp = hash(listOf("sports-catalog-v4", pid.toString(), visibility, guideVersion().toString(), key.past.toString(), key.future.toString()) + key.offsets.sorted())
         val now = System.currentTimeMillis()
         if (before != null && before.stamp == stamp && before.complete && now - before.builtAt in 0 until SPORTS_WEEK) return
         if (before?.visibility != visibility) publish(null)
@@ -131,7 +134,7 @@ internal class SportsCatalog(
         }, publish = { partial ->
             val old = _state.value?.takeIf { it.playlistId == pid && it.visibility == visibility }
             if (old?.complete != true) publish(SportsCatalogSnapshot(pid, key.profile, stamp, visibility, prepare(partial), false, now))
-        })
+        }, pastDays = key.past, futureDays = key.future)
         currentCoroutineContext().ensureActive()
         val final = SportsCatalogSnapshot(pid, key.profile, stamp, visibility, prepare(games), true, now)
         publish(final)
@@ -198,7 +201,7 @@ internal class SportsCatalog(
         val now = System.currentTimeMillis()
         val c = db.channels().sportsChannels(playlistId, listOf(channel.id)).singleOrNull() ?: return null
         val p = game.programme
-        if (c.stableKey != channel.stableKey || !sportsArchiveAvailable(c, p.startMs, p.stopMs, now, guess)) return null
+        if (c.stableKey != channel.stableKey || !sportsArchiveAvailable(c, p.startMs, p.stopMs, now, guess, settings.settings.first().sportsPastDays)) return null
         val ref = c.epgRef ?: return null
         val actual = db.epg().programmesFor(listOf(ref), p.startMs, p.stopMs).any {
             it.startMs == p.startMs && it.stopMs == p.stopMs &&

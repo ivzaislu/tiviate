@@ -215,8 +215,8 @@ internal class MatchTvScores(private val http: OkHttpClient, private val clock: 
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { failures[key] = now; SportsDiagnostics.failure("MatchTV", d, e) }
             }
-            val floor = day(now - SPORTS_WEEK - 86_400_000L)
-            val ceiling = day(now + SPORTS_WEEK + 86_400_000L)
+            val floor = day(now - 15 * 86_400_000L)
+            val ceiling = day(now + 15 * 86_400_000L)
             val prefix = SportsEndpoints.matchTv + "|"
             fun valid(key: String) = key.startsWith(prefix) && key.substringAfterLast('|') in floor..ceiling
             entries.keys.removeAll { !valid(it) }; failures.keys.removeAll { !valid(it) }; checkedDisk.removeAll { !valid(it) }
