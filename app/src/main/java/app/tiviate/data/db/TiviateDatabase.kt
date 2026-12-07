@@ -30,7 +30,6 @@ abstract class TiviateDatabase : RoomDatabase() {
     companion object {
         fun create(context: Context): TiviateDatabase =
             Room.databaseBuilder(context, TiviateDatabase::class.java, "tiviate.db")
-                .openHelperFactory(EncryptedDatabase.factory(context.applicationContext))
                 .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                 .addMigrations(*Migrations.ALL)
                 .build()
