@@ -39,6 +39,8 @@ object SportsDetector {
         "мхл удивляет", "неделя кхл", "обзор", "обзоры", "лучшие моменты", "подкаст",
         "highlights", "highlightshow", "highlights show", "shot clock", "podcast",
         "recap", "season review", "match review", "goals of the week",
+        "review show", "magazine", "match preview", "matchday preview", "preview show",
+        "предматчевый обзор", "спортивный журнал",
         "zusammenfassung", "zusammenfassungen", "sportmagazin", "fußball podcast",
         "souhrn", "sestřih", "sestřihy", "skróty", "skrót", "magazyn ligowy",
         "rezumat", "rezumate", "resumen", "resúmenes", "résumé", "résumés",

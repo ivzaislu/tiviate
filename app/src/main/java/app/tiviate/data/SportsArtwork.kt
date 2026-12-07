@@ -48,6 +48,8 @@ internal object SportsArtwork {
         "soccer/uefa.europa.conf" to listOf("liga konferencji uefa", "liga konferencji", "лига конференций", "uefa conference league"),
         "soccer/uefa.champions" to listOf("liga mistrzow", "лига чемпионов", "uefa champions league"),
         "soccer/uefa.europa" to listOf("liga europy", "лига европы", "uefa europa league"),
+        "soccer/caf.champions" to listOf("caf champions league", "африканская лига чемпионов"),
+        "soccer/afc.champions" to listOf("afc champions league elite", "afc champions league", "азиатская лига чемпионов"),
         "soccer/ger.1" to listOf("бундеслига", "чемпионат германии", "german bundesliga"),
         "soccer/fra.1" to listOf("чемпионат франции", "французская лига 1", "french ligue 1"),
         "soccer/sco.1" to listOf("scottish premiership", "spfl", "чемпионат шотландии"),
@@ -78,6 +80,8 @@ internal object SportsArtwork {
     }
     private val prefixBoundary = Regex("[.:,;]\\s+|\\s*\\(\\s*|\\s+[-–—]\\s+")
     private val suffixBoundary = Regex("[.,;:]\\s+|\\s+\\(|\\s+[-–—]\\s+")
+    // Country annotations are not club names. Keep other parentheses (cities, age groups).
+    private val countrySuffix = Regex("(?iu)\\s*\\((?:турция|англия|германия|испания|италия|франция|португалия|шотландия|бельгия|нидерланды|польша|австрия|turkey|england|germany|spain|italy|france|portugal|scotland|belgium|netherlands|poland|austria)\\)\\s*$")
     private val roundSuffix = Regex("(?iu)\\s+(?:etapa|spieltag|matchday|round|тур)\\s*\\d{1,3}\\s*[.)]?$")
     // "Яркий матч" is an editorial prefix for a full replay, not part of a club name.
     private val presentationPrefix = Regex("(?iu)^(?:яркий матч|лучший матч|классический матч|матч дня|classic match|match of the day)\\.\\s+")
@@ -188,8 +192,11 @@ internal object SportsArtwork {
                 leagueId.startsWith("hockey/") && SportsDetector.isBandy(title)) return@match null
             val splits = separators.findAll(title).take(13).toList()
             if (splits.isEmpty() || splits.size > 12) return@match null
-            fun exact(raw: String): List<Side> = listOf(fold(raw), bare(raw)).distinct()
-                .flatMap { names[it].orEmpty() }.distinctBy { it.id ?: it.name }
+            fun exact(raw: String): List<Side> {
+                val name = countrySuffix.replaceFirst(raw.trim(), "")
+                return listOf(fold(name), bare(name)).distinct()
+                    .flatMap { names[it].orEmpty() }.distinctBy { it.id ?: it.name }
+            }
             fun hasClub(raw: String): Boolean {
                 val text = " " + fold(raw) + " "
                 return names.keys.any { it.length >= 3 && (" " + it + " ") in text }
@@ -227,6 +234,64 @@ internal object SportsArtwork {
             }
             val (first, second) = candidates.values.singleOrNull() ?: return@match null
             GuideArtwork(leagueId, first.copy(score = null, winner = false), second.copy(score = null, winner = false))
+        }
+    }
+
+    // Explicit, country-scoped club identities for reuse outside their current competition.
+    // Unknown or ambiguous clubs are not guessed. This pool never carries results or channels.
+    private data class ClubIdentity(val country: String, val aliases: List<String>)
+    private val reusableClubs = listOf(
+        ClubIdentity("ger", listOf("SC Freiburg", "Freiburg", "Фрайбург")),
+        ClubIdentity("eng", listOf("Aston Villa", "Aston Villa FC", "Астон Вилла")),
+        ClubIdentity("eng", listOf("Crystal Palace", "Crystal Palace FC", "Кристал Пэлас", "Кристал Пэлэс")),
+        ClubIdentity("esp", listOf("Rayo Vallecano", "Райо Вальекано", "Райо Вальекано де Мадрид")),
+        ClubIdentity("tur", listOf("Galatasaray", "Galatasaray SK", "Галатасарай")),
+        ClubIdentity("eng", listOf("Manchester United", "Man United", "Man Utd", "Манчестер Юнайтед")),
+        ClubIdentity("eng", listOf("Coventry City", "Coventry", "Ковентри Сити", "Ковентри")),
+        ClubIdentity("ger", listOf("Eintracht Frankfurt", "Айнтрахт Франкфурт")),
+        ClubIdentity("ger", listOf("Werder Bremen", "SV Werder Bremen", "Вердер Бремен")),
+    )
+    private val continentalClubs = setOf("soccer/uefa.champions", "soccer/uefa.europa", "soccer/uefa.europa.conf",
+        "soccer/uefa.champions_qual", "soccer/uefa.europa_qual", "soccer/uefa.europa.conf_qual", "soccer/uefa.super_cup")
+    private val nationalClubs = Regex("soccer/([a-z]{3})\\.[1-5]")
+    fun reusableFootballLeague(league: String): Boolean =
+        league in continentalClubs || nationalClubs.matches(league)
+    private fun compatibleClub(league: String, club: ClubIdentity): Boolean =
+        league in continentalClubs || nationalClubs.matchEntire(league)?.groupValues?.get(1) == club.country
+    private fun clubIdentity(league: String, side: Side): ClubIdentity? {
+        val primary = setOf(fold(side.name), bare(side.name))
+        return reusableClubs.singleOrNull { club -> compatibleClub(league, club) &&
+            club.aliases.any { fold(it) in primary || bare(it) in primary } }
+    }
+    private fun provider(id: String) = if (':' in id) id.substringBefore(':') else "espn"
+
+    /** Only existing directories are used. Build once when the directory snapshot changes. */
+    fun reusableFootballTeams(directory: Map<String, LeagueArtwork>): Map<String, List<Side>> {
+        val candidates = directory.entries.asSequence().filter { reusableFootballLeague(it.key) }
+            .flatMap { (league, art) -> art.teams.asSequence().mapNotNull { side ->
+                if (side.id == null || side.logoUrl == null) null else clubIdentity(league, side)?.let { it to side }
+            } }.toList().groupBy({ it.first }, { it.second })
+        val safe = candidates.mapNotNull { (club, sides) ->
+            // Multiple different IDs from one provider are evidence of an ambiguity.
+            if (sides.mapNotNull { it.id }.distinct().groupBy(::provider).values.any { it.size > 1 }) return@mapNotNull null
+            val side = sides.first()
+            // Do not export generic provider abbreviations (e.g. "United") into other leagues.
+            club to side.copy(name = club.aliases.first(), short = club.aliases.first(),
+                names = club.aliases, score = null, winner = false)
+        }
+        return directory.keys.filter(::reusableFootballLeague).associateWith { league ->
+            safe.filter { compatibleClub(league, it.first) }.map { it.second }
+        } + continentalClubs.associateWith { league -> safe.filter { compatibleClub(league, it.first) }.map { it.second } } +
+            reusableClubs.map { it.country }.distinct().flatMap { country -> (1..5).map { "soccer/$country.$it" } }
+                .associateWith { league -> safe.filter { compatibleClub(league, it.first) }.map { it.second } }
+    }
+
+    /** Do not override a local club identity; supplement missing teams only. */
+    fun footballFallback(league: String, local: List<Side>, reusable: List<Side>): List<Side> {
+        val occupied = local.flatMap { aliasKeys(it, league) }.toHashSet()
+        val ids = local.mapNotNull { it.id }.toHashSet()
+        return local + reusable.filter { side ->
+            side.id !in ids && aliasKeys(side, league).none { it in occupied }
         }
     }
 

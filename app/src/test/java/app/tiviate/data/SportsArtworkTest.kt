@@ -117,6 +117,37 @@ class SportsArtworkTest {
         assertFalse(SportsArtwork.datedReplay("Hokej – Tipsport liga", start))
     }
 
+    @Test fun footballCrestsCanBeReusedAcrossCompetitionsWithoutInventingFixtures() {
+        fun team(id: String, name: String) = Side(id, name, name, emptyList(), "5", true, "https://example.test/$id.png")
+        val dir = mapOf(
+            "soccer/ger.1" to LeagueArtwork(listOf(team("fre", "SC Freiburg"), team("fra", "Eintracht Frankfurt"), team("bre", "Werder Bremen"))),
+            "soccer/eng.1" to LeagueArtwork(listOf(team("vil", "Aston Villa"), team("pal", "Crystal Palace"), team("mun", "Manchester United"))),
+            "soccer/eng.2" to LeagueArtwork(listOf(team("cov", "Coventry City"))),
+            "soccer/tur.1" to LeagueArtwork(listOf(team("gal", "Galatasaray"))),
+            "soccer/esp.1" to LeagueArtwork(listOf(team("ray", "Rayo Vallecano")))
+        )
+        val pool = SportsArtwork.reusableFootballTeams(dir)
+        fun check(league: String, title: String, a: String, b: String) {
+            assertEquals(title, league, SportsArtwork.guideLeague(title, null, null, emptyList()))
+            val art = SportsArtwork.guide(title, league, pool[league].orEmpty())
+            assertEquals(title, a, art?.first?.id)
+            assertEquals(title, b, art?.second?.id)
+            assertNull(art?.first?.score)
+            assertNull(art?.previousGameId)
+        }
+        check("soccer/uefa.europa", "SC Freiburg – Aston Villa FC. Piłka nożna: Liga Europy UEFA, mecz finałowy", "fre", "vil")
+        check("soccer/uefa.europa.conf", "Crystal Palace FC – Rayo Vallecano. Piłka nożna: Liga Konferencji UEFA, mecz finałowy", "pal", "ray")
+        check("soccer/uefa.champions", "Галатасарай (Турция) – Астон Вилла (Англия). Футбол. Лига чемпионов", "gal", "vil")
+        check("soccer/eng.1", "АПЛ: Манчестер Юнайтед – Ковентри", "mun", "cov")
+        check("soccer/ger.1", "Бундеслига: Айнтрахт – Вердер", "fra", "bre")
+        assertEquals("soccer/caf.champions", SportsArtwork.league("MAS de Fès – Al Hilal SC – CAF Champions League 2026/27 MD2", null))
+        assertEquals("soccer/afc.champions", SportsArtwork.league("Al Sadd – Air Force – AFC Champions League Elite 2026/2027", null))
+        assertNull(SportsArtwork.guide("Aston Villa – Unknown. Liga Europy UEFA", "soccer/uefa.europa", pool["soccer/uefa.europa"].orEmpty()))
+        assertTrue(pool["soccer/esp.1"].orEmpty().none { it.id == "vil" })
+        val conflict = dir + ("soccer/eng.2" to LeagueArtwork(listOf(team("other", "Aston Villa"))))
+        assertTrue(SportsArtwork.reusableFootballTeams(conflict)["soccer/uefa.europa"].orEmpty().none { it.id == "vil" })
+    }
+
     @Test fun vhlDatedRepeatsUseCrestsWithoutMatchingBandy() {
         fun team(id: String, name: String) = Side(id, name, name, emptyList(), null, false, "https://example.test/$id.png")
         val games = listOf(

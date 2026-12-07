@@ -60,6 +60,14 @@ class SportsDetectorTest {
     }
 
     @Test
+    fun magazinesAndReviewsAreNotCompetitionsButIndividualSportsRemain() {
+        assertFalse(sport("UEL/UECL Magazine 2026/2027 – UEL MD 6 +UECL MD5 Preview", "Sport", channel = "beIN Sports"))
+        assertFalse(sport("The Premier League Review Show", "Sport", channel = "LFC TV"))
+        assertTrue(sport("2025 STIHL Timbersports: Men's Canadian Championship – Hot Saw", "Sport", channel = "TSN 2"))
+        assertTrue(sport("SC Freiburg – Aston Villa FC. Piłka nożna: Liga Europy UEFA, mecz finałowy", "Sport"))
+    }
+
+    @Test
     fun aLeagueInTheTitleCountsOnSportsChannelsOnly() {
         assertTrue(sport("Formula 1: Qualifying", channel = "Sky Sports F1"))
         assertTrue(sport("NFL RedZone", channel = "DAZN 1"))

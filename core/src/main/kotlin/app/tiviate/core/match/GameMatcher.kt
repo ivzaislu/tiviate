@@ -179,6 +179,13 @@ object GameMatcher {
         listOf("Ararat-Armenia", "FC Ararat-Armenia", "Арарат-Армения"),
         listOf("Iberia 1999", "FC Iberia 1999", "Иберия 1999"),
         listOf("Getafe", "Хетафе"),
+        listOf("SC Freiburg", "Freiburg", "Фрайбург"),
+        listOf("Aston Villa", "Aston Villa FC", "Астон Вилла"),
+        listOf("Crystal Palace", "Crystal Palace FC", "Кристал Пэлас", "Кристал Пэлэс"),
+        listOf("Galatasaray", "Galatasaray SK", "Галатасарай"),
+        listOf("Coventry City", "Coventry", "Ковентри Сити", "Ковентри"),
+        listOf("Eintracht Frankfurt", "Айнтрахт Франкфурт", "Айнтрахт"),
+        listOf("Werder Bremen", "SV Werder Bremen", "Werder", "Вердер Бремен", "Вердер"),
     )
     /** Names in different languages are explicit aliases, not transliteration guesses. */
     private val NBA_ALIASES = aliasGroups(

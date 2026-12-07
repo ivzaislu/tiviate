@@ -150,8 +150,11 @@ internal fun EventTile.visibleSources(channels: Map<Long, ChannelEntity>, now: L
 internal class SportsCardBuilder {
     // Per-page memo: only cards affected by changed inputs are enriched again.
     private data class Memo(val input: EventTile, val art: LeagueArtwork?, val history: List<app.tiviate.core.sports.Game>,
-        val enabled: Boolean, val matchTv: Boolean, val championat: Boolean, val output: EventTile)
+        val enabled: Boolean, val matchTv: Boolean, val championat: Boolean, val fallbackVersion: Long, val output: EventTile)
     private val pages = LinkedHashMap<String, Map<String, Memo>>(8, .75f, true)
+    private var fallbackDirectory = emptyMap<String, LeagueArtwork>()
+    private var footballPool = emptyMap<String, List<Side>>()
+    private var footballVersion = 0L
 
     fun build(s: AppSettings, day: Int, archive: Boolean, guide: SportsNow,
         board: SportsBoard?, directory: Map<String, LeagueArtwork>,
@@ -165,18 +168,27 @@ internal class SportsCardBuilder {
         directory: Map<String, LeagueArtwork>, history: Map<String, List<app.tiviate.core.sports.Game>>): PreparedSportsPage {
         val artwork = s.sportsArtwork ?: s.sportsScores
         val raw = data.events
+        if (artwork && fallbackDirectory != directory) {
+            fallbackDirectory = directory
+            val next = SportsArtwork.reusableFootballTeams(directory)
+            if (next != footballPool) { footballPool = next; footballVersion++ }
+        }
         val previous = pages[page].orEmpty()
         val updated = HashMap<String, Memo>()
         val matchers = HashMap<String, (String) -> GuideArtwork?>()
+        val fallbackMatchers = HashMap<String, (String) -> GuideArtwork?>()
+        val localTeams = HashMap<String, List<Side>>()
         val byId = HashMap<String, Map<String?, Side>>()
         val cards = raw.map { event ->
             val b = event.board
             val leagueId = b?.game?.league ?: event.guide?.leagueId
             val art = if (artwork) leagueId?.let(directory::get) else null
             val past = if (artwork && b == null) leagueId?.let(history::get).orEmpty() else emptyList()
+            val version = if (artwork && b == null && leagueId?.let(SportsArtwork::reusableFootballLeague) == true) footballVersion else 0L
             val old = previous[event.key]
             if (old != null && old.input == event && old.art == art && old.history == past &&
-                old.enabled == artwork && old.matchTv == s.sportsMatchTv && old.championat == s.sportsChampionat) {
+                old.enabled == artwork && old.matchTv == s.sportsMatchTv && old.championat == s.sportsChampionat &&
+                old.fallbackVersion == version) {
                 updated[event.key] = old
                 return@map old.output
             }
@@ -191,13 +203,23 @@ internal class SportsCardBuilder {
             } else if (artwork) {
                 val league = event.guide?.leagueId
                 val art = league?.let { id ->
-                    val matcher = matchers.getOrPut(id) { SportsArtwork.guideMatcher(id,
-                        SportsArtwork.combinedTeams(directory[id]?.teams.orEmpty(), history[id].orEmpty(), id)) }
-                    val title = matcher.invoke(event.name)
-                    val subtitle = event.guide?.programme?.subtitle?.let { matcher.invoke(it) }
-                    val agreed = if (title != null && subtitle != null &&
-                        setOf(title.first.id, title.second.id) != setOf(subtitle.first.id, subtitle.second.id)) null else title ?: subtitle
-                    agreed?.let { SportsArtwork.pastMatch(it, history[id].orEmpty(), event.startMs) }
+                    val local = localTeams.getOrPut(id) { SportsArtwork.combinedTeams(directory[id]?.teams.orEmpty(), history[id].orEmpty(), id) }
+                    val matcher = matchers.getOrPut(id) { SportsArtwork.guideMatcher(id, local) }
+                    fun agreed(m: (String) -> GuideArtwork?): GuideArtwork? {
+                        val title = m(event.name)
+                        val subtitle = event.guide?.programme?.subtitle?.let(m)
+                        return if (title != null && subtitle != null &&
+                            setOf(title.first.id, title.second.id) != setOf(subtitle.first.id, subtitle.second.id)) null else title ?: subtitle
+                    }
+                    val direct = agreed(matcher)
+                    if (direct != null) SportsArtwork.pastMatch(direct, history[id].orEmpty(), event.startMs)
+                    else if (footballPool[id].orEmpty().isNotEmpty()) {
+                        val fallback = fallbackMatchers.getOrPut(id) {
+                            SportsArtwork.guideMatcher(id, SportsArtwork.footballFallback(id, local, footballPool[id].orEmpty()))
+                        }
+                        // Club-only fallback must never link a historical fixture or a score.
+                        agreed(fallback)
+                    } else null
                 }?.takeIf { candidate -> listOf(candidate.first, candidate.second).none { side ->
                     (!s.sportsMatchTv && (side.id?.startsWith("matchtv:") == true || side.logoUrl?.contains("sportbox.ru/") == true)) ||
                         (!s.sportsChampionat && (side.id?.startsWith("championat:") == true || side.logoUrl?.contains("img.championat.com/") == true))
@@ -205,7 +227,7 @@ internal class SportsCardBuilder {
                 event.copy(guideArt = art ?: event.guideArt?.takeIf { it.league == league && league != null && directory[league] == null && history[league].isNullOrEmpty() },
                     leagueLogo = league?.let { directory[it]?.logoUrl } ?: event.leagueLogo)
             } else event
-            updated[event.key] = Memo(event, art, past, artwork, s.sportsMatchTv, s.sportsChampionat, result)
+            updated[event.key] = Memo(event, art, past, artwork, s.sportsMatchTv, s.sportsChampionat, version, result)
             result
         }
         pages[page] = updated
