@@ -115,16 +115,19 @@ class SportsScoresTest {
     @Test
     fun guidePublishesOnAirBeforeLaterAndReusesCompleteCache() = runBlocking {
         val (pid, source) = playlist()
-        channels(pid, "Beacon Sports" to "$source:a")
+        channels(pid, "Beacon Sports" to "$source:a", "General TV" to "$source:b")
         db.epg().insertProgrammes(listOf(
             programme("$source:a", "Arsenal v Chelsea", now - 30 * MIN),
-            programme("$source:a", "Bayern Munich v Borussia Dortmund", now + HOUR)))
+            programme("$source:a", "Bayern Munich v Borussia Dortmund", now + HOUR),
+            programme("$source:b", "Tennis final", now - 15 * MIN).copy(category = "Sports"),
+            programme("$source:b", "News", now - 15 * MIN)))
         val finder = SportsFinder(db, { now }, { 1L })
         val partials = mutableListOf<SportsNow>()
         val full = finder.find(pid) { partials += it }
         assertEquals(1, partials.size)
-        assertEquals(1, partials.single().onNow.size)
+        assertEquals(listOf("Arsenal v Chelsea"), partials.single().onNow.map { it.programme.title })
         assertTrue(partials.single().later.isEmpty())
+        assertEquals(setOf("Arsenal v Chelsea", "Tennis final"), full.onNow.map { it.programme.title }.toSet())
         assertEquals(1, full.later.size)
         assertEquals(full, finder.find(pid) { error("Full cache should be reused") })
     }

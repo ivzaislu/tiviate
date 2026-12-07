@@ -35,10 +35,11 @@ internal class SportsFinder(private val db: TiviateDatabase, private val clock: 
         val started = android.os.SystemClock.elapsedRealtime()
         val games = cached ?: if (onPartial == null) load(playlistId, now, now - WINDOW_MS, now + WINDOW_MS)
         else {
-            val current = load(playlistId, now, now - WINDOW_MS, now + 1)
-            SportsDiagnostics.info("guide onAir=${current.size} elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
-            onPartial(SportsNow(current, emptyList()))
-            current + load(playlistId, now, now + 1, now + WINDOW_MS)
+            val current = quickOnAir(playlistId, now)
+            SportsDiagnostics.info("guide fastOnAir=${current.size} elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
+            if (current.isNotEmpty()) onPartial(SportsNow(current, emptyList()))
+            // One complete category discovery for the entire window, not two scans of all channels.
+            load(playlistId, now, now - WINDOW_MS, now + WINDOW_MS)
         }
         if (cached == null && guideVersion() == version) cache = Found(playlistId, version, now, games)
         SportsDiagnostics.info("guide total=${games.size} cached=${cached != null} elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
@@ -48,16 +49,52 @@ internal class SportsFinder(private val db: TiviateDatabase, private val clock: 
         )
     }
 
+    /** A cold start needs only the current programmes of likely sports channels, not a scan of all guide categories. */
+    private suspend fun quickOnAir(playlistId: Long, now: Long): List<SportsGame> {
+        val started = android.os.SystemClock.elapsedRealtime()
+        val channels = db.channels().listRaw(SimpleSQLiteQuery(
+            """SELECT c.* FROM channel c WHERE c.playlistId = ? AND c.epgRef IS NOT NULL AND ${ChannelQuery.VISIBLE}
+               AND (${CHANNEL_LIKE.joinToString(" OR ") { "c.name LIKE ? OR c.groupName LIKE ?" }})""",
+            (listOf<Any>(playlistId) + CHANNEL_LIKE.flatMap { listOf("%$it%", "%$it%") }).toTypedArray()
+        ))
+        val refs = channels.mapNotNull { it.epgRef }.distinct()
+        val selected = android.os.SystemClock.elapsedRealtime()
+        val rows = chunkedIn(refs, 800) { chunk ->
+            db.epg().programmesRaw(SimpleSQLiteQuery(
+                """SELECT p.* FROM programme p INDEXED BY index_programme_epgRef_startMs
+                   JOIN epg_source s ON s.id = p.sourceId AND p.generation = s.activeGeneration
+                   WHERE p.epgRef IN (${chunk.joinToString { "?" }}) AND p.startMs >= ?
+                     AND p.startMs <= ? AND p.stopMs > ?""",
+                (chunk + listOf<Any>(now - WINDOW_MS, now, now)).toTypedArray()
+            ))
+        }.distinctBy { it.id }
+        val read = android.os.SystemClock.elapsedRealtime()
+        val byRef = channels.groupBy { it.epgRef }
+        val result = classify(playlistId, rows, byRef)
+        SportsDiagnostics.info("guide fast refs=${refs.size} rows=${rows.size} channelsMs=${selected - started} programmesMs=${read - selected} classifyMs=${android.os.SystemClock.elapsedRealtime() - read}")
+        return result
+    }
+
     private suspend fun load(playlistId: Long, now: Long, from: Long, to: Long): List<SportsGame> {
+        val started = android.os.SystemClock.elapsedRealtime()
         // Categories are told apart here: SQL can't fold accents ("Fútbol") or split a programme's several categories.
         val sportCategories = db.epg().categoriesBetween(playlistId, from, to, now).filter { SportsDetector.isSportCategory(it.split(SEP)) }
+        val categoriesAt = android.os.SystemClock.elapsedRealtime()
         // 800 categories leave room for the expanded multilingual query under SQLite's 999 (Fire OS 7).
         val rows = sportCategories.chunked(800).ifEmpty { listOf(emptyList()) }
             .flatMap { db.epg().programmesRaw(candidates(playlistId, it, from, to, now)) }
             .distinctBy { it.id }
+        val rowsAt = android.os.SystemClock.elapsedRealtime()
+        val byRef = chunkedIn(rows.map { it.epgRef }.distinct()) { db.channels().byEpgRefs(playlistId, it) }.groupBy { it.epgRef }
+        val channelsAt = android.os.SystemClock.elapsedRealtime()
+        val result = classify(playlistId, rows, byRef)
+        SportsDiagnostics.info("guide full categories=${sportCategories.size} rows=${rows.size} categoriesMs=${categoriesAt - started} programmesMs=${rowsAt - categoriesAt} channelsMs=${channelsAt - rowsAt} classifyMs=${android.os.SystemClock.elapsedRealtime() - channelsAt}")
+        return result
+    }
+
+    private suspend fun classify(playlistId: Long, rows: List<ProgrammeEntity>, byRef: Map<String?, List<ChannelEntity>>): List<SportsGame> {
         val favorites = db.favorites().observeKeys(playlistId).first().toSet()
         val order = compareBy<ChannelEntity>({ it.stableKey !in favorites }, { it.sortIndex })
-        val byRef = chunkedIn(rows.map { it.epgRef }.distinct()) { db.channels().byEpgRefs(playlistId, it) }.groupBy { it.epgRef }
         // A title alone counts on sports channels only: each programme is read once, each channel's name once.
         val sportsChannel = HashMap<Long, Boolean>()
         val hits = rows.mapNotNull { p ->

@@ -31,6 +31,7 @@ internal class KhlScores(private val http: OkHttpClient) {
         val id = body.optLong("current_stage_id", -1)
         check(id > 0) { "KHL current stage unavailable" }
         cachedStage = Stage(endpoint, id, now)
+        SportsDiagnostics.info("KHL stage=$id")
         return id
     }
 
@@ -72,6 +73,9 @@ internal class KhlScores(private val http: OkHttpClient) {
                 "page" to page.toString(),
             )))
             check(rows.length() <= 16) { "Unexpected KHL page size" }
+            val types = (0 until rows.length()).map { rows.optJSONObject(it)?.optJSONObject("event")?.optInt("type_id", -1) ?: -1 }
+                .groupingBy { it }.eachCount().toSortedMap()
+            SportsDiagnostics.info("KHL day=$date stage=$stageId from=${from / 1000 - 1} to=${to / 1000} page=$page rows=${rows.length()} types=$types")
             for (i in 0 until rows.length()) {
                 val event = rows.getJSONObject(i).getJSONObject("event")
                 val id = event.getLong("id")
