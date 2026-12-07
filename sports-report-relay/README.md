@@ -8,7 +8,7 @@ guarantee inbox delivery.
 
 ## Installation on your own VPS
 
-Requires Python 3 and an HTTPS reverse proxy. Run as an unprivileged user. Use a private environment
+Requires Python 3. Use an HTTPS reverse proxy for remote access or explicit LAN mode for a trusted private network. Run as an unprivileged user. Use a private environment
 file readable only by the service user/root (0600), not Git or the APK. Example variable names:
 
     REPORT_TOKEN=<random 32+ character token, e.g. openssl rand -hex 32>
@@ -18,6 +18,7 @@ file readable only by the service user/root (0600), not Git or the APK. Example 
     SMTP_PASSWORD=<SMTP credential or Google app password>
     SMTP_TO=<your fixed report recipient>
     REPORT_PORT=8765
+    REPORT_BIND=127.0.0.1
 
 Use a dedicated SMTP credential. For Gmail, an app password requires an eligible account with
 2-step verification; do not use your ordinary Google password. If that is not available, use
@@ -46,3 +47,7 @@ titles: review the file if you do not want those titles sent. No IPTV URLs, acco
 names or general logs are intentionally included.
 
 This is a deployment example; no server or mailbox is provisioned by building the Android app.
+
+## Trusted LAN / Docker (no reverse proxy)
+
+Set REPORT_BIND to the VM's specific private IPv4 address (RFC1918), not 0.0.0.0. With Docker host networking, the service then listens on that address. Restart/recreate the container after changing its environment. In Tiviate enter http://<private-ip>:8765/sports-report and the same bearer token. HTTP is not encrypted: use only on a trusted LAN, restrict port 8765 to the local network or TV in the firewall, and never forward the port from the internet. SMTP to the mail provider continues using TLS. Public relay addresses still require HTTPS. The default remains loopback.

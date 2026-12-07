@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Private single-recipient sports diagnostics mail relay, behind HTTPS reverse proxy."""
+"""Private single-recipient sports diagnostics mail relay: loopback or explicit trusted LAN IP."""
 import hmac
+import ipaddress
 import os
 import smtplib
 import ssl
@@ -20,6 +21,22 @@ if not 32 <= len(TOKEN) <= 256 or not TOKEN.isascii():
 if any(c in SMTP_TO for c in "\r\n,;") or "@" not in SMTP_TO:
     raise ValueError("Configure exactly one recipient")
 last_attempt = float("-inf")
+LAN_NETWORKS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+def private_ipv4(host):
+    try:
+        addr = ipaddress.IPv4Address(host)
+        return any(addr in net for net in LAN_NETWORKS)
+    except ValueError:
+        return False
+
+
+def bind_address():
+    host = os.environ.get("REPORT_BIND", "127.0.0.1")
+    if host != "127.0.0.1" and not private_ipv4(host):
+        raise ValueError("REPORT_BIND must be loopback or a specific RFC1918 IPv4 address")
+    return host
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -44,6 +61,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         global last_attempt
+        if self.server.server_address[0] != "127.0.0.1" and not private_ipv4(self.client_address[0]):
+            return self.reply(403, "LAN clients only")
         if self.path != "/sports-report":
             return self.reply(404, "Not found")
         auth = self.headers.get("Authorization", "")
@@ -88,5 +107,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    # No public cleartext listener; configure a TLS reverse proxy on the same host.
-    HTTPServer(("127.0.0.1", int(os.environ.get("REPORT_PORT", "8765"))), Handler).serve_forever()
+    # Never bind wildcard/public addresses. Explicit LAN mode is cleartext, for trusted networks only.
+    HTTPServer((bind_address(), int(os.environ.get("REPORT_PORT", "8765"))), Handler).serve_forever()

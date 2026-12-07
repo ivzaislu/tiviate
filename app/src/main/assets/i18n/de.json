@@ -924,5 +924,6 @@
   "Choose a mail app and confirm sending": "Mail-App wählen und Versand bestätigen",
   "No mail app available": "Keine Mail-App verfügbar",
   "Mail delivery failed": "E-Mail-Versand fehlgeschlagen",
-  "Could not export sports report. Open Sports and try again.": "Bericht konnte nicht erstellt werden. Sport öffnen und erneut versuchen."
+  "Could not export sports report. Open Sports and try again.": "Bericht konnte nicht erstellt werden. Sport öffnen und erneut versuchen.",
+  "HTTP is allowed only for private IPv4 addresses. Use it only on a trusted LAN: the report and token are not encrypted.": "HTTP ist nur für private IPv4-Adressen erlaubt. Nur in einem vertrauenswürdigen LAN verwenden: Bericht und Token sind unverschlüsselt."
 }

@@ -37,6 +37,15 @@ class RelayTest(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_bind_restricts_lan_mode(self):
+        for host in ("127.0.0.1", "192.168.0.118", "10.0.0.2", "172.31.0.2"):
+            with patch.dict(os.environ, {"REPORT_BIND": host}):
+                self.assertEqual(host, server.bind_address())
+        for host in ("0.0.0.0", "8.8.8.8", "172.32.0.2", "localhost", "::"):
+            with patch.dict(os.environ, {"REPORT_BIND": host}):
+                with self.assertRaises(ValueError):
+                    server.bind_address()
+
     def test_authentication_fixed_recipient_attachment_and_rate_limit(self):
         text = "Tiviate sports matching diagnostics v1\nNO_TEAM | Example\n"
         with patch.object(server.smtplib, "SMTP_SSL") as smtp_factory:

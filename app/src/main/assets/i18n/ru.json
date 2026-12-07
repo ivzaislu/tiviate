@@ -986,5 +986,6 @@
   "Choose a mail app and confirm sending": "Выберите почтовое приложение и подтвердите отправку",
   "No mail app available": "Нет почтового приложения",
   "Mail delivery failed": "Не удалось отправить письмо",
-  "Could not export sports report. Open Sports and try again.": "Не удалось создать отчёт. Откройте Спорт и повторите."
+  "Could not export sports report. Open Sports and try again.": "Не удалось создать отчёт. Откройте Спорт и повторите.",
+  "HTTP is allowed only for private IPv4 addresses. Use it only on a trusted LAN: the report and token are not encrypted.": "HTTP разрешён только для частных IPv4-адресов. Используйте в доверенной локальной сети: отчёт и токен не шифруются."
 }

@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -66,16 +67,30 @@ internal object SportsReportDelivery {
         }.isSuccess
     }
 
+    /** HTTP is accepted only for literal RFC1918 IPv4 addresses on trusted local networks. */
+    internal fun relayUrl(endpoint: String): HttpUrl? {
+        val url = endpoint.toHttpUrlOrNull() ?: return null
+        if (url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null) return null
+        if (url.isHttps) return url
+        val parts = url.host.split('.')
+        if (parts.size != 4) return null
+        val ip = parts.map { it.toIntOrNull()?.takeIf { n -> n in 0..255 && n.toString() == it } ?: return null }
+        val privateAddress = ip[0] == 10 || ip[0] == 172 && ip[1] in 16..31 || ip[0] == 192 && ip[1] == 168
+        return url.takeIf { privateAddress }
+    }
+
     /** Optional private relay; recipient configured on the server, no SMTP secrets in the APK. */
     suspend fun relay(endpoint: String, token: String, text: String) = withContext(Dispatchers.IO) {
-        val url = endpoint.toHttpUrlOrNull() ?: error("Invalid relay URL")
-        require(url.isHttps && url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null)
+        val url = relayUrl(endpoint) ?: error("Invalid relay URL")
         require(token.length in 32..256 && token.all { it.code in 33..126 })
         val bytes = text.toByteArray(Charsets.UTF_8)
         check(bytes.size <= 4 * 1024 * 1024)
         // Do not share IPTV HTTP interceptors or forward a private token across redirects.
-        val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-            .retryOnConnectionFailure(false).callTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
+        val builder = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+            .retryOnConnectionFailure(false).callTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
+        // Direct LAN requests must not send the report/token through a configured HTTP proxy.
+        if (!url.isHttps) builder.proxy(java.net.Proxy.NO_PROXY)
+        val client = builder.build()
         client.newCall(Request.Builder().url(url).header("Authorization", "Bearer $token")
             .post(bytes.toRequestBody("text/plain; charset=utf-8".toMediaType())).build()).execute().use {
             check(it.code == 200) { "Relay rejected report" }

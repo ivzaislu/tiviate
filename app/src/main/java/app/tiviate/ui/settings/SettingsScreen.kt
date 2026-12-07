@@ -1222,10 +1222,11 @@ private fun SportsReportRows() {
     if (expanded) {
         Caption(t("Includes TV guide titles and matching reasons from existing caches. No additional sports requests. Review the report before sharing."))
         TvTextField(t("Report email"), email, { email = it }, tag = "sports_report_email")
-        TvTextField(t("Private mail relay URL (optional)"), relay, { relay = it }, tag = "sports_report_relay", hint = "https://…/sports-report")
+        TvTextField(t("Private mail relay URL (optional)"), relay, { relay = it }, tag = "sports_report_relay", hint = "http://192.168.x.x:8765/sports-report")
         if (relay.isNotBlank()) {
             TvTextField(t("Mail relay token"), token, { token = it }, tag = "sports_report_token", password = true)
             Caption(t("The private relay sends to its server-configured recipient. Without a relay, a mail app is required."))
+            Caption(t("HTTP is allowed only for private IPv4 addresses. Use it only on a trusted LAN: the report and token are not encrypted."))
         }
         ActionButton(t("Save sports report"), { export(false) }, tag = "sports_report_save")
         ActionButton(t("Send sports report by email"), { export(true) }, tag = "sports_report_send")
