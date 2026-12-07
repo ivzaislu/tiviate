@@ -904,5 +904,7 @@
   "Keep sports history": "Sportverlauf speichern",
   "Sports calendar ahead": "Sportkalender im Voraus",
   "Sports calendar": "Sportkalender",
-  "Prepared cards are saved on this device. TV schedules and archive playback still depend on your guide and provider.": "Vorbereitete Karten werden auf diesem Gerät gespeichert. TV-Programm und Archivwiedergabe hängen weiterhin vom Programmführer und Anbieter ab."
+  "Prepared cards are saved on this device. TV schedules and archive playback still depend on your guide and provider.": "Vorbereitete Karten werden auf diesem Gerät gespeichert. TV-Programm und Archivwiedergabe hängen weiterhin vom Programmführer und Anbieter ab.",
+  "NHL official data (experimental)": "Offizielle NHL-Daten (experimentell)",
+  "Use only with permission to access NHL data. Disabled by default. NHL receives your IP address and requested dates, not your playlist.": "Nur mit Berechtigung zum Zugriff auf NHL-Daten verwenden. Standardmäßig deaktiviert. Die NHL erhält Ihre IP-Adresse und angefragte Daten, nicht Ihre Wiedergabeliste."
 }

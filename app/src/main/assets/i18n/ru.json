@@ -966,5 +966,7 @@
   "Keep sports history": "Хранить историю спорта",
   "Sports calendar ahead": "Спортивный календарь вперёд",
   "Sports calendar": "Спортивный календарь",
-  "Prepared cards are saved on this device. TV schedules and archive playback still depend on your guide and provider.": "Готовые карточки сохраняются на устройстве. Расписание трансляций и архив зависят от телегида и провайдера."
+  "Prepared cards are saved on this device. TV schedules and archive playback still depend on your guide and provider.": "Готовые карточки сохраняются на устройстве. Расписание трансляций и архив зависят от телегида и провайдера.",
+  "NHL official data (experimental)": "Официальные данные НХЛ (экспериментально)",
+  "Use only with permission to access NHL data. Disabled by default. NHL receives your IP address and requested dates, not your playlist.": "Использовать только при наличии разрешения на доступ к данным НХЛ. По умолчанию выключено. НХЛ получает IP-адрес и запрашиваемые даты, но не ваш плейлист."
 }

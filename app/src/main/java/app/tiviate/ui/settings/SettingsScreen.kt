@@ -1198,6 +1198,9 @@ private fun SportsSection() {
         ToggleRow(t("Match TV / Sportbox (experimental)"), settings.sportsMatchTv,
             { update { it.copy(sportsMatchTv = !it.sportsMatchTv) } }, tag = "setting_sports_match_tv")
         Caption(t("Optional Russian-language match data and emblems. Match TV receives your IP address and requested dates, never your TV guide or playlist."))
+        ToggleRow(t("NHL official data (experimental)"), settings.sportsNhl,
+            { update { it.copy(sportsNhl = !it.sportsNhl) } }, tag = "setting_sports_nhl")
+        Caption(t("Use only with permission to access NHL data. Disabled by default. NHL receives your IP address and requested dates, not your playlist."))
         val artwork = settings.sportsArtwork ?: settings.sportsScores
         ToggleRow(t("Club and league emblems"), artwork, { update { it.copy(sportsArtwork = !(it.sportsArtwork ?: it.sportsScores)) } }, tag = "setting_sports_artwork")
         Caption(t("Loads club directories and recent match metadata for TV guide artwork independently of scores. Only league identifiers and dates are sent."))

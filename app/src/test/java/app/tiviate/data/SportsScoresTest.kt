@@ -56,6 +56,9 @@ class SportsScoresTest {
     private val espn = SportsEndpoints.espn
     private val cricket = SportsEndpoints.cricket
     private val khl = SportsEndpoints.khl
+    private val nhl = SportsEndpoints.nhl
+    private val nhlAsked = CopyOnWriteArrayList<String>()
+    private var nhlAnswer: ((String) -> MockResponse)? = null
     private val matchTv = SportsEndpoints.matchTv
     private val matchTvAsked = CopyOnWriteArrayList<String>()
     private var matchTvAnswer: ((String) -> MockResponse)? = null
@@ -72,6 +75,10 @@ class SportsScoresTest {
                     matchTvAsked += date
                     return matchTvAnswer?.invoke(date) ?: MockResponse().setResponseCode(503)
                 }
+                if (url.encodedPath.startsWith("/nhl/")) {
+                    nhlAsked += url.encodedPath
+                    return nhlAnswer?.invoke(url.encodedPath.substringAfterLast('/')) ?: MockResponse().setResponseCode(503)
+                }
                 if (url.encodedPath.startsWith("/khl/")) {
                     khlAsked += url.encodedPath
                     return khlAnswer?.invoke(request) ?: MockResponse().setResponseCode(503)
@@ -85,6 +92,7 @@ class SportsScoresTest {
         SportsEndpoints.espn = server.url("/espn").toString()
         SportsEndpoints.cricket = server.url("/espn/cricket/scorepanel").toString()
         SportsEndpoints.khl = server.url("/khl").toString()
+        SportsEndpoints.nhl = server.url("/nhl").toString()
         SportsEndpoints.matchTv = server.url("/matchtv").toString()
     }
 
@@ -93,9 +101,35 @@ class SportsScoresTest {
         SportsEndpoints.espn = espn
         SportsEndpoints.cricket = cricket
         SportsEndpoints.khl = khl
+        SportsEndpoints.nhl = nhl
         SportsEndpoints.matchTv = matchTv
         server.shutdown()
         db.close()
+    }
+
+    @Test
+    fun nhlOptInUsesOneSourcePerDateAndFallsBackToEspnOnFailure() = runBlocking {
+        zone = TimeZone.getTimeZone("America/New_York")
+        scoresOn(NhlJson.LEAGUE)
+        val dateKey = "20261129"
+        answers["${NhlJson.LEAGUE}|$dateKey"] = day(event("espn-nhl", now - 15 * MIN,
+            Team("21", "Colorado Avalanche"), Team("2", "New York Islanders"), state = "in"))
+        val before = scores.board(null, SportsDay.TODAY)!!
+        assertTrue(nhlAsked.isEmpty())
+        assertTrue(before.leagues.flatMap { it.second }.any { it.game.id == "espn-nhl" })
+        store.update { it.copy(sportsNhl = true) }
+        nhlAnswer = { date -> MockResponse().setBody("""{"currentDate":"$date","games":[{"id":2026020400,"gameDate":"$date","startTimeUTC":"2026-11-29T14:45:00Z","gameState":"LIVE","homeTeam":{"id":2,"name":{"default":"New York Islanders"},"abbrev":"NYI","score":1},"awayTeam":{"id":21,"name":{"default":"Colorado Avalanche"},"abbrev":"COL","score":2}}]}""") }
+        val native = scores.board(null, SportsDay.TODAY)!!
+        assertEquals(listOf("nhl:2026020400"), native.leagues.flatMap { it.second }.map { it.game.id })
+        assertEquals(1, nhlAsked.size)
+        now += 61_000
+        nhlAnswer = { MockResponse().setResponseCode(503) }
+        val fallback = scores.board(null, SportsDay.TODAY)!!
+        assertEquals(listOf("espn-nhl"), fallback.leagues.flatMap { it.second }.map { it.game.id })
+        assertEquals(2, nhlAsked.size)
+        store.update { it.copy(sportsNhl = false) }
+        scores.board(null, SportsDay.TODAY)
+        assertEquals(2, nhlAsked.size)
     }
 
     @Test

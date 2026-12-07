@@ -218,7 +218,13 @@ internal object SportsArtwork {
                 first.copy(names = sides.flatMap { it.names + it.name + it.short }.distinct(),
                     score = null, winner = false, logoUrl = sides.firstNotNullOfOrNull { it.logoUrl })
             }
-        if (leagueId == null || teams.none { it.id?.startsWith("matchtv:") == true }) return teams
+        if (leagueId == null) return teams
+        if (leagueId == NhlJson.LEAGUE && teams.any { it.id?.startsWith("nhl:") == true }) {
+            val (native, others) = teams.partition { it.id?.startsWith("nhl:") == true }
+            val (matchTv, espn) = others.partition { it.id?.startsWith("matchtv:") == true }
+            return mergeTeams(leagueId, mergeTeams(leagueId, native, espn), matchTv)
+        }
+        if (teams.none { it.id?.startsWith("matchtv:") == true }) return teams
         val (extra, original) = teams.partition { it.id?.startsWith("matchtv:") == true }
         return mergeTeams(leagueId, original, extra)
     }

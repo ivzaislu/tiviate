@@ -324,6 +324,7 @@ data class AppSettings(
     /** null preserves existing users' opt-in: artwork follows scores until explicitly changed. */
     val sportsArtwork: Boolean? = null,
     val sportsMatchTv: Boolean = false,
+    val sportsNhl: Boolean = false,
     /** The leagues picked (ids from [app.tiviate.core.sports.Leagues]); null = the device country's, empty = none. */
     val sportsLeagues: Set<String>? = null,
     val sportsAllLeagues: Boolean = false,
@@ -557,6 +558,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[SPORTS_SCORES] = next.sportsScores
             p.setOrRemove(SPORTS_ARTWORK, next.sportsArtwork)
             p[SPORTS_MATCH_TV] = next.sportsMatchTv
+            p[SPORTS_NHL] = next.sportsNhl
             p.setOrRemove(SPORTS_LEAGUES, next.sportsLeagues)
             p[SPORTS_ALL_LEAGUES] = next.sportsAllLeagues
             p[SPORTS_PAST_DAYS] = next.sportsPastDays.coerceIn(1, 14)
@@ -719,6 +721,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         sportsScores = p[SPORTS_SCORES] ?: false,
         sportsArtwork = p[SPORTS_ARTWORK],
         sportsMatchTv = p[SPORTS_MATCH_TV] ?: false,
+        sportsNhl = p[SPORTS_NHL] ?: false,
         sportsLeagues = p[SPORTS_LEAGUES],
         sportsAllLeagues = p[SPORTS_ALL_LEAGUES] ?: false,
         sportsPastDays = (p[SPORTS_PAST_DAYS] ?: 7).coerceIn(1, 14),
@@ -883,6 +886,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val SPORTS_SCORES = booleanPreferencesKey("sports_scores")
         private val SPORTS_ARTWORK = booleanPreferencesKey("sports_artwork")
         private val SPORTS_MATCH_TV = booleanPreferencesKey("sports_match_tv")
+        private val SPORTS_NHL = booleanPreferencesKey("sports_nhl")
         private val SPORTS_LEAGUES = stringSetPreferencesKey("sports_leagues")
         private val SPORTS_ALL_LEAGUES = booleanPreferencesKey("sports_all_leagues")
         private val SPORTS_PAST_DAYS = intPreferencesKey("sports_past_days")
