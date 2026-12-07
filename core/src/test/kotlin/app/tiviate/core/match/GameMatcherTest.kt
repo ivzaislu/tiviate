@@ -76,6 +76,18 @@ class GameMatcherTest {
     }
 
     @Test
+    fun multilingualTeamsAndNamedOpponentAreNotGuesses() {
+        val nba = game("basketball/nba", side("Chicago Bulls"), side("New York Knicks"))
+        assertEquals(Seen.SURE, seen(nba, "Баскетбол. НБА: Чикаго Буллз – Нью-Йорк Никс"))
+        val nhl = game("hockey/nhl", side("Montreal Canadiens"), side("Florida Panthers"))
+        assertEquals(Seen.SURE, seen(nhl, "Hokejs: NHL. Monreālas «Canadiens» – Floridas «Panthers»"))
+        val celtics = game("basketball/nba", side("Boston Celtics"), side("Atlanta Hawks"))
+        assertNull(seen(celtics, "NBA: Boston Celtics – Charlotte Hornets"))
+        assertEquals(Seen.MAYBE, seen(celtics, "NBA: Boston Celtics"))
+        assertEquals(Seen.SURE, seen(celtics, "НБА: Бостон Селтикс – Атланта Хоукс"))
+    }
+
+    @Test
     fun wholeWordsOnly() {
         val heatCavaliers = game("basketball/nba", side("Cleveland Cavaliers", "Cavaliers"), side("Miami Heat", "Heat"))
         assertNull(seen(heatCavaliers, "Heathrow: Britain's Busiest Airport"))

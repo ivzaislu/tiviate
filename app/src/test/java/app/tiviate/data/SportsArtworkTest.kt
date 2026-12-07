@@ -70,6 +70,37 @@ class SportsArtworkTest {
         assertNull(SportsArtwork.pastMatch(art, listOf(future), future.startMs - 12 * 3_600_000L).previousGameId)
     }
 
+    @Test fun screenshotGuideFormatsResolveWithoutExtraNetworkOrScores() {
+        fun team(id: String, name: String) = Side(id, name, name, emptyList(), null, false, "https://example.test/$id.png")
+        fun expect(league: String, title: String, home: String, away: String) {
+            assertEquals(title, league, SportsArtwork.guideLeague(title, null, null, emptyList()))
+            val art = SportsArtwork.guide(title, league, listOf(team("a", home), team("b", away)))
+            assertEquals(title, "a", art?.first?.id)
+            assertEquals(title, "b", art?.second?.id)
+            assertNull(art?.first?.score)
+        }
+        expect("basketball/nba", "› Баскетбол. НБА: Чикаго Буллз – Нью-Йорк Никс", "Chicago Bulls", "New York Knicks")
+        expect("hockey/nhl", "Hokejs: NHL. Monreālas «Canadiens» – Floridas «Panthers»", "Montreal Canadiens", "Florida Panthers")
+        expect("soccer/ger.1", "Футбол. Чемпионат Германии, РБ Лейпциг – Майнц", "RB Leipzig", "Mainz 05")
+        expect("soccer/fra.1", "Страсбур – Лорьян. Футбол. Чемпионат Франции", "Strasbourg", "Lorient")
+        expect("soccer/sco.1", "Live SPFL (Hibernian v Rangers 07.12), 210min.", "Hibernian", "Rangers")
+        expect("soccer/sco.1", "› FC Hibernian – Glasgow Rangers. Scottish Premiership (17. Spieltag)", "Hibernian", "Rangers")
+        expect("soccer/eng.1", "Everton – Fulham – English Premier League 2026/2027", "Everton", "Fulham")
+        expect("soccer/esp.1", "Barcelona – Celta de Vigo – Spanish LaLiga 2026/2027", "Barcelona", "Celta Vigo")
+        expect("soccer/esp.1", "La Liga: Barcelona-Celta Vigo Etapa 15", "Barcelona", "Celta Vigo")
+        expect("soccer/esp.1", "Футбол. Испания. 14 тур. Реал Бетис – Райо Вальекано", "Real Betis", "Rayo Vallecano")
+        expect("soccer/eng.1", "Футбол. АПЛ, 14 тур, Брентфорд – Манчестер Сити", "Brentford", "Manchester City")
+        expect("soccer/uefa.europa", "Royale Union Saint-Gilloise – Lech Poznań. Piłka nożna: Liga Europy UEFA", "Union Saint-Gilloise", "Lech Poznan")
+        expect("soccer/uefa.europa", "FC Salzburg – FC Ararat-Armenia. Piłka nożna: Liga Europy UEFA", "Red Bull Salzburg", "Ararat-Armenia")
+        expect("soccer/fra.1", "Monaco – Angers – French Ligue 1 2026/2027", "Monaco", "Angers")
+        expect("soccer/por.1", "Sporting Lissabon – Maritimo Funchal. Primeira Liga (13. Spieltag)", "Sporting CP", "Maritimo")
+        expect("basketball/mens-college-basketball", "NCAA Men's Basketball: Georgia vs. Duke", "Georgia", "Duke")
+        val teams = listOf(team("a", "Barcelona"), team("b", "Celta Vigo"), team("c", "Real Madrid"))
+        assertNull(SportsArtwork.guide("Barcelona – Celta Vigo – Real Madrid", "soccer/esp.1", teams))
+        assertNull(SportsArtwork.guide("Barcelona – Celta Vigo. La Liga Highlights", "soccer/esp.1", teams))
+        assertNull(SportsArtwork.guide("Barcelona – Unknown", "soccer/esp.1", teams))
+    }
+
     @Test fun historicalClubsEnrichGuideWithoutLeakingScores() {
         val a = Side("a", "Барыс", "Барыс", listOf("Барыс"), "2", false, "https://example.test/a.png")
         val b = Side("b", "Спартак", "Спартак", listOf("Спартак"), "5", true, "https://example.test/b.png")

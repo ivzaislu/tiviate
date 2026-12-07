@@ -24,7 +24,9 @@ data class GuideArtwork(val league: String, val first: Side, val second: Side, v
 internal object SportsArtwork {
     private val marks = Regex("\\p{Mn}+")
     private val nonWord = Regex("[^\\p{L}\\p{N}]+")
-    private val separators = Regex("\\s+(?:[-–—/]|vs?\\.?|против|at|@)\\s+", RegexOption.IGNORE_CASE)
+    // Compact dashes can also be inside a club's name. Consider them as candidates,
+    // but accept only a unique pair of complete aliases on both sides.
+    private val separators = Regex("\\s+(?:[-–—/]|vs?\\.?|против|at|@)\\s+|[–—]|(?<=[\\p{L}\\p{N}])-(?=[\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
     private val ambiguousHockeyNames = setOf("динамо", "dynamo", "dinamo", "мхк динамо", "mhk dynamo", "mhc dynamo", "хк динамо")
     private val clubWords = setOf("fc", "afc", "acf", "cf", "hc", "hk", "fk", "sc", "ac", "fk", "pfc", "хк", "фк", "фкк")
     private fun fold(text: String): String = nonWord.replace(
@@ -45,10 +47,15 @@ internal object SportsArtwork {
         "soccer/uefa.europa.conf" to listOf("liga konferencji uefa", "liga konferencji", "лига конференций", "uefa conference league"),
         "soccer/uefa.champions" to listOf("liga mistrzow", "лига чемпионов", "uefa champions league"),
         "soccer/uefa.europa" to listOf("liga europy", "лига европы", "uefa europa league"),
-         "soccer/ger.1" to listOf("бундеслига"),
+        "soccer/ger.1" to listOf("бундеслига", "чемпионат германии", "german bundesliga"),
+        "soccer/fra.1" to listOf("чемпионат франции", "французская лига 1", "french ligue 1"),
+        "soccer/sco.1" to listOf("scottish premiership", "spfl", "чемпионат шотландии"),
+        "soccer/por.1" to listOf("primeira liga", "чемпионат португалии"),
+        "basketball/nba" to listOf("нба", "nba", "puchar nba"),
+        "basketball/mens-college-basketball" to listOf("ncaa men s basketball", "ncaa mens basketball"),
         "soccer/ita.1" to listOf("серия а", "чемпионат италии"),
-        "soccer/eng.1" to listOf("английская премьер лига", "апл", "чемпионат англии"),
-        "soccer/esp.1" to listOf("ла лига", "чемпионат испании"),
+        "soccer/eng.1" to listOf("английская премьер лига", "англия премьер лига", "english premier league", "апл", "чемпионат англии"),
+        "soccer/esp.1" to listOf("ла лига", "чемпионат испании", "футбол испания", "spanish laliga"),
         "soccer/esp.2" to listOf("сегунда"),
         "soccer/ita.2" to listOf("серия b", "серия б"),
         "soccer/ger.2" to listOf("вторая бундеслига", "2 бундеслига"),
@@ -68,8 +75,12 @@ internal object SportsArtwork {
         hintSource = source
         return hintsCache
     }
-    private val prefixBoundary = Regex("[.:]\\s+")
-    private val suffixBoundary = Regex("[.,;:]\\s+|\\s+\\(")
+    private val prefixBoundary = Regex("[.:,;]\\s+|\\s*\\(\\s*|\\s+[-–—]\\s+")
+    private val suffixBoundary = Regex("[.,;:]\\s+|\\s+\\(|\\s+[-–—]\\s+")
+    private val roundSuffix = Regex("(?iu)\\s+(?:etapa|spieltag|matchday|round|тур)\\s*\\d{1,3}\\s*[.)]?$")
+    private val dateSuffix = Regex("(?iu)\\s+\\d{1,2}\\.\\d{1,2}(?:\\.\\d{2,4})?\\)?(?:\\s*,\\s*\\d+\\s*min\\.?)?\\s*$")
+    private val metadataSuffix = Regex("(?iu)^(?:\\(?\\d{1,3}[.]?\\s*(?:spieltag|тур|round|matchday)\\b|\\d+\\s*min\\b|etapa\\s+\\d+|\\d{4}/\\d{2,4}).*")
+    private val nonMatchShow = Regex("(?iu)(?:^|[^\\p{L}])(?:highlights(?:show)?|shot clock|podcast|rezumat(?:e)?|обзор|подкаст)(?:$|[^\\p{L}])")
     private data class MatcherKey(val league: String, val teams: List<Side>)
     private val matcherCache = LinkedHashMap<MatcherKey, (String) -> GuideArtwork?>(24, .75f, true)
     private val matcherLock = Any()
@@ -92,7 +103,14 @@ internal object SportsArtwork {
         val matches = hints().filter { it.second in text }
         // Do not mistake "2. Bundesliga" for Bundesliga or a nested name for another league.
         val specific = matches.filter { m -> matches.none { n -> n.first != m.first && m.second in n.second && n.second.length > m.second.length } }
-        return specific.map { it.first }.distinct().singleOrNull()
+        val ids = specific.map { it.first }.distinct()
+        if (ids.size <= 1) return ids.singleOrNull()
+        // The dynamic catalogue may repeat the exact words of a known league. Prefer
+        // an explicit curated hint only if every other candidate shares that hint.
+        val curated = specific.filter { (id, word) -> extraHints[id].orEmpty().any { " " + fold(it) + " " == word } }
+        return curated.map { it.first }.distinct().singleOrNull()?.takeIf { id ->
+            specific.all { candidate -> candidate.first == id || curated.any { it.second == candidate.second } }
+        }
     }
 
     fun httpsImage(value: String?): String? = value?.trim()?.let { if (it.startsWith("//")) "https:$it" else it }
@@ -153,41 +171,47 @@ internal object SportsArtwork {
             }
         }
         return match@{ title ->
-        // Strip explicit league prefixes and descriptive suffixes only at punctuation boundaries.
-        if (title.length > 512) return@match null
-        // Some guides put a league heading before a second matchup separator:
-        // "Eishockey: NHL – Colorado Avalanche @ New York Islanders".
-        // Strip a heading only when it names this exact league and does not itself match a club.
-        val firstSep = separators.find(title) ?: return@match null
-        val matchTitle = if (firstSep.next() != null) {
-            val prefix = title.substring(0, firstSep.range.first)
-            val folded = fold(prefix)
-            if (SportsArtwork.league(prefix, null) != leagueId ||
-                names.keys.any { alias -> alias.length >= 4 && " $alias " in " $folded " }) return@match null
-            title.substring(firstSep.range.last + 1)
-        } else title
-        val sep = separators.find(matchTitle) ?: return@match null
-        if (sep.next() != null) return@match null
-        val left = matchTitle.substring(0, sep.range.first)
-        val right = matchTitle.substring(sep.range.last + 1)
-        fun unique(values: List<String>): Side? {
-            val candidates = values.flatMap { raw -> listOf(fold(raw), bare(raw)).distinct().flatMap { names[it].orEmpty() } }
-                .distinctBy { it.id ?: it.name }
-            return candidates.singleOrNull()
-        }
-        val leftVariants = mutableListOf(left)
-        // Only a prefix that identifies this exact league is removable.
-        prefixBoundary.findAll(left).forEach { m ->
-            if (SportsArtwork.league(left.substring(0, m.range.first), null) == leagueId) leftVariants += left.substring(m.range.last + 1)
-        }
-        val rightVariants = mutableListOf(right)
-        suffixBoundary.findAll(right).forEach { m ->
-            rightVariants += right.substring(0, m.range.first)
-        }
-        val first = unique(leftVariants) ?: return@match null
-        val second = unique(rightVariants) ?: return@match null
-        if (first.id == second.id || (first.logoUrl == null && second.logoUrl == null)) return@match null
-        GuideArtwork(leagueId, first.copy(score = null, winner = false), second.copy(score = null, winner = false))
+            if (title.length > 512 || nonMatchShow.containsMatchIn(title)) return@match null
+            val splits = separators.findAll(title).take(13).toList()
+            if (splits.isEmpty() || splits.size > 12) return@match null
+            fun exact(raw: String): List<Side> = listOf(fold(raw), bare(raw)).distinct()
+                .flatMap { names[it].orEmpty() }.distinctBy { it.id ?: it.name }
+            fun hasClub(raw: String): Boolean {
+                val text = " " + fold(raw) + " "
+                return names.keys.any { it.length >= 3 && (" " + it + " ") in text }
+            }
+            fun leagueMeta(raw: String): Boolean = SportsArtwork.league(raw, null) == leagueId && !hasClub(raw)
+            fun suffixMeta(raw: String): Boolean = leagueMeta(raw) ||
+                (metadataSuffix.matches(raw.trim()) && !hasClub(raw)) ||
+                (fold(raw) in setOf("live", "прямой эфир", "прямая трансляция", "повтор", "replay",
+                    "wiederholung", "na zywo", "powtorka"))
+            fun leftMatches(raw: String): List<Side> {
+                val direct = exact(raw)
+                if (direct.isNotEmpty()) return direct
+                return prefixBoundary.findAll(raw).take(12).filter { leagueMeta(raw.substring(0, it.range.first)) }
+                    .flatMap { exact(raw.substring(it.range.last + 1)).asSequence() }
+                    .distinctBy { it.id ?: it.name }.toList()
+            }
+            fun rightMatches(raw: String): List<Side> {
+                val direct = exact(raw)
+                if (direct.isNotEmpty()) return direct
+                val variants = mutableListOf<String>()
+                roundSuffix.find(raw)?.let { variants += raw.substring(0, it.range.first) }
+                dateSuffix.find(raw)?.let { variants += raw.substring(0, it.range.first) }
+                suffixBoundary.findAll(raw).take(12).forEach { m ->
+                    if (suffixMeta(raw.substring(m.range.last + 1))) variants += raw.substring(0, m.range.first)
+                }
+                return variants.flatMap(::exact).distinctBy { it.id ?: it.name }
+            }
+            val candidates = LinkedHashMap<Pair<String?, String?>, Pair<Side, Side>>()
+            for (sep in splits) {
+                val a = leftMatches(title.substring(0, sep.range.first)).singleOrNull() ?: continue
+                val b = rightMatches(title.substring(sep.range.last + 1)).singleOrNull() ?: continue
+                if (a.id == b.id || (a.logoUrl == null && b.logoUrl == null)) continue
+                candidates[a.id to b.id] = a to b
+            }
+            val (first, second) = candidates.values.singleOrNull() ?: return@match null
+            GuideArtwork(leagueId, first.copy(score = null, winner = false), second.copy(score = null, winner = false))
         }
     }
 
