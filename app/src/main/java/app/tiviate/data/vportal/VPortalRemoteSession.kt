@@ -62,23 +62,40 @@ internal class VPortalRemoteSession(
             if (exact.size > 1) return RemoteVodSelection.Unresolved.AMBIGUOUS
             exact.singleOrNull()?.let { return RemoteVodSelection.Movie(it) }
         }
+        val searchKey = VPortalIdentity.searchMovieMembership(e.title, e.locator)
+            ?: return RemoteVodSelection.Unresolved.CATEGORY_REQUIRED
         val candidates = aliases.flatMap { dao.remoteMovieAlias(p.id, it) }.distinctBy { it.streamId }
-        if (candidates.size > 1) return RemoteVodSelection.Unresolved.AMBIGUOUS
-        if (dao.hasLegacyRemoteMovies(p.id)) return RemoteVodSelection.Unresolved.LEGACY_IDENTITIES
-        if (membership == null) {
-            // Search may reuse a known exact-title/alias match, but never creates a new global ID.
-            val old = candidates.singleOrNull() ?: return RemoteVodSelection.Unresolved.CATEGORY_REQUIRED
-            return if (old.name.trim().equals(e.title.trim(), ignoreCase = true)) RemoteVodSelection.Movie(old)
-                else RemoteVodSelection.Unresolved.AMBIGUOUS
+        val exactRoute = candidates.filter {
+            VPortalIdentity.searchMovieMembership(it.name, it.portalCommand) == searchKey
         }
-        if (candidates.isNotEmpty()) return RemoteVodSelection.Unresolved.AMBIGUOUS
-        if (aliases.isEmpty()) return RemoteVodSelection.Unresolved.CATEGORY_REQUIRED
-        val id = StalkerLibrary.stableId("vportal-movie", membership)
+        if (exactRoute.size > 1) return RemoteVodSelection.Unresolved.AMBIGUOUS
+        if (membership == null) {
+            // Opening a search hit does not require a local catalogue. Reuse an exact
+            // playback locator, not a possibly shared provider ID or the name alone.
+            exactRoute.singleOrNull()?.let { return RemoteVodSelection.Movie(it) }
+            val saved = dao.remoteMovieMembership(p.id, searchKey)
+            if (saved.size > 1) return RemoteVodSelection.Unresolved.AMBIGUOUS
+            saved.singleOrNull()?.let {
+                return if (VPortalIdentity.searchMovieMembership(it.name, it.portalCommand) == searchKey)
+                    RemoteVodSelection.Movie(it) else RemoteVodSelection.Unresolved.RESERVED_KEY
+            }
+        } else {
+            // Reuse a search-saved movie if its playback locator also matches in the
+            // category. Distinct real category memberships are not merged.
+            exactRoute.singleOrNull()?.takeIf {
+                VPortalIdentity.isSearchMembership(it.portalId, searchKey)
+            }?.let { return RemoteVodSelection.Movie(it) }
+            if (candidates.isNotEmpty()) return RemoteVodSelection.Unresolved.AMBIGUOUS
+            if (aliases.isEmpty()) return RemoteVodSelection.Unresolved.CATEGORY_REQUIRED
+        }
+        if (dao.hasLegacyRemoteMovies(p.id)) return RemoteVodSelection.Unresolved.LEGACY_IDENTITIES
+        val durableMembership = membership ?: searchKey
+        val id = StalkerLibrary.stableId("vportal-movie", durableMembership)
         if (dao.movie(p.id, id) != null || dao.remoteKeyHasUserState(p.id, "movie:$id", null))
             return RemoteVodSelection.Unresolved.RESERVED_KEY
         val row = MovieEntity(p.id, id, e.title, e.categoryPath, e.poster, e.metadata["rating"],
             "mp4", null, Int.MAX_VALUE, System.currentTimeMillis(),
-            portalId = VPortalIdentity.encode(membership, aliases.toSet()), portalCommand = e.locator,
+            portalId = VPortalIdentity.encode(durableMembership, aliases.toSet()), portalCommand = e.locator,
             portalPlot = e.plot, portalGenre = e.metadata["genre"], portalYear = e.metadata["year"])
         if (persist && dao.insertRemoteMovie(row) == -1L) return RemoteVodSelection.Unresolved.RESERVED_KEY
         return RemoteVodSelection.Movie(row)
@@ -115,7 +132,7 @@ internal class VPortalRemoteSession(
             // A title saved from search may later be opened from its category, retaining
             // the same history key. Do not merge two real category memberships.
             exactRoute.singleOrNull()?.takeIf {
-                VPortalIdentity.isSearchSeriesMembership(it.portalId, searchKey)
+                VPortalIdentity.isSearchMembership(it.portalId, searchKey)
             }?.let { return RemoteVodSelection.Series(it) }
             if (candidates.isNotEmpty()) return RemoteVodSelection.Unresolved.AMBIGUOUS
         }

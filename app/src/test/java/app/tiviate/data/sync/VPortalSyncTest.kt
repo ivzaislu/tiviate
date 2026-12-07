@@ -525,6 +525,52 @@ class VPortalSyncTest {
         assertEquals(2, h.db.vod().libraryCount(p.id).first())
     }
 
+    @Test fun searchMoviesOpenWithoutCategoryAndResolveFreshPlaybackLinks() = runBlocking {
+        var linkVersion = 0
+        h.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val body = JSONObject(request.body.readUtf8())
+                return when (body.optString("cmd")) {
+                    "" -> text("""{"type":"videoportal","items":[{"type":"category","title":"Films","request":{"cmd":"films"}}]}""")
+                    "search" -> text("""{"type":"category","items":[
+                        {"type":"stream","fid":"shared","title":"Film A","request":{"cmd":"play","fid":"shared","version":1}},
+                        {"type":"stream","fid":"shared","title":"Film A","request":{"cmd":"play","fid":"shared","version":2}},
+                        {"type":"stream","title":"Direct film","url":"https://example.test/direct.mp4?v=${++linkVersion}"}]}""")
+                    "films" -> text("""{"type":"category","items":[
+                        {"type":"stream","fid":"shared","title":"Film A","request":{"cmd":"play","fid":"shared","version":1}}]}""")
+                    "play" -> text("""{"type":"stream","url":"https://example.test/movie.mp4?v=${body.getInt("version")}"}""")
+                    else -> text("unexpected", 400)
+                }
+            }
+        }
+        val p = playlist()
+        val remote = requireNotNull(library.openRemoteCatalogue(p))
+        val hits = remote.search("Film").entries.filterIsInstance<VodCatalogEntry.Title>()
+        assertEquals(3, hits.size)
+        assertTrue(hits.all { it.membershipId == null })
+        val previews = hits.map { remote.select(it, persist = false) as app.tiviate.data.catalog.RemoteVodSelection.Movie }
+        assertEquals(3, previews.map { it.row.streamId }.distinct().size)
+        assertEquals(0, h.db.vod().libraryCount(p.id).first())
+        val repo = h.repo()
+        val saved = hits.zip(previews).map { (entry, preview) ->
+            repo.persistRemoteVod(app.tiviate.data.catalog.RemoteTitleHandle(remote, entry, preview))
+                as app.tiviate.data.catalog.RemoteVodSelection.Movie
+        }
+        assertEquals(previews.map { it.row.streamId }, saved.map { it.row.streamId })
+        assertEquals(3, h.db.vod().libraryCount(p.id).first())
+        val provider = VPortalLibrary(h.http)
+        assertEquals("https://example.test/movie.mp4?v=1", provider.resolve(p, requireNotNull(saved[0].row.portalCommand)))
+        assertEquals("https://example.test/movie.mp4?v=2", provider.resolve(p, requireNotNull(saved[1].row.portalCommand)))
+        assertEquals("https://example.test/direct.mp4?v=2", provider.resolve(p, requireNotNull(saved[2].row.portalCommand)))
+        val reopened = remote.select(hits[2], persist = false) as app.tiviate.data.catalog.RemoteVodSelection.Movie
+        assertEquals(saved[2].row.streamId, reopened.row.streamId)
+        val category = remote.root().entries.filterIsInstance<VodCatalogEntry.Category>().single()
+        val categoryMovie = remote.page(category.cursor).entries.filterIsInstance<VodCatalogEntry.Title>().single()
+        val fromCategory = remote.select(categoryMovie, persist = false) as app.tiviate.data.catalog.RemoteVodSelection.Movie
+        assertEquals(saved[0].row.streamId, fromCategory.row.streamId)
+        assertEquals(3, h.db.vod().libraryCount(p.id).first())
+    }
+
     @Test fun remoteSelectionKeepsLocalKeysAndNeverImportsUnselectedTitles() = runBlocking {
         h.server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -575,7 +621,9 @@ class VPortalSyncTest {
         val results = remote.search("First").entries.filterIsInstance<VodCatalogEntry.Title>()
         assertEquals(movie.streamId, (remote.select(results[0]) as app.tiviate.data.catalog.RemoteVodSelection.Movie).row.streamId)
         assertEquals(series.seriesId, (remote.select(results[2]) as app.tiviate.data.catalog.RemoteVodSelection.Series).row.seriesId)
-        assertEquals(app.tiviate.data.catalog.RemoteVodSelection.Unresolved.CATEGORY_REQUIRED, remote.select(results[1]))
+        val searchOnly = remote.select(results[1], persist = false) as app.tiviate.data.catalog.RemoteVodSelection.Movie
+        assertEquals("Second", searchOnly.row.name)
+        assertEquals(2, h.db.vod().libraryCount(p.id).first())
         val other = remote.page(cats[1].cursor).entries.filterIsInstance<VodCatalogEntry.Title>().single()
         assertEquals(app.tiviate.data.catalog.RemoteVodSelection.Unresolved.AMBIGUOUS, remote.select(other))
         assertEquals(2, h.db.vod().libraryCount(p.id).first())
@@ -630,7 +678,9 @@ class VPortalSyncTest {
         val title = first.entries.filterIsInstance<VodCatalogEntry.Title>().single()
         assertNull(title.membershipId)
         assertTrue(cursor.search)
-        assertEquals(app.tiviate.data.catalog.RemoteVodSelection.Unresolved.CATEGORY_REQUIRED, remote.select(title))
+        val preview = remote.select(title, persist = false) as app.tiviate.data.catalog.RemoteVodSelection.Series
+        assertEquals("Drama", preview.row.name)
+        assertEquals(0, h.db.vod().libraryCount(p.id).first())
         val reconstructed = app.tiviate.data.catalog.VodCatalogCursor(cursor.owner, cursor.route,
             cursor.categoryKey, cursor.categoryPath, cursor.search, cursor.inheritedMetadata)
         assertSame(first, remote.page(reconstructed))

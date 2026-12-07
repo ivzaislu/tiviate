@@ -49,7 +49,23 @@ object VPortalIdentity {
         } catch (_: org.json.JSONException) { null }
     }
 
-    internal fun isSearchSeriesMembership(portalId: String?, membership: String): Boolean =
+    /** A movie request identifies the playback operation. A direct-link row has only a
+     * container/row locator: keep that exact scope rather than guessing a global provider ID. */
+    internal fun searchMovieMembership(title: String, locator: String?): String? {
+        if (locator == null) return null
+        return try {
+            val ref = JSONObject(locator)
+            val request = ref.optJSONObject("request")
+            val container = ref.optJSONObject("container")
+            val identity = ref.optString("identity")
+            val usable = request != null && request.length() > 0 ||
+                container != null && container.length() > 0 && hashPattern.matches(identity) && ref.has("category")
+            if (!usable) null
+            else digest("search-movie:" + title.trim().lowercase(java.util.Locale.ROOT) + "\u0000" + canonical(ref))
+        } catch (_: org.json.JSONException) { null }
+    }
+
+    internal fun isSearchMembership(portalId: String?, membership: String): Boolean =
         portalId?.split(':')?.let { it.size >= 2 && it[0] == VERSION && it[1] == membership } == true
 
     fun encode(legacy: String, aliases: Set<String>): String =
