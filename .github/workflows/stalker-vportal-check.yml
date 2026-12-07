@@ -1,7 +1,7 @@
 name: Stalker and VPortal regression
 on:
   push:
-    branches: [feature/stalker-vod-series]
+    branches: [feature/stalker-vod-series, feature/stalker-vod-series-0.8.2]
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,7 +19,14 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: "platform-tools platforms;android-36 build-tools;35.0.0"
-      - name: Compile and run catalogue regressions (no APK)
+      - name: Compile and run catalogue regressions
         run: |
           bash gradlew :core:test --tests 'app.tiviate.core.stalker.*' --no-daemon --stacktrace
           bash gradlew :app:testDebugUnitTest --tests 'app.tiviate.data.sync.StalkerLibrarySyncTest' --tests 'app.tiviate.data.sync.VPortalSyncTest' --tests 'app.tiviate.ui.NavigatorTest' --tests 'app.tiviate.data.LibrarySourcesTest' --tests 'app.tiviate.data.vportal.VPortalIdentityTest' --tests 'app.tiviate.player.VPortalRecoveryTest' --tests 'app.tiviate.data.backup.BackupProtectionTest' --tests 'app.tiviate.data.sync.CatalogueBatchPolicyTest' --tests 'app.tiviate.data.sync.PortalRefreshScheduleTest' --tests 'app.tiviate.data.catalog.RemoteVodPagingSourceTest' --no-daemon --stacktrace
+      - name: Run upstream integration regressions
+        if: github.ref_name == 'feature/stalker-vod-series-0.8.2'
+        run: |
+          bash gradlew :app:testDebugUnitTest --tests 'app.tiviate.data.ChannelRepositoryTest' --tests 'app.tiviate.data.SettingsTest' --tests 'app.tiviate.data.LogsTest' --tests 'app.tiviate.data.backup.BackupFilesTest' --tests 'app.tiviate.data.record.StreamRecorderTest' --tests 'app.tiviate.player.Media3EngineTest' --tests 'app.tiviate.player.LiveBufferTest' --tests 'app.tiviate.player.RecoveryTest' --tests 'app.tiviate.player.TsSegmenterTest' --tests 'app.tiviate.ui.guide.GuideStateTest' --no-daemon --stacktrace
+      - name: Compile TV instrumentation tests and performance APK
+        if: github.ref_name == 'feature/stalker-vod-series-0.8.2'
+        run: bash gradlew :app:compileDebugAndroidTestKotlin :app:assemblePerformance --no-daemon --stacktrace

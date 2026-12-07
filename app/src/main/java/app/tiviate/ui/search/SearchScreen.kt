@@ -91,6 +91,7 @@ fun SearchScreen(sports: Boolean = false) {
     val nav = LocalNavigator.current
     var text by rememberSaveable { mutableStateOf("") }
     var result by remember { mutableStateOf(SearchResult(emptyList(), emptyList())) }
+    var searching by remember { mutableStateOf(false) }
     var userAgent by remember { mutableStateOf<String?>(null) }
     val field = remember { FocusRequester() }
     var selectedTitle by androidx.compose.runtime.key(text.trim()) { rememberSaveable { mutableStateOf<String?>(null) } }
@@ -136,7 +137,7 @@ fun SearchScreen(sports: Boolean = false) {
     val listen = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
         r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { text = it }
     }
-    LaunchedEffect(Unit) { if (!sports) focusSoon(field) }
+    LaunchedEffect(Unit) { if (!sports && !restoreTitle) focusSoon(field) }
     LaunchedEffect(Unit) {
         val pid = graph.settings.settings.first().activePlaylistId
         userAgent = pid?.let { graph.playlists.get(it)?.userAgent }
@@ -205,11 +206,22 @@ fun SearchScreen(sports: Boolean = false) {
     var selectingRemote by remember { mutableStateOf(false) }
     val latestQuery by androidx.compose.runtime.rememberUpdatedState(query)
     val latestLibraryEnabled by androidx.compose.runtime.rememberUpdatedState(libraryEnabled)
-    LaunchedEffect(text, searchSettings.activePlaylistId, searchSettings.searchFavoritesFirst, searchSettings.searchLibrary, kids, vodSources) {
+    LaunchedEffect(text, searchSettings.activePlaylistId, searchSettings.searchFavoritesFirst) {
+        searching = text.isNotBlank()
         delay(300) // debounce typing
         val pid = searchSettings.activePlaylistId
         userAgent = pid?.let { graph.playlists.get(it)?.userAgent }
-        result = if (text.isBlank() || pid == null) SearchResult(emptyList(), emptyList()) else graph.channels.search(pid, text, searchSettings.searchFavoritesFirst)
+        try {
+            // Channels are available immediately, independent of the slower EPG lookup
+            // and of the separate local/online VOD search lanes.
+            if (text.isBlank() || pid == null) {
+                result = SearchResult(emptyList(), emptyList())
+            } else {
+                val channels = graph.channels.searchChannels(pid, text, searchSettings.searchFavoritesFirst)
+                result = SearchResult(channels, emptyList())
+                result = graph.channels.search(pid, text, searchSettings.searchFavoritesFirst, channels)
+            }
+        } finally { searching = false }
     }
     LaunchedEffect(query, libraryEnabled, vodSources) {
         if (!libraryEnabled) return@LaunchedEffect
@@ -431,7 +443,7 @@ fun SearchScreen(sports: Boolean = false) {
         }
 
         if (text.isNotBlank() && result.channels.isEmpty() && result.programmes.isEmpty() && result.later.isEmpty() && result.archive.isEmpty() && titles.isEmpty() && remoteTargets.isEmpty()) {
-            Text(tf("Nothing found for “%s”", text), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+            Text(if (searching) t("Searching…") else tf("Nothing found for “%s”", text), modifier = Modifier.testTag("search_status"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
         }
         if (result.channels.isNotEmpty()) {
             Section(t("Channels")) {

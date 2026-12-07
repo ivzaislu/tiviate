@@ -83,6 +83,9 @@ class PlaylistRepository(
         try {
             if (onDemandEnabled() != enabled) {
                 settingsStore.update { it.copy(portalOnDemand = enabled) }
+                // Upstream tolerates an IOException on a full disk. Do not report a policy
+                // change or reset scheduling until the setting actually persisted.
+                if (onDemandEnabled() != enabled) return false
                 portalSchedule.clearAll()
             }
         } finally { syncLock.unlock() }

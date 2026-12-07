@@ -92,9 +92,13 @@ class Navigator(initial: Screen) {
     }
 
     fun replaceAll(screen: Screen) {
-        stack.forEach { it.close() }
-        stack.clear()
-        stack.add(NavigationEntry(screen))
+        // Publish the replacement as one snapshot; readers must never see an empty stack.
+        val removed = stack.toList()
+        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+            stack.clear()
+            stack.add(NavigationEntry(screen))
+        }
+        removed.forEach { it.close() }
     }
 
     fun back(): Boolean {

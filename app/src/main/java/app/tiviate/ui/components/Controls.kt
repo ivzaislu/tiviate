@@ -1,6 +1,11 @@
 package app.tiviate.ui.components
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.tv.material3.Icon
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.compositeOver
@@ -146,7 +151,9 @@ fun TvTextField(
             )
     }
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    // On TV the caller's modifier goes on this column: a Row weight passed in (Search) worked vertically on the field
+    // inside and stretched it over the screen, hiding the results (GitHub #52, 0.8.0). Touch puts it on the field below.
+    Column((if (touch) Modifier else modifier).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (label.isNotEmpty()) Text(label, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Medium))
         if (touch) {
             val context = androidx.compose.ui.platform.LocalContext.current
@@ -197,10 +204,21 @@ fun TvTextField(
         } else {
             FocusSurface(
                 onClick = { editing = true },
-                modifier = modifier.fillMaxWidth().then(if (tag != null) Modifier.testTag(tag) else Modifier),
+                modifier = Modifier.fillMaxWidth().then(if (tag != null) Modifier.testTag(tag) else Modifier),
                 shape = Tokens.SmallShape,
                 scale = 1f,
-            ) { field(Modifier.fillMaxWidth()) }
+            ) {
+                // An air mouse clicks the text itself, which takes no focus until editing: the click went nowhere (TOX3
+                // report #70). Seen first and left for the field, it starts editing as OK does.
+                field(
+                    Modifier.fillMaxWidth().pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            if (waitForUpOrCancellation(PointerEventPass.Initial) != null) editing = true
+                        }
+                    },
+                )
+            }
         }
     }
 }

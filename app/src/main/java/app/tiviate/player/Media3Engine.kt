@@ -70,6 +70,8 @@ class Media3Engine(
         val played: Boolean = false,
         /** Decided when it first plays: a film (fixed length), not live. A live list that later ends stays live. */
         val film: Boolean = false,
+        /** An archive link was checked once its window was known (did the server ignore the archive query?). */
+        val archiveChecked: Boolean = false,
         /** Resume point of a film, used for the first connection only. */
         val startAtMs: Long = 0,
         val drm: DrmSpec? = null,
@@ -97,6 +99,8 @@ class Media3Engine(
     @Volatile private var audioOffsetUs: Long = settings.audioOffsetMs * 1_000L
     private var surroundChecked = false
     private var subtitlesChecked = false
+    /** The channel's tracks as last written to the log: each change once (a report shows what played). */
+    private var tracksNoted: String? = null
     /** Rewind live TV (Settings → Playback): the buffer on the device, and which link it holds (or couldn't). */
     private var liveBuffer: LiveBuffer? = null
     private var bufferedLink: String? = null
@@ -198,6 +202,8 @@ class Media3Engine(
     }
 
     private val listener = object : Player.Listener {
+        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = checkArchiveWindow(timeline)
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             _state.update { it.copy(isBuffering = playbackState == Player.STATE_BUFFERING || handingOver) }
             // Live TV never "ends": the provider closed the connection (or the HLS list ended), so reconnect
@@ -212,7 +218,12 @@ class Media3Engine(
                 reconnector.onPlaying()
                 request?.let {
                     if (!it.played) {
-                        app.tiviate.data.EventLog.note("Player", "Playing ${app.tiviate.data.Logs.archiveForm(it.url)}")
+                        // The settings that change what is heard, for a report on a silent channel (TOX3 reports).
+                        val how = listOfNotNull(
+                            if (settings.liveRewind) "rewind" else null, if (settings.tunneling) "tunneling" else null,
+                            if (settings.audioPassthrough) null else "passthrough off", if (settings.preferSoftwareAudio) "software audio" else null,
+                        ).joinToString(", ")
+                        app.tiviate.data.EventLog.note("Player", "Playing ${app.tiviate.data.Logs.archiveForm(it.url)}" + if (how.isEmpty()) "" else " ($how)")
                         val film = player.isCurrentMediaItemSeekable && !player.isCurrentMediaItemLive && player.duration != C.TIME_UNSET
                         request = it.copy(played = true, film = film)
                     }
@@ -236,6 +247,7 @@ class Media3Engine(
         override fun onTracksChanged(tracks: Tracks) {
             if (settings.preferSurround && !surroundChecked) preferSurround(tracks)
             if (!subtitlesChecked) englishChannelSubtitles(tracks)
+            if (!tracks.isEmpty) describeTracks(tracks).takeIf { it != tracksNoted }?.let { tracksNoted = it; app.tiviate.data.EventLog.note("Player", "Tracks: $it") }
             val video = tracks.selectedFormat(C.TRACK_TYPE_VIDEO)
             val audio = tracks.selectedFormat(C.TRACK_TYPE_AUDIO)
             _state.update {
@@ -372,6 +384,7 @@ class Media3Engine(
         applyPreferences(settings) // a new channel starts from the "for all channels" choices
         surroundChecked = false
         subtitlesChecked = false
+        tracksNoted = null
         frameRateMeter.reset()
         if (player.playbackParameters.speed != 1f) player.setPlaybackSpeed(1f) // a film's speed never carries over
         _state.value = PlaybackState(channelKey = channelKey, isBuffering = true)
@@ -527,7 +540,7 @@ class Media3Engine(
         val what = "${app.tiviate.data.Logs.archiveForm(r.url)}: ${status?.let { "HTTP $it" } ?: error.errorCodeName} (${issue.name}), played=${r.played}"
         // A stream Tiviate can't decode is Tiviate's to fix; dead channels and busy accounts are the provider's.
         if (issue == PlaybackIssue.UNSUPPORTED_FORMAT) app.tiviate.data.EventLog.problem("Player", what) else app.tiviate.data.EventLog.note("Player", what)
-        reconnector.onIssue(issue, status?.let { "HTTP $it" } ?: error.errorCodeName)
+        reconnector.onIssue(issue, status?.let { "HTTP $it" } ?: error.errorCodeName, played = r.played)
     }
 
     override fun togglePause() {
@@ -582,6 +595,34 @@ class Media3Engine(
      * programme's own span is what the bar measures against.
      */
     @Volatile var archiveSpan: Pair<Long, Long>? = null
+
+    /** The channel's live link while an archive plays: an archive form that is this link plus a query can be ignored. */
+    @Volatile var archiveLive: String? = null
+
+    /** The server answered every archive link with live TV (GitHub #31): the caller plays the channel live and says so. */
+    var onArchiveIgnored: (() -> Unit)? = null
+
+    /**
+     * Once an archive link's window is known (its timeline arrived): did the server ignore the archive query? Then the
+     * next form, or the caller takes over. Checked once per link: a growing list (EDEM) changes its window all the time.
+     */
+    private fun checkArchiveWindow(timeline: androidx.media3.common.Timeline) {
+        val r = request ?: return
+        val span = archiveSpan ?: return
+        if (r.archiveChecked || timeline.isEmpty) return
+        val window = timeline.getWindow(player.currentMediaItemIndex.coerceIn(0, timeline.windowCount - 1), androidx.media3.common.Timeline.Window())
+        if (window.durationMs == C.TIME_UNSET || window.durationMs <= 0) return // not known yet: the next update
+        request = r.copy(archiveChecked = true)
+        if (!archiveIgnored(r.url, archiveLive, window.isLive, window.durationMs, span.first, span.second, System.currentTimeMillis())) return
+        val next = r.alternatives.firstOrNull()
+        app.tiviate.data.EventLog.note("Player", "${app.tiviate.data.Logs.archiveForm(r.url)}: the server sent live TV, not the archive" + (next?.let { "; next: ${app.tiviate.data.Logs.archiveForm(it)}" } ?: ""))
+        if (next != null) {
+            request = r.copy(url = next, originalUrl = next, forcedMime = null, alternatives = r.alternatives.drop(1))
+            startCurrent()
+        } else {
+            onArchiveIgnored?.invoke()
+        }
+    }
 
     override fun seekInfo(): SeekInfo? {
         val p = player
@@ -658,6 +699,7 @@ class Media3Engine(
             builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex.takeIf { it < group.length } ?: return))
         }
         player.trackSelectionParameters = builder.build()
+        restartIfTunneled()
     }
 
     /** True unless the viewer picked a fixed quality for this channel. */
@@ -686,10 +728,20 @@ class Media3Engine(
 
     override fun selectAudio(option: TrackOption) {
         val group = player.currentTracks.groups.getOrNull(option.groupIndex) ?: return
+        app.tiviate.data.EventLog.note("Player", "Audio picked: ${option.label}")
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex.takeIf { it < group.length } ?: return))
             .build()
+        restartIfTunneled()
+    }
+
+    /**
+     * Tunneled playback can't swap one track in place on many TV chips: playback broke until the channel was changed
+     * (Reddit). The stream restarts where it was, keeping the track just chosen (a channel change is what clears it).
+     */
+    private fun restartIfTunneled() {
+        if (settings.tunneling && !settings.videoTextureView && request != null) main.post { startCurrent(keepPlace = true) }
     }
 
     override fun selectText(option: TrackOption?) {
@@ -766,21 +818,21 @@ class Media3Engine(
             MediaCodecUtil.getDecoderInfos(mimeType, secure, tunneling).sortedBy { it.hardwareAccelerated }
         }
 
-        fun audioBadge(f: Format): String? {
-            val codec = when (f.sampleMimeType) {
-                MimeTypes.AUDIO_AAC -> "AAC"
-                MimeTypes.AUDIO_AC3 -> "Dolby Digital"
-                MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Digital+"
-                MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD -> "DTS"
-                MimeTypes.AUDIO_MPEG -> "MP3"
-                MimeTypes.AUDIO_MPEG_L2 -> "MP2"
-                MimeTypes.AUDIO_OPUS -> "Opus"
-                else -> null
-            }
-            val channels = when (f.channelCount) {
-                1 -> "Mono"; 2 -> "Stereo"; 6 -> "5.1"; 8 -> "7.1"; Format.NO_VALUE -> null; else -> "${f.channelCount}ch"
-            }
-            return listOfNotNull(codec, channels).joinToString(" ").ifEmpty { null }
+        fun audioBadge(f: Format): String? = listOfNotNull(audioCodec(f), audioChannels(f)).joinToString(" ").ifEmpty { null }
+
+        fun audioCodec(f: Format): String? = when (f.sampleMimeType) {
+            MimeTypes.AUDIO_AAC -> "AAC"
+            MimeTypes.AUDIO_AC3 -> "Dolby Digital"
+            MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Digital+"
+            MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD -> "DTS"
+            MimeTypes.AUDIO_MPEG -> "MP3"
+            MimeTypes.AUDIO_MPEG_L2 -> "MP2"
+            MimeTypes.AUDIO_OPUS -> "Opus"
+            else -> null
+        }
+
+        fun audioChannels(f: Format): String? = when (f.channelCount) {
+            1 -> "Mono"; 2 -> "Stereo"; 6 -> "5.1"; 8 -> "7.1"; Format.NO_VALUE -> null; else -> "${f.channelCount}ch"
         }
     }
 }
@@ -795,6 +847,50 @@ internal fun shiftAudioClock(positionUs: Long, offsetUs: Long): Long =
 private fun isEnglish(language: String?) = language?.lowercase()?.let { it == "en" || it == "eng" || it.startsWith("en-") } == true
 
 /** Subtitles on by default? Only for English sound, when the setting is on and "for all channels" is not deciding. */
+/**
+ * A server that ignores an archive's query (?utc=, playseek=) answers with its live window, so what plays is "now", not the
+ * programme (GitHub #31, Markíza). Only the live link plus a query is judged: dedicated archive paths (timeshift_abs,
+ * /timeshift/) can look live and are real archives. A growing list from the programme's start (EDEM) is long enough; a
+ * sealed playseek answer comes as a "recording", then a fraction of the programme's length gives it away.
+ */
+internal fun archiveIgnored(
+    formUrl: String, liveUrl: String?, isLive: Boolean, windowMs: Long, programmeStartMs: Long, programmeEndMs: Long, nowMs: Long,
+): Boolean {
+    if (liveUrl == null || formUrl == liveUrl || formUrl.substringBefore('?') != liveUrl.substringBefore('?')) return false
+    val age = nowMs - programmeStartMs
+    if (age < 10 * 60_000 || windowMs <= 0) return false
+    if (isLive) return windowMs < age / 2
+    // A recording much shorter than the programme: live TV only when Tiviate sealed the list (a playseek link,
+    // SealCatchupInterceptor); any other short recording is a short archive and plays.
+    val sealed = formUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true) && Regex("""[?&]playseek=""").containsMatchIn(formUrl)
+    return sealed && windowMs < (programmeEndMs - programmeStartMs) / 4
+}
+
+/**
+ * One log line on a channel's tracks: "*" on the ones playing, "(can't play)" on those this device can't decode. A report
+ * then shows why a channel is silent or keeps one language (TOX3 reports, 5-6 Dec 2026).
+ */
+internal fun describeTracks(tracks: Tracks): String {
+    fun of(type: Int): List<String> = tracks.groups.filter { it.type == type }.flatMap { g ->
+        (0 until g.length).map { i ->
+            val f = g.getTrackFormat(i)
+            val mime = f.sampleMimeType?.substringAfter('/')?.uppercase(Locale.ROOT) ?: "?"
+            val about = when (type) {
+                C.TRACK_TYPE_VIDEO -> listOfNotNull(mime, "${f.width}×${f.height}".takeIf { f.width > 0 && f.height > 0 })
+                C.TRACK_TYPE_AUDIO -> listOfNotNull(Media3Engine.audioCodec(f) ?: mime, Media3Engine.audioChannels(f), f.language)
+                else -> listOf(f.language ?: mime)
+            }
+            (about + listOfNotNull("*".takeIf { g.isTrackSelected(i) }, "(can't play)".takeIf { !g.isTrackSupported(i) })).joinToString(" ")
+        }
+    }
+    val subtitles = of(C.TRACK_TYPE_TEXT)
+    return listOfNotNull(
+        "video " + of(C.TRACK_TYPE_VIDEO).joinToString(", ").ifEmpty { "none" },
+        "audio " + of(C.TRACK_TYPE_AUDIO).joinToString(", ").ifEmpty { "none" },
+        subtitles.takeIf { it.isNotEmpty() }?.let { "subtitles " + it.joinToString(", ") },
+    ).joinToString("; ")
+}
+
 internal fun autoSubtitles(audioLanguage: String?, enabled: Boolean, forAll: Boolean): Boolean =
     enabled && !forAll && isEnglish(audioLanguage)
 

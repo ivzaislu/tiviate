@@ -179,6 +179,17 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
     }
 
     /** Previous channel ("last channel"): swaps back and forth between the last two. */
+    /** Up to three channels watched before [except] (the one playing and the previous one), newest first (Reddit). */
+    suspend fun earlierChannels(except: Set<Long>): List<ChannelEntity> {
+        val pid = _playlist.value?.id ?: return emptyList()
+        return repo.list(pid, Category.Recent).filter { it.id !in except }.take(3)
+    }
+
+    fun playEarlier(channel: ChannelEntity) {
+        tune(channel)
+        showBanner()
+    }
+
     fun previousChannel() {
         controller.previous.value?.let { tune(it) } ?: showToast(t("No previous channel yet"))
         showBanner()
@@ -297,6 +308,7 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
                 siblingCache = emptyList()
             }
         }
+        viewModelScope.launch { controller.notices.collect { showToast(t(it)) } }
         // Switching to another link of the same channel (by hand or after a failure) says so; the siblings
         // are looked up here only for such a switch, never on a normal channel change.
         viewModelScope.launch {
