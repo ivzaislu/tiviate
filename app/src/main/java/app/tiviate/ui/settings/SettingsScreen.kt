@@ -1185,9 +1185,12 @@ private fun SportsSection() {
     SectionColumn {
         Heading(t("Sports"))
         ToggleRow(t("Scores and fixtures from the internet"), settings.sportsScores, { update { it.copy(sportsScores = !it.sportsScores) } }, tag = "setting_sports_scores")
-        Caption(t("Downloads public scores and schedules from ESPN for the leagues below, only while Sports is open. ESPN sees your IP address, the app and Android versions, and which leagues and days are asked for. Nothing about your channels or playlists is sent."))
+        Caption(t("Downloads public scores and schedules for the selected leagues while Tiviate is in use, including outside Sports. Providers see your IP address and requested leagues and dates, not your channels or playlists."))
         Caption(t("On phones, Sports is at the top of Search, so scores load there too."))
         Caption(t("Experimental: RPL uses ESPN; KHL uses the league's mobile data service. Both leagues are off by default. The KHL service receives your IP address and requested dates, not your channels or playlists."))
+        ToggleRow(t("Match TV / Sportbox (experimental)"), settings.sportsMatchTv,
+            { update { it.copy(sportsMatchTv = !it.sportsMatchTv) } }, tag = "setting_sports_match_tv")
+        Caption(t("Optional Russian-language match data and emblems. Match TV receives your IP address and requested dates, never your TV guide or playlist."))
         val artwork = settings.sportsArtwork ?: settings.sportsScores
         ToggleRow(t("Club and league emblems"), artwork, { update { it.copy(sportsArtwork = !(it.sportsArtwork ?: it.sportsScores)) } }, tag = "setting_sports_artwork")
         Caption(t("Loads club directories and recent match metadata for TV guide artwork independently of scores. Only league identifiers and dates are sent."))
@@ -1204,7 +1207,7 @@ private fun SportsSection() {
         if (settings.sportsScores || artwork) {
             Heading(t("Leagues"))
             val picked = app.tiviate.data.SportsScores.leagues(settings, country)
-            app.tiviate.core.sports.Leagues.ALL.groupBy { it.group }.forEach { (group, leagues) ->
+            app.tiviate.core.sports.Leagues.ALL.filter { settings.sportsMatchTv || !app.tiviate.core.sports.Leagues.matchTvOnly(it.id) }.groupBy { it.group }.forEach { (group, leagues) ->
                 Caption(t(group))
                 leagues.forEach { l ->
                     ToggleRow(t(l.name), l.id in picked, {

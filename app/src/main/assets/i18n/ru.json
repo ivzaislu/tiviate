@@ -942,5 +942,13 @@
 "Sports archive": "Спортивный архив",
 "Archive is no longer available": "Запись больше недоступна",
 "Updating sports catalogue": "Обновление спортивного каталога",
-"Watch from beginning": "Смотреть с начала"
+"Watch from beginning": "Смотреть с начала",
+"Match TV / Sportbox (experimental)": "Матч ТВ / Sportbox (экспериментально)",
+"Optional Russian-language match data and emblems. Match TV receives your IP address and requested dates, never your TV guide or playlist.": "Русскоязычные спортивные данные и эмблемы. Матч ТВ получает IP-адрес и запрошенные даты, но не телегид и плейлист.",
+"Downloads public scores and schedules for the selected leagues while Tiviate is in use, including outside Sports. Providers see your IP address and requested leagues and dates, not your channels or playlists.": "Загружает расписание и результаты выбранных лиг во время работы Tiviate, в том числе вне раздела «Спорт». Сервисы получают IP-адрес, лиги и даты, но не список каналов и плейлисты.",
+"VHL (Match TV)": "ВХЛ (Матч ТВ)",
+"MHL (Match TV)": "МХЛ (Матч ТВ)",
+"Women's Hockey League (Match TV)": "ЖХЛ (Матч ТВ)",
+"VTB United League (Match TV)": "Единая лига ВТБ (Матч ТВ)",
+"Ekstraklasa (Match TV)": "Экстракласа (Матч ТВ)"
 }

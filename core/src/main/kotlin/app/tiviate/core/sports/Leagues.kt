@@ -26,6 +26,12 @@ object Leagues {
     const val CRICKET_INTL = "cricket/intl"
     const val KHL = "hockey/khl"
     const val RPL = "soccer/rus.1"
+    const val VHL = "hockey/matchtv.vhl"
+    const val MHL = "hockey/matchtv.mhl"
+    const val WHL = "hockey/matchtv.whl"
+    const val VTB = "basketball/matchtv.vtb"
+    const val EKSTRAKLASA = "soccer/matchtv.pol.1"
+    fun matchTvOnly(id: String): Boolean = id.substringAfter('/').startsWith("matchtv.")
     val CRICKET_CLASSES = setOf("Test", "ODI", "T20I")
     /** Test-playing nations: a panel game needs one, so associates' qualifiers (Mali v Gambia) don't fill the row. */
     val CRICKET_NATIONS = setOf(
@@ -94,6 +100,11 @@ object Leagues {
         ),
         League("hockey/nhl", "NHL", US, listOf("nhl"), setOf("US", "CA")),
         League(KHL, "KHL (experimental)", "Hockey", listOf("khl", "кхл", "континентальная хоккейная лига"), emptySet(), homeFirst = true, guesses = false),
+        League(VHL, "VHL (Match TV)", "Hockey", listOf("вхл", "vhl", "всероссийская хоккейная лига"), emptySet(), homeFirst = true, guesses = false),
+        League(MHL, "MHL (Match TV)", "Hockey", listOf("мхл", "mhl", "молодежная хоккейная лига"), emptySet(), homeFirst = true, guesses = false),
+        League(WHL, "Women's Hockey League (Match TV)", "Hockey", listOf("жхл", "женская хоккейная лига"), emptySet(), homeFirst = true, guesses = false),
+        League(VTB, "VTB United League (Match TV)", "Basketball", listOf("единая лига втб", "vtb united league"), emptySet(), homeFirst = true, guesses = false),
+        football(EKSTRAKLASA, "Ekstraklasa (Match TV)", emptySet(), "ekstraklasa", "чемпионат польши"),
         League("baseball/mlb", "MLB", US, listOf("mlb"), setOf("US", "CA", "DO")),
         cricket(CRICKET_INTL, "International cricket", setOf("GB", "IE", "AU", "NZ", "IN", "PK", "BD", "LK", "ZA"), "cricket", "test match", "odi", "t20"),
         cricket("cricket/8048", "IPL", setOf("IN", "PK", "BD", "LK"), "ipl", "indian premier league"),
@@ -133,7 +144,7 @@ object Leagues {
     fun defaults(country: String): Set<String> = ALL.filter { it.onIn == null || country in it.onIn }.mapTo(LinkedHashSet()) { it.id }
 
     /** What a followed team is keyed on: ESPN keeps a club's id in every football competition, so "soccer" covers them all. */
-    fun family(leagueId: String): String = if (leagueId.startsWith("soccer/")) "soccer" else leagueId
+    fun family(leagueId: String): String = if (leagueId.startsWith("soccer/") && !matchTvOnly(leagueId)) "soccer" else leagueId
 
     private const val US = "US sports"
 

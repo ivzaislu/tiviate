@@ -44,13 +44,13 @@ internal class SportsPublicCache(root: File, private val clock: () -> Long) {
         }
     } catch (_: Exception) { null }
 
-    @Synchronized private fun write(kind: String, key: String, at: Long, values: JSONArray, logo: String? = null) {
+    @Synchronized private fun write(kind: String, key: String, at: Long, values: JSONArray, logo: String? = null, leagueLogos: Map<String, String> = emptyMap()) {
         try {
             dir.mkdirs()
             val f = file(kind, key)
             if ((read(kind, key)?.optLong("at") ?: 0L) > at) return
             val bytes = JSONObject().put("v", 1).put("key", key).put("at", at).put("rows", values)
-                .put("logo", logo).toString().toByteArray(Charsets.UTF_8)
+                .put("logo", logo).put("leagueLogos", JSONObject(leagueLogos)).toString().toByteArray(Charsets.UTF_8)
             if (bytes.size > maxEntry) return
             val stream = f.startWrite()
             try { stream.write(bytes); f.finishWrite(stream) } catch (e: Exception) { f.failWrite(stream); throw e }
@@ -75,6 +75,20 @@ internal class SportsPublicCache(root: File, private val clock: () -> Long) {
     fun writeGames(key: String, at: Long, games: List<Game>) {
         if (games.size <= 500) write("scores", key, at, JSONArray(games.map(::game)))
     }
+    fun readMatchTvDay(key: String): Pair<Long, MatchTvDay>? = try {
+        read("matchtv", key)?.let { o ->
+            val rows = o.getJSONArray("rows"); check(rows.length() <= 1000)
+            val logos = o.optJSONObject("leagueLogos") ?: JSONObject()
+            o.getLong("at") to MatchTvDay((0 until rows.length()).map { game(rows.getJSONObject(it)) },
+                logos.keys().asSequence().mapNotNull { id ->
+                    SportsArtwork.httpsImage(string(logos, id))?.let { id to it }
+                }.toMap())
+        }
+    } catch (_: Exception) { null }
+    fun writeMatchTvDay(key: String, at: Long, day: MatchTvDay) {
+        if (day.games.size <= 1000) write("matchtv", key, at, JSONArray(day.games.map(::game)), leagueLogos = day.logos)
+    }
+
     fun readDirectory(key: String): Pair<Long, LeagueArtwork>? = try {
         read("clubs", key)?.let { o ->
             val rows = o.getJSONArray("rows"); check(rows.length() in 1..500)

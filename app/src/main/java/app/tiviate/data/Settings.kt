@@ -323,6 +323,7 @@ data class AppSettings(
     val sportsScores: Boolean = false,
     /** null preserves existing users' opt-in: artwork follows scores until explicitly changed. */
     val sportsArtwork: Boolean? = null,
+    val sportsMatchTv: Boolean = false,
     /** The leagues picked (ids from [app.tiviate.core.sports.Leagues]); null = the device country's, empty = none. */
     val sportsLeagues: Set<String>? = null,
     /** Followed teams, each "league␟teamId␟name" (␟ = \u001F). */
@@ -552,6 +553,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[FAILOVER_SIBLINGS] = next.failoverWithinPlaylist
             p[SPORTS_SCORES] = next.sportsScores
             p.setOrRemove(SPORTS_ARTWORK, next.sportsArtwork)
+            p[SPORTS_MATCH_TV] = next.sportsMatchTv
             p.setOrRemove(SPORTS_LEAGUES, next.sportsLeagues)
             p[SPORTS_TEAMS] = next.sportsTeams
             p[SPORTS_BEST_QUALITY] = next.sportsBestQuality
@@ -710,6 +712,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         repeatsAsSources = p[REPEATS_AS_SOURCES] ?: false,
         sportsScores = p[SPORTS_SCORES] ?: false,
         sportsArtwork = p[SPORTS_ARTWORK],
+        sportsMatchTv = p[SPORTS_MATCH_TV] ?: false,
         sportsLeagues = p[SPORTS_LEAGUES],
         sportsTeams = p[SPORTS_TEAMS] ?: emptySet(),
         sportsBestQuality = p[SPORTS_BEST_QUALITY] ?: true,
@@ -870,6 +873,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val REPEATS_AS_SOURCES = booleanPreferencesKey("repeats_as_sources")
         private val SPORTS_SCORES = booleanPreferencesKey("sports_scores")
         private val SPORTS_ARTWORK = booleanPreferencesKey("sports_artwork")
+        private val SPORTS_MATCH_TV = booleanPreferencesKey("sports_match_tv")
         private val SPORTS_LEAGUES = stringSetPreferencesKey("sports_leagues")
         private val SPORTS_TEAMS = stringSetPreferencesKey("sports_teams")
         private val SPORTS_BEST_QUALITY = booleanPreferencesKey("sports_best_quality")

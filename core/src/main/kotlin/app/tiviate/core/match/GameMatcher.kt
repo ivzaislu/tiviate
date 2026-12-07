@@ -131,6 +131,22 @@ object GameMatcher {
     ).mapKeys { fold(it.key) }
 
     /** League-scoped aliases: a football club must not inherit a hockey team's nickname. */
+    // Explicit, bidirectional aliases for common European clubs. Never use across sports.
+    private val SOCCER_RUSSIAN = aliasGroups(
+        listOf("Arsenal", "Арсенал"), listOf("Chelsea", "Челси"),
+        listOf("Manchester City", "Man City", "Манчестер Сити"), listOf("Manchester United", "Man United", "Манчестер Юнайтед"),
+        listOf("Liverpool", "Ливерпуль"), listOf("Tottenham Hotspur", "Tottenham", "Тоттенхэм"),
+        listOf("Bayern Munich", "Bayern München", "Bayern", "Бавария"),
+        listOf("Borussia Dortmund", "Дортмунд", "Боруссия Дортмунд", "Боруссия Д"),
+        listOf("Real Madrid", "Реал Мадрид", "Реал"), listOf("Barcelona", "Барселона"),
+        listOf("Atletico Madrid", "Atlético Madrid", "Атлетико Мадрид", "Атлетико"),
+        listOf("Fiorentina", "Фиорентина"), listOf("Raków Częstochowa", "Rakow Czestochowa", "Raków", "Ракув", "Ракув Ченстохова"),
+        listOf("Juventus", "Ювентус"), listOf("Internazionale", "Inter Milan", "Inter", "Интер"),
+        listOf("AC Milan", "Milan", "Милан"), listOf("Napoli", "Наполи"),
+        listOf("Roma", "Рома"), listOf("Lazio", "Лацио"), listOf("Sevilla", "Севилья"),
+        listOf("Málaga", "Malaga", "Малага"), listOf("Paris Saint-Germain", "PSG", "ПСЖ"),
+        listOf("Ajax", "Аякс"), listOf("PSV Eindhoven", "PSV", "ПСВ"), listOf("Feyenoord", "Фейеноорд"),
+    )
     private val RPL_ALIASES = aliasGroups(
         listOf("Spartak Moscow", "Spartak Moskva", "Spartak", "Спартак", "Спартак Москва"),
         listOf("Zenit St Petersburg", "Zenit Saint Petersburg", "Zenit", "Зенит", "Зенит Санкт-Петербург"),
@@ -246,7 +262,7 @@ object GameMatcher {
         val regional = when (league?.id) {
             Leagues.RPL -> RPL_ALIASES
             Leagues.KHL -> KHL_ALIASES
-            else -> emptyMap()
+            else -> if (league?.id?.startsWith("soccer/") == true) SOCCER_RUSSIAN else emptyMap()
         }
         return (all + all.flatMap { ALIASES[fold(it)].orEmpty() + regional[fold(it)].orEmpty() })
             .filter { fold(it).count(Char::isLetter) >= 3 }.distinct()

@@ -74,7 +74,7 @@ class SportsArtworkTest {
             SportsEndpoints.espn = server.url("/espn").toString().trimEnd('/')
             server.enqueue(MockResponse().setBody(directoryJson))
             val http = OkHttpClient()
-            val directory = SportsArtworkDirectory(http, KhlScores(http)) { 1_795_964_400_000L }
+            val directory = SportsArtworkDirectory(http, KhlScores(http), clock = { 1_795_964_400_000L })
             assertEquals(2, directory.load(listOf(conference))[conference]?.teams?.size)
             assertEquals(2, directory.load(listOf(conference))[conference]?.teams?.size)
             assertEquals(1, server.requestCount)

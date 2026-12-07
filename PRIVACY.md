@@ -60,3 +60,5 @@ programmes and upcoming guide entries. Public sports metadata is cached on disk 
 budget, and visible/near-term crests use the existing bounded image cache. Optional public-data requests are made
 while the app is in the foreground even when the Sports page is closed, only with the corresponding sports opt-ins.
 The archive uses the existing playlist and player, never a sports-data provider's video links.
+
+An optional experimental Match TV / Sportbox source (off by default) requests only Moscow-calendar dates from its public match centre. Its parsed match data, Russian team names and public CDN artwork share the bounded seven-day sports cache. No video or betting links, TV guide names, channel data, or playlist credentials are requested or saved. The viewer can disable this source separately. ESPN and KHL remain fallbacks for shared competitions; Match TV-only leagues are never requested from ESPN.

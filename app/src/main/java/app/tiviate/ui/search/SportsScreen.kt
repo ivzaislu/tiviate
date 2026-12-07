@@ -232,7 +232,7 @@ fun SportsScreen() {
     var revealedKeys by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val revealed = revealedKeys.toSet()
     var reload by remember { mutableIntStateOf(0) }
-    var board by remember(pid, day, settings.activeProfileId, settings.sportsScores, settings.sportsLeagues) { mutableStateOf<SportsBoard?>(null) }
+    var board by remember(pid, day, settings.activeProfileId, settings.sportsScores, settings.sportsLeagues, settings.sportsMatchTv) { mutableStateOf<SportsBoard?>(null) }
     val catalogue by graph.sportsCatalog.state.collectAsStateWithLifecycle()
     val snapshot = catalogue?.takeIf { it.playlistId == pid && it.profileId == settings.activeProfileId }
     DisposableEffect(screenActive) {
@@ -254,7 +254,7 @@ fun SportsScreen() {
     var toast by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(toast) { if (toast != null) { delay(2500); toast = null } }
     // The application maintains the catalogue; opening Sports never scans the full guide.
-    LifecycleStartEffect(day, listOf(pid, settings.activeProfileId, settings.sportsScores, settings.sportsLeagues), reload) {
+    LifecycleStartEffect(day, listOf(pid, settings.activeProfileId, settings.sportsScores, settings.sportsLeagues, settings.sportsMatchTv), reload) {
         val job = scope.launch {
             if (settings.sportsScores) {
                 try { board = graph.scores.board(pid, day, progressive = true, cachedOnly = true) }
@@ -294,8 +294,8 @@ fun SportsScreen() {
         (preferred + guideLeagues.values + SportsScores.followed(settings).map { it.league } +
             rawEvents.mapNotNull { it.board?.game?.league }.distinct().sorted()).distinct().take(24)
     }
-    var directory by remember(artworkEnabled, settings.sportsLeagues) { mutableStateOf<Map<String, LeagueArtwork>>(emptyMap()) }
-    LifecycleStartEffect(artworkEnabled, settings.sportsLeagues, requestedArtwork) {
+    var directory by remember(artworkEnabled, settings.sportsLeagues, settings.sportsMatchTv) { mutableStateOf<Map<String, LeagueArtwork>>(emptyMap()) }
+    LifecycleStartEffect(artworkEnabled, settings.sportsLeagues to settings.sportsMatchTv, requestedArtwork) {
         val job = scope.launch {
             if (artworkEnabled && requestedArtwork.isNotEmpty()) {
                 try { directory = graph.scores.teamArtwork(requestedArtwork, cachedOnly = true) }
@@ -314,10 +314,10 @@ fun SportsScreen() {
     val historyLeagues = remember(guideLeagues) {
         (listOf(Leagues.KHL, Leagues.RPL).filter { it in guideLeagues.values } + guideLeagues.values).distinct()
     }
-    var history by remember(artworkEnabled, settings.sportsLeagues, historyLeagues) {
+    var history by remember(artworkEnabled, settings.sportsLeagues, settings.sportsMatchTv, historyLeagues) {
         mutableStateOf<Map<String, List<app.tiviate.core.sports.Game>>>(emptyMap())
     }
-    LifecycleStartEffect(artworkEnabled, settings.sportsLeagues, historyLeagues) {
+    LifecycleStartEffect(artworkEnabled, settings.sportsLeagues to settings.sportsMatchTv, historyLeagues) {
         val job = scope.launch {
             if (artworkEnabled && historyLeagues.isNotEmpty()) {
                 try { history = graph.scores.guideHistory(historyLeagues, cachedOnly = true) }
@@ -338,7 +338,7 @@ fun SportsScreen() {
     val decorated by produceState(emptyList<EventTile>(), rawEvents, guideLeagues, directory, history, artworkEnabled) {
         value = if (!artworkEnabled) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             val matchers = (directory.keys + history.keys).associateWith { id ->
-                SportsArtwork.guideMatcher(id, SportsArtwork.combinedTeams(directory[id]?.teams.orEmpty(), history[id].orEmpty()))
+                SportsArtwork.guideMatcher(id, SportsArtwork.combinedTeams(directory[id]?.teams.orEmpty(), history[id].orEmpty(), id))
             }
             val byId = directory.mapValues { (_, art) -> art.teams.associateBy { it.id } }
             rawEvents.map { event ->
@@ -395,7 +395,7 @@ fun SportsScreen() {
     LaunchedEffect(artworkEnabled, diagnostics) {
         SportsDiagnostics.info("artwork enabled=$artworkEnabled guide=${diagnostics[0]} recognizedLeagues=${diagnostics[1]} matchedTeams=${diagnostics[2]} historicalMatches=${diagnostics[3]} clubs=${diagnostics[4]} historicalGames=${diagnostics[5]}")
     }
-    val favorites = remember(settings.sportsScores, settings.sportsTeams, all, directory) {
+    val favorites = remember(settings.sportsScores, settings.sportsMatchTv, settings.sportsTeams, all, directory) {
         if (!settings.sportsScores) emptyList() else {
             val artwork = all.flatMap { event ->
                 val game = event.board?.game
@@ -404,8 +404,9 @@ fun SportsScreen() {
                 }
             }.toMap()
             SportsScores.followed(settings).map { team ->
-                val side = artwork["${Leagues.family(team.league)}:${team.teamId}"]
-                val fromDirectory = directory[team.league]?.teams?.firstOrNull { it.id == team.teamId }
+                val side = artwork["${Leagues.family(team.league)}:${team.teamId}"] ?: all.asSequence().mapNotNull { it.board?.game }
+                    .flatMap { g -> listOfNotNull(g.home, g.away).filter { SportsScores.followsSide(team, g.league, it) }.asSequence() }.firstOrNull()
+                val fromDirectory = directory[team.league]?.teams?.firstOrNull { SportsScores.followsSide(team, team.league, it) }
                 FavoriteTile(team, if (side?.logoUrl != null) side else fromDirectory ?: side)
             }.distinctBy { it.key }
         }
@@ -419,8 +420,7 @@ fun SportsScreen() {
         all.filter { event ->
             val g = event.board
             val followsTeam = selectedTeam == null || (g != null &&
-                Leagues.family(g.game.league) == Leagues.family(selectedTeam.team.league) &&
-                selectedTeam.team.teamId in listOf(g.game.home?.id, g.game.away?.id))
+                listOfNotNull(g.game.home, g.game.away).any { SportsScores.followsSide(selectedTeam.team, g.game.league, it) })
             (sport.isEmpty() || event.sport == sport) &&
                 (!liveOnly || (event.state == GameState.LIVE && event.board != null)) &&
                 (!upcomingOnly || event.state == GameState.PRE) &&
@@ -960,7 +960,7 @@ private fun SportsEventPage(event: EventTile, hidden: Boolean, modifier: Modifie
             } }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val tabs = if (game == null) listOf("Channels") else listOf("Channels", "Moments", "Line-ups", "Recent form", "Table")
+            val tabs = if (game == null || game.game.id.startsWith("matchtv:")) listOf("Channels") else listOf("Channels", "Moments", "Line-ups", "Recent form", "Table")
             tabs.forEach { item -> SportChip(t(item), item == tab, "sports_detail_tab_${item.lowercase().replace(' ', '_')}") { tab = item } }
         }
         if (tab == "Channels") {

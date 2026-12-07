@@ -56,6 +56,9 @@ class SportsScoresTest {
     private val espn = SportsEndpoints.espn
     private val cricket = SportsEndpoints.cricket
     private val khl = SportsEndpoints.khl
+    private val matchTv = SportsEndpoints.matchTv
+    private val matchTvAsked = CopyOnWriteArrayList<String>()
+    private var matchTvAnswer: ((String) -> MockResponse)? = null
     private val khlAsked = CopyOnWriteArrayList<String>()
     private var khlAnswer: ((RecordedRequest) -> MockResponse)? = null
 
@@ -64,6 +67,11 @@ class SportsScoresTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val url = request.requestUrl!!
+                if (url.encodedPath == "/matchtv") {
+                    val date = url.queryParameter("date").orEmpty()
+                    matchTvAsked += date
+                    return matchTvAnswer?.invoke(date) ?: MockResponse().setResponseCode(503)
+                }
                 if (url.encodedPath.startsWith("/khl/")) {
                     khlAsked += url.encodedPath
                     return khlAnswer?.invoke(request) ?: MockResponse().setResponseCode(503)
@@ -77,6 +85,7 @@ class SportsScoresTest {
         SportsEndpoints.espn = server.url("/espn").toString()
         SportsEndpoints.cricket = server.url("/espn/cricket/scorepanel").toString()
         SportsEndpoints.khl = server.url("/khl").toString()
+        SportsEndpoints.matchTv = server.url("/matchtv").toString()
     }
 
     @After
@@ -84,8 +93,32 @@ class SportsScoresTest {
         SportsEndpoints.espn = espn
         SportsEndpoints.cricket = cricket
         SportsEndpoints.khl = khl
+        SportsEndpoints.matchTv = matchTv
         server.shutdown()
         db.close()
+    }
+
+    @Test
+    fun matchTvUsesOneDailyResponseForMultipleLeaguesAndFallsBack() = runBlocking {
+        scoresOn(Leagues.RPL, Leagues.KHL, Leagues.VHL)
+        store.update { it.copy(sportsMatchTv = true) }
+        matchTvAnswer = { date -> MockResponse().setBody(MatchTvScoresTest.body(date, if (date == "20261129") listOf(
+            MatchTvScoresTest.event("SOCCER", "rpl", "Зенит", "Балтика"),
+            MatchTvScoresTest.event("HOCKEY", "khl", "Барыс", "Спартак"),
+            MatchTvScoresTest.event("HOCKEY", "vhl", "Дизель", "СКА-ВМФ")) else emptyList())) }
+        val b = scores.board(null, SportsDay.TODAY, progressive = true)!!
+        assertEquals(2, matchTvAsked.size) // Eastern day overlaps two Moscow dates
+        assertEquals(setOf(Leagues.RPL, Leagues.KHL, Leagues.VHL), b.leagues.map { it.first.id }.toSet())
+        assertTrue(b.leagues.flatMap { it.second }.all { it.game.id.startsWith("matchtv:") })
+        assertTrue(asked.isEmpty())
+        assertTrue(khlAsked.isEmpty())
+        scores.board(null, SportsDay.TODAY, progressive = true)
+        assertEquals(2, matchTvAsked.size)
+        store.update { it.copy(sportsMatchTv = false) }
+        val fallback = scores.board(null, SportsDay.TODAY, progressive = true)!!
+        assertFalse(fallback.leagues.any { it.first.id == Leagues.VHL })
+        assertTrue(asked.any { it.startsWith(Leagues.RPL + "|") })
+        assertEquals(2, matchTvAsked.size)
     }
 
     @Test

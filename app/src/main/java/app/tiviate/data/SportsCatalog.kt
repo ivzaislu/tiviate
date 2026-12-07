@@ -194,7 +194,7 @@ internal class SportsCatalog(
         val preferred = listOf(Leagues.KHL, Leagues.RPL).filter { it in ids }
         val requested = (preferred + ids + SportsScores.followed(s).map { it.league }).distinct().take(24)
         if (art && requested.isNotEmpty()) {
-            val directory = scores.teamArtwork(requested)
+            val directory = scores.teamArtwork(requested, open = false)
             // Preload only recognizable near-term pairs, at card size, not every club in every league.
             val matchers = directory.mapValues { (id, value) -> SportsArtwork.guideMatcher(id, value.teams) }
             val urls = (current.onNow + current.later.take(12) + current.archive.take(8)).flatMap { g ->
@@ -211,9 +211,9 @@ internal class SportsCatalog(
                 }
                 delay(100)
             }
-            if (!screenOpen && !syncBusy()) scores.guideHistory(requested.take(8))
+            if (!screenOpen && !syncBusy()) scores.guideHistory(requested.take(8), open = false)
         }
-        if (s.sportsScores && !syncBusy() && !screenOpen) scores.warmWindow(requested)
+        if (!syncBusy() && !screenOpen && (s.sportsScores || (art && s.sportsMatchTv))) scores.warmWindow(requested)
     }
 
     suspend fun visibleChannel(channel: ChannelEntity): ChannelEntity? {

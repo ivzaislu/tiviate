@@ -30,6 +30,13 @@ internal object SportsArtwork {
         marks.replace(Normalizer.normalize(text.lowercase().replace("ł", "l").replace("ß", "ss"), Normalizer.Form.NFD), ""), " ").trim()
     private fun bare(text: String): String = fold(text).split(' ').dropWhile { it in clubWords }.dropLastWhile { it in clubWords }.joinToString(" ")
 
+    /** Names used to bridge provider-specific IDs without treating similar clubs as the same club. */
+    fun aliasKeys(side: Side, leagueId: String): Set<String> {
+        val l = Leagues.byId(leagueId) ?: return emptySet()
+        return GameMatcher.artworkNames(side, l).flatMap { listOf(fold(it), bare(it)) }
+            .filter { it.length >= 3 && it !in setOf("динамо", "dynamo", "dinamo", "united", "city") }.toSet()
+    }
+
     private val extraHints = mapOf(
         Leagues.KHL to listOf("кхл", "khl"),
         Leagues.RPL to listOf("рпл", "мир рпл", "российская премьер лига"),
@@ -39,7 +46,13 @@ internal object SportsArtwork {
         "soccer/eng.1" to listOf("английская премьер лига", "апл"),
         "soccer/ger.1" to listOf("бундеслига"),
         "soccer/ita.1" to listOf("серия а"),
-        "soccer/esp.1" to listOf("ла лига"),
+        "soccer/esp.1" to listOf("ла лига", "чемпионат испании"),
+        "soccer/esp.2" to listOf("сегунда"),
+        "soccer/ita.2" to listOf("серия b", "серия б"),
+        "soccer/ger.2" to listOf("вторая бундеслига", "2 бундеслига"),
+        "soccer/eng.fa" to listOf("кубок англии"),
+        "soccer/usa.1" to listOf("млс"),
+        "hockey/nhl" to listOf("нхл"),
     )
     private val hints = Leagues.ALL.filter { !it.event && it.id != Leagues.CRICKET_INTL }.flatMap { league ->
         (league.words + extraHints[league.id].orEmpty()).map(::fold).filter { it.length >= 3 }.distinct()
@@ -155,24 +168,56 @@ internal object SportsArtwork {
         }
     }
 
+    /** Merge a second feed's clubs only on a unique reciprocal alias match. Unmatched clubs keep their own IDs. */
+    fun mergeTeams(league: String, primary: List<Side>, secondary: List<Side>): List<Side> {
+        val a = primary.distinctBy { it.id }
+        val b = secondary.distinctBy { it.id }
+        val index = HashMap<String, MutableSet<Int>>()
+        for ((i, x) in a.withIndex()) for (key in aliasKeys(x, league) + "id:${x.id}")
+            index.getOrPut(key) { LinkedHashSet() }.add(i)
+        val pairs = b.indices.associateWith { j -> (aliasKeys(b[j], league) + "id:${b[j].id}")
+            .flatMap { index[it].orEmpty() }.distinct() }
+        val counts = pairs.values.flatten().groupingBy { it }.eachCount()
+        val joined = HashMap<Int, Side>()
+        val used = HashSet<Int>()
+        for ((j, candidates) in pairs) {
+            val i = candidates.singleOrNull() ?: continue
+            if (counts[i] != 1) continue
+            val x = a[i]; val y = b[j]
+            joined[i] = x.copy(names = (x.names + y.names + y.name + y.short).distinct(), logoUrl = x.logoUrl ?: y.logoUrl)
+            used += j
+        }
+        // Ambiguous aliases must not create false positives. Do not silently merge same-name teams.
+        return a.mapIndexed { i, x -> joined[i] ?: x } + b.filterIndexed { j, _ -> j !in used }
+    }
+
     /** Historic teams can restore crests absent from a current-season directory. Never carry scores into EPG. */
-    fun combinedTeams(directory: List<Side>, history: List<Game>): List<Side> =
-        (directory + history.flatMap { listOfNotNull(it.home, it.away) })
+    fun combinedTeams(directory: List<Side>, history: List<Game>, leagueId: String? = history.firstOrNull()?.league): List<Side> {
+        val teams = (directory + history.flatMap { listOfNotNull(it.home, it.away) })
             .filter { it.id != null }.groupBy { it.id }.values.map { sides ->
                 val first = sides.first()
                 first.copy(names = sides.flatMap { it.names + it.name + it.short }.distinct(),
                     score = null, winner = false, logoUrl = sides.firstNotNullOfOrNull { it.logoUrl })
             }
+        if (leagueId == null || teams.none { it.id?.startsWith("matchtv:") == true }) return teams
+        val (extra, original) = teams.partition { it.id?.startsWith("matchtv:") == true }
+        return mergeTeams(leagueId, original, extra)
+    }
 
     /** Only one completed matchup with these identities in the seven-day window may be linked.
      * Do not turn the guide card into a scored event: EPG can be a replay, a preview, or a different fixture.
      */
     fun pastMatch(art: GuideArtwork, history: List<Game>, programmeStart: Long): GuideArtwork {
         val ids = setOf(art.first.id, art.second.id)
+        fun same(a: Side, b: Side?): Boolean = b != null && (a.id == b.id ||
+            ((a.id?.startsWith("matchtv:") == true) != (b.id?.startsWith("matchtv:") == true) &&
+                aliasKeys(a, art.league).any { it in aliasKeys(b, art.league) }))
         val matches = history.filter { it.league == art.league && it.state == GameState.POST &&
             it.startMs <= programmeStart - 3 * 3_600_000L &&
             it.startMs >= programmeStart - 7 * 24 * 3_600_000L &&
-            setOf(it.home?.id, it.away?.id) == ids }.distinctBy { it.id }
+            (setOf(it.home?.id, it.away?.id) == ids ||
+                (same(art.first, it.home) && same(art.second, it.away)) ||
+                (same(art.first, it.away) && same(art.second, it.home))) }.distinctBy { it.id }
         return art.copy(previousGameId = matches.singleOrNull()?.id)
     }
 }
