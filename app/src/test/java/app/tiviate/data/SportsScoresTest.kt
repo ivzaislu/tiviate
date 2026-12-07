@@ -133,6 +133,55 @@ class SportsScoresTest {
     }
 
     @Test
+    fun catalogueIncludesExistingArchiveAndOrdinaryChannelSportButNotHiddenChannels() = runBlocking {
+        val (pid, source) = playlist()
+        channels(pid, "Beacon Sports" to "$source:a", "General TV" to "$source:b", "Hidden Sports" to "$source:c")
+        val channelRows = db.channels().allInPlaylist(pid)
+        db.channels().updateAllBlocking(channelRows.map { c ->
+            c.copy(catchupType = "shift", catchupDays = 7, hidden = c.name == "Hidden Sports")
+        })
+        db.epg().insertProgrammes(listOf(
+            programme("$source:a", "Arsenal v Chelsea", now - 3 * 24 * HOUR),
+            programme("$source:b", "Tennis final", now - 2 * 24 * HOUR).copy(category = "Sports"),
+            programme("$source:c", "Bayern v Dortmund", now - 24 * HOUR)))
+        val finder = SportsFinder(db, { now }, { 1L })
+        val games = finder.catalogue(pid, now, db.channels().sportsStamps(pid), {}, {})
+        assertEquals(setOf("Arsenal v Chelsea", "Tennis final"), games.map { it.programme.title }.toSet())
+        val snap = SportsCatalogSnapshot(pid, null, "stamp", "visible", games, true, now)
+        assertEquals(2, snap.at(now, false).archive.size)
+    }
+
+    @Test
+    fun sportsPublicCacheRestoresResultsWithoutNetwork() = runBlocking {
+        scoresOn(Leagues.RPL)
+        val dir = File(ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir, "sports-cache-${System.nanoTime()}")
+        try {
+            val first = SportsScores(db, OkHttpClient(), store, { 1L }, { now }, { zone }, { "GB" }, dir)
+            answers["${Leagues.RPL}|20261129"] = day(event("rpl1", now - 15 * MIN, Team("1", "Zenit St Petersburg"),
+                Team("2", "Spartak Moscow"), state = "in"))
+            assertTrue(first.board(null, SportsDay.TODAY)!!.leagues.any { it.first.id == Leagues.RPL })
+            val count = server.requestCount
+            val second = SportsScores(db, OkHttpClient(), store, { 1L }, { now }, { zone }, { "GB" }, dir)
+            assertTrue(second.board(null, SportsDay.TODAY, progressive = true, cachedOnly = true)!!.leagues.any { it.first.id == Leagues.RPL })
+            assertEquals(count, server.requestCount)
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test
+    fun archiveWindowUsesEachChannelsActualDepth() = runBlocking {
+        val (pid, source) = playlist()
+        channels(pid, "Beacon Sports" to "$source:a")
+        val c = db.channels().allInPlaylist(pid).single().copy(catchupType = "shift", catchupDays = 3)
+        val old = programme("$source:a", "Arsenal v Chelsea", now - 4 * 24 * HOUR)
+        val recent = programme("$source:a", "Arsenal v Chelsea", now - 2 * 24 * HOUR)
+        assertFalse(sportsArchiveAvailable(c, old.startMs, old.stopMs, now, false))
+        assertTrue(sportsArchiveAvailable(c, recent.startMs, recent.stopMs, now, false))
+        val snapshot = SportsCatalogSnapshot(pid, null, "stamp", "visible", listOf(SportsGame(old, listOf(c)), SportsGame(recent, listOf(c))), true, now)
+        assertEquals(listOf(recent), snapshot.at(now, false).archive.map { it.programme })
+        assertFalse(sportsArchiveAvailable(c.copy(catchupType = null, catchupDays = null), recent.startMs, recent.stopMs, now, false))
+    }
+
+    @Test
     fun artworkOptInIsIndependentAndHistoryIsBounded() = runBlocking {
         store.update { it.copy(sportsScores = false, sportsArtwork = true, sportsLeagues = setOf(Leagues.RPL)) }
         assertNull(scores.board(null, SportsDay.TODAY))

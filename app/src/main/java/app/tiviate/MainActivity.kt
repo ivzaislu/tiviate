@@ -186,9 +186,11 @@ class TiviateActivity : ComponentActivity() {
         if (playingInBackground) graph.player.consumeSleepDue()
         super.onStart()
         graph.player.foreground = true
+        graph.sportsCatalog.start(graph.appScope)
     }
 
     override fun onStop() {
+        graph.sportsCatalog.stop()
         super.onStop()
         app.tiviate.ui.phone.Rotation.release()
         // Free the provider connection (many accounts allow only one) whenever the app leaves the screen,

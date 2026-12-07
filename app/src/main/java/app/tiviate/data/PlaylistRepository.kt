@@ -68,6 +68,8 @@ class PlaylistRepository(
      * (stale-stamp cleanup) and write into the same next guide generation.
      */
     private val syncLock = Mutex()
+    /** Sports may defer expensive indexing while a playlist/guide import is running. */
+    internal val sportsSyncBusy: Boolean get() = syncLock.isLocked
     private val globalOnDemand = settingsStore.settings.map { it.portalOnDemand }
     private suspend fun onDemandEnabled() = globalOnDemand.first()
     private val snapshots = app.tiviate.data.catalog.VodCategorySnapshotStore(db)

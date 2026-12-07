@@ -178,18 +178,26 @@ internal object SportsArtwork {
 }
 
 /** A small, process-local directory cache. Separate from score refresh and no per-title search. */
-internal class SportsArtworkDirectory(private val http: OkHttpClient, private val khl: KhlScores, private val clock: () -> Long) {
+internal class SportsArtworkDirectory(private val http: OkHttpClient, private val khl: KhlScores, private val clock: () -> Long,
+    private val disk: SportsPublicCache? = null) {
     private data class Entry(val at: Long, val value: LeagueArtwork?, val ok: Boolean)
     private val lock = Mutex()
     private val cache = LinkedHashMap<String, Entry>(32, .75f, true)
     private var endpointKey = ""
-    suspend fun load(ids: List<String>): Map<String, LeagueArtwork> = withContext(Dispatchers.IO) {
+    @Volatile private var published = emptyMap<String, LeagueArtwork>()
+    suspend fun load(ids: List<String>, cachedOnly: Boolean = false): Map<String, LeagueArtwork> = withContext(Dispatchers.IO) {
+        if (cachedOnly) return@withContext ids.distinct().take(24).mapNotNull { id ->
+            (published[id] ?: disk?.readDirectory(id)?.second)?.let { id to it }
+        }.toMap()
         lock.withLock {
             val endpoints = SportsEndpoints.espn + "|" + SportsEndpoints.khl
-            if (endpointKey != endpoints) { cache.clear(); endpointKey = endpoints }
+            if (endpointKey != endpoints) { cache.clear(); published = emptyMap(); endpointKey = endpoints }
             val requested = ids.distinct().take(24)
             val now = clock()
-            val stale = requested.filter { id ->
+            for (id in requested) if (cache[id] == null) disk?.readDirectory(id)?.let { (at, value) ->
+                cache[id] = Entry(at, value, true)
+            }
+            val stale = if (cachedOnly) emptyList() else requested.filter { id ->
                 cache[id]?.let { now - it.at >= (if (it.ok) 24 * 3_600_000L else 15 * 60_000L) } ?: true
             }.take(2)
             for (batch in stale.chunked(2)) {
@@ -199,10 +207,14 @@ internal class SportsArtworkDirectory(private val http: OkHttpClient, private va
                 } }.awaitAll() }
                 for ((id, value) in results) {
                     cache[id] = Entry(now, value ?: cache[id]?.value, value != null)
-                    if (value != null) SportsDiagnostics.info("directory $id teams=${value.teams.size} logos=${value.teams.count { it.logoUrl != null }}")
+                    if (value != null) {
+                        disk?.writeDirectory(id, now, value)
+                        SportsDiagnostics.info("directory $id teams=${value.teams.size} logos=${value.teams.count { it.logoUrl != null }}")
+                    }
                 }
             }
             while (cache.size > 24) cache.remove(cache.keys.first())
+            published = cache.mapNotNull { (id, entry) -> entry.value?.let { id to it } }.toMap()
             requested.mapNotNull { id -> cache[id]?.value?.let { id to it } }.toMap()
         }
     }

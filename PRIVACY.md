@@ -53,3 +53,10 @@ Sports artwork can be enabled independently of internet scores. For recognized c
 request recent scoreboards (up to seven days) for club identity and artwork only. EPG titles are matched locally;
 historical scores are not displayed on guide cards. Logcat's TiviateSports tag records counts, competition identifiers,
 HTTP statuses and error classes, not channel names, URLs, credentials or programme titles.
+
+The foreground app prepares a local sports guide catalogue after guide/playlist changes. Its private index contains only
+database row IDs, recognized competition identifiers and an invalidation fingerprint, not stream URLs. It retains up to seven days of available archive
+programmes and upcoming guide entries. Public sports metadata is cached on disk for up to seven days, with a 32 MiB
+budget, and visible/near-term crests use the existing bounded image cache. Optional public-data requests are made
+while the app is in the foreground even when the Sports page is closed, only with the corresponding sports opt-ins.
+The archive uses the existing playlist and player, never a sports-data provider's video links.

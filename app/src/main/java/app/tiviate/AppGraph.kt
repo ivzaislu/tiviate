@@ -57,7 +57,13 @@ class AppGraph(context: Context) {
     }
 
     /** Scores and fixtures from ESPN, only once the viewer turns them on (Settings → Sports). */
-    val scores: app.tiviate.data.SportsScores by lazy { app.tiviate.data.SportsScores(db, http, settings, guideVersion = { channels.guideVersion().first() }) }
+    val scores: app.tiviate.data.SportsScores by lazy { app.tiviate.data.SportsScores(db, http, settings,
+        guideVersion = { channels.guideVersion().first() }, cacheDir = appContext.noBackupFilesDir.resolve("sports-v1")) }
+
+    internal val sportsCatalog by lazy {
+        app.tiviate.data.SportsCatalog(db, settings, scores, { channels.guideVersion().first() },
+            appContext.noBackupFilesDir.resolve("sports-v1"), { playlists.sportsSyncBusy }, appContext)
+    }
 
     /** Stalker portals; their channels' links are made at play time, on the player's loading thread. */
     val stalker: app.tiviate.data.stalker.StalkerPortal by lazy { app.tiviate.data.stalker.StalkerPortal(http) }

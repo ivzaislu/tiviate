@@ -937,5 +937,10 @@
 "Club and league emblems": "Эмблемы клубов и лиг",
 "Loads club directories and recent match metadata for TV guide artwork independently of scores. Only league identifiers and dates are sent.": "Загружает справочники клубов и данные недавних матчей для оформления телегида независимо от счёта. Отправляются только идентификаторы лиг и даты.",
 "Replay": "Повтор",
-"Possible replay": "Возможный повтор"
+"Possible replay": "Возможный повтор",
+"Sports archive (7 days)": "Архив спорта (7 дней)",
+"Sports archive": "Спортивный архив",
+"Archive is no longer available": "Запись больше недоступна",
+"Updating sports catalogue": "Обновление спортивного каталога",
+"Watch from beginning": "Смотреть с начала"
 }

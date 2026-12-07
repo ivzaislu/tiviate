@@ -244,6 +244,14 @@ interface ChannelDao {
     @Query("UPDATE channel SET epgRef = :epgRef, logoFallback = :logoFallback WHERE id = :id")
     suspend fun setEpg(id: Long, epgRef: String?, logoFallback: String?)
 
+    /** Lightweight visibility/identity stamp for the sports catalogue; no stream credentials are read. */
+    @Query("""SELECT c.id, c.epgRef, c.stableKey, c.name, c.groupName, c.sortIndex, c.syncStamp,
+        c.catchupDays, c.catchupType FROM channel c WHERE c.playlistId = :playlistId AND c.epgRef IS NOT NULL AND ${ChannelQuery.VISIBLE} ORDER BY c.id""")
+    suspend fun sportsStamps(playlistId: Long): List<SportsChannelStamp>
+
+    @Query("SELECT c.* FROM channel c WHERE c.playlistId = :playlistId AND c.id IN (:ids) AND ${ChannelQuery.VISIBLE}")
+    suspend fun sportsChannels(playlistId: Long, ids: List<Long>): List<ChannelEntity>
+
     /** The visible channels ([ChannelQuery.VISIBLE]) on these guide channels. */
     @Query("SELECT c.* FROM channel c WHERE c.playlistId = :playlistId AND c.epgRef IN (:refs) AND ${ChannelQuery.VISIBLE} ORDER BY c.sortIndex")
     suspend fun byEpgRefs(playlistId: Long, refs: List<String>): List<ChannelEntity>
@@ -459,6 +467,20 @@ interface EpgDao {
              AND p.startMs >= :fromMs AND p.startMs < :toMs AND p.stopMs > :nowMs""",
     )
     suspend fun categoriesBetween(playlistId: Long, fromMs: Long, toMs: Long, nowMs: Long): List<String>
+
+    /** Category discovery limited to one batch of already visible EPG references. */
+    @Query("""SELECT DISTINCT p.category FROM programme p INDEXED BY index_programme_epgRef_startMs
+        JOIN epg_source s ON s.id = p.sourceId AND p.generation = s.activeGeneration
+        WHERE p.epgRef IN (:refs) AND p.startMs >= :fromMs AND p.startMs < :toMs
+        AND p.stopMs > :floor AND p.category IS NOT NULL""")
+    suspend fun sportsCategoriesForRefs(refs: List<String>, fromMs: Long, toMs: Long, floor: Long): List<String>
+
+    /** Only the already indexed catalogue programme IDs, never a new EPG scan. */
+    @Query("""SELECT p.id, p.sourceId, p.epgRef, p.startMs, p.stopMs, p.title, p.subtitle,
+        NULL AS description, p.category, NULL AS iconUrl, NULL AS episode, p.generation
+        FROM programme p JOIN epg_source s ON s.id = p.sourceId AND p.generation = s.activeGeneration
+        WHERE p.id IN (:ids)""")
+    suspend fun sportsProgrammes(ids: List<Long>): List<ProgrammeEntity>
 
     /** Sports, step 2 (built in SportsFinder: Room's compile-time check of its many LIKEs never finishes). */
     @RawQuery suspend fun programmesRaw(query: SupportSQLiteQuery): List<ProgrammeEntity>

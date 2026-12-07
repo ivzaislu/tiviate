@@ -82,11 +82,13 @@ class SportsScores(
     private val clock: () -> Long = System::currentTimeMillis,
     private val zone: () -> TimeZone = TimeZone::getDefault,
     private val country: () -> String = { Locale.getDefault().country },
+    cacheDir: java.io.File? = null,
 ) {
     // An unreachable ESPN must not keep Sports on "Loading…" for long.
     private val http = http.newBuilder().callTimeout(10, TimeUnit.SECONDS).build()
     private val khl = KhlScores(this.http)
-    private val artwork = SportsArtworkDirectory(this.http, khl, clock)
+    private val disk = cacheDir?.let { SportsPublicCache(it, clock) }
+    private val artwork = SportsArtworkDirectory(this.http, khl, clock, disk)
 
     private class Fetched(val atMs: Long, val games: List<Game>, val ok: Boolean)
     private class Matched(val atMs: Long, val channels: List<GameChannel>)
@@ -105,16 +107,17 @@ class SportsScores(
 
     /** The board for [day], or null while scores are off (then nothing is asked). Without [playlistId] no channels are looked up. */
     suspend fun board(playlistId: Long?, day: SportsDay, progressive: Boolean = false,
-        priority: List<String> = emptyList()): SportsBoard? = withContext(Dispatchers.IO) {
+        priority: List<String> = emptyList(), cachedOnly: Boolean = false): SportsBoard? = withContext(Dispatchers.IO) {
         val s = settings.settings.first()
         if (!s.sportsScores) return@withContext null
-        lock.withLock { build(s, playlistId, day, progressive, priority) }
+        if (cachedOnly) build(s, playlistId, day, progressive, priority, true)
+        else lock.withLock { build(s, playlistId, day, progressive, priority, false) }
     }
 
     /** Opt-in artwork is separate from scores: no channel names, titles or playlists leave the device.
      * KHL and RPL remain experimental opt-ins; no lookups of those leagues unless explicitly selected.
      */
-    suspend fun teamArtwork(leagueIds: List<String>): Map<String, LeagueArtwork> {
+    suspend fun teamArtwork(leagueIds: List<String>, cachedOnly: Boolean = false): Map<String, LeagueArtwork> {
         val s = settings.settings.first()
         if (!(s.sportsArtwork ?: s.sportsScores)) return emptyMap()
         val picked = leagues(s, country())
@@ -123,13 +126,13 @@ class SportsScores(
                 (it !in setOf(Leagues.KHL, Leagues.RPL) || it in picked)
         }
         SportsDiagnostics.info("artwork requested=${leagueIds.size} allowed=${allowed.size} KHL=${Leagues.KHL in allowed} RPL=${Leagues.RPL in allowed}")
-        return artwork.load(allowed)
+        return artwork.load(allowed, cachedOnly)
     }
 
     /** Recent results used only to enrich guide artwork; never promoted to live playback events.
      * Four date requests per call, newest first, bounded to eight relevant competitions and seven days.
      */
-    suspend fun guideHistory(leagueIds: List<String>): Map<String, List<Game>> = withContext(Dispatchers.IO) {
+    suspend fun guideHistory(leagueIds: List<String>, cachedOnly: Boolean = false): Map<String, List<Game>> = withContext(Dispatchers.IO) {
         val s = settings.settings.first()
         if (!(s.sportsArtwork ?: s.sportsScores)) return@withContext emptyMap()
         val picked = leagues(s, country())
@@ -137,6 +140,18 @@ class SportsScores(
             Leagues.byId(it)?.event == false && it != Leagues.CRICKET_INTL &&
                 (it !in setOf(Leagues.KHL, Leagues.RPL) || it in picked)
         }.take(8)
+        if (cachedOnly) {
+            val now = clock()
+            val from = now - SPORTS_WEEK
+            val dates = EspnDays.covering(from, now)
+            return@withContext ids.associateWith { id ->
+                dates.flatMap { date ->
+                    val key = "$id|$date"
+                    restoreScore(key)
+                    fetched[key]?.games.orEmpty()
+                }.filter { it.state == GameState.POST && it.timeValid && it.startMs in from..now }.distinctBy { it.id }
+            }
+        }
         historyLock.withLock {
             val endpoints = SportsEndpoints.espn + "|" + SportsEndpoints.khl
             if (historyEndpoints != endpoints) { historyCache.clear(); historyEndpoints = endpoints }
@@ -150,14 +165,19 @@ class SportsScores(
             val today = dates.firstOrNull().orEmpty()
             fun fresh(f: Fetched?, date: String) = f != null && now - f.atMs < (if (!f.ok) 15 * MIN else ttl(f, date, today, now))
             for (key in keys) {
+                restoreScore(key)
                 val live = fetched[key]
-                if (fresh(live, key.substringAfter('|')) && live?.ok == true) historyCache[key] = live
+                if (live != null && live.ok && (historyCache[key]?.atMs ?: 0L) < live.atMs) historyCache[key] = live
             }
-            val stale = keys.filter { !fresh(historyCache[it], it.substringAfter('|')) }.take(4)
+            val stale = if (cachedOnly) emptyList() else keys.filter { !fresh(historyCache[it], it.substringAfter('|')) }.take(4)
             for (key in stale) {
                 val result = runCatching { fetch(key, now) }
                 result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
                 historyCache[key] = Fetched(now, result.getOrNull() ?: historyCache[key]?.games.orEmpty(), result.isSuccess)
+                result.getOrNull()?.let { games ->
+                    disk?.writeGames(key, now, games)
+                    fetched.compute(key) { _, old -> if (old == null || old.atMs <= now) Fetched(now, games, true) else old }
+                }
                 SportsDiagnostics.fetch("history", key, result)
             }
             historyCache.keys.retainAll(keys.toSet())
@@ -192,7 +212,7 @@ class SportsScores(
         return following
     }
 
-    private suspend fun build(s: AppSettings, playlistId: Long?, day: SportsDay, progressive: Boolean, priority: List<String>): SportsBoard {
+    private suspend fun build(s: AppSettings, playlistId: Long?, day: SportsDay, progressive: Boolean, priority: List<String>, cachedOnly: Boolean): SportsBoard {
         val started = android.os.SystemClock.elapsedRealtime()
         val now = clock()
         val tz = zone()
@@ -211,18 +231,19 @@ class SportsScores(
         val allDates = EspnDays.covering(midnight(-1), midnight(2)) // My teams: yesterday to tomorrow
         val followLeagues = followLeagues(follows)
         val keys = (picked.flatMap { l -> dayDates.map { "${l.id}|$it" } } + followLeagues.flatMap { l -> allDates.map { "$l|$it" } }).distinct()
+        keys.forEach(::restoreScore)
         val today = EspnDays.covering(now, now + 1).first()
         val ranks = (listOf(Leagues.KHL, Leagues.RPL) + priority).distinct().withIndex().associate { it.value to it.index }
         val ordered = if (!progressive) keys else keys.sortedWith(compareBy<String>(
             { if (fetched[it] == null) 0 else 1 },
             { ranks[it.substringBefore('|')] ?: Int.MAX_VALUE },
             { if (it.substringAfter('|') == today) 0 else 1 }))
-        val batch = if (!progressive) ordered else ordered.filter { k ->
+        val batch = if (cachedOnly) emptyList() else if (!progressive) ordered else ordered.filter { k ->
             fetched[k].let { it == null || now - it.atMs >= ttl(it, k.substringAfter('|'), today, now) }
         }.take(8)
-        refresh(batch, now)
+        if (!cachedOnly) refresh(batch, now)
         val pending = progressive && keys.any { fetched[it] == null }
-        val failed = keys.any { fetched[it]?.ok == false } || (!progressive && keys.any { fetched[it] == null })
+        val failed = keys.any { fetched[it]?.ok == false } || (!progressive && !cachedOnly && keys.any { fetched[it] == null })
 
         val local = SimpleDateFormat("yyyyMMdd", Locale.US).apply { timeZone = tz }
         val days = SportsDay.entries.associateWith { local.format(Date(midnight(it.offset))) }
@@ -231,7 +252,12 @@ class SportsScores(
         fun on(g: Game, d: SportsDay) = dayOf(g) == days[d] || (d == SportsDay.TODAY && g.state == GameState.LIVE)
         // A Test or a race weekend comes back for every date it spans: once, as last told.
         fun games(league: String, dates: List<String>) =
-            dates.mapNotNull { fetched["$league|$it"] }.sortedByDescending { it.atMs }.flatMap { it.games }.distinctBy { it.id }
+            dates.mapNotNull { fetched["$league|$it"] }.sortedByDescending { it.atMs }.flatMap { entry ->
+                // A stale saved LIVE state or already-started fixture must not advertise live playback.
+                entry.games.filter { game -> game.state == GameState.POST ||
+                    now - entry.atMs <= (if (game.allDay) 15 * MIN else 2 * MIN) ||
+                    (game.state == GameState.PRE && (!game.timeValid || game.startMs >= now - 2 * MIN)) }
+            }.distinctBy { it.id }
 
         val followedIds = follows.mapTo(HashSet()) { Leagues.family(it.league) to it.teamId }
         fun followedIn(g: Game) = listOfNotNull(g.home?.id, g.away?.id).filterTo(LinkedHashSet()) { (Leagues.family(g.league) to it) in followedIds }
@@ -243,7 +269,7 @@ class SportsScores(
             .sortedBy { (_, games) -> games.none { it.state == GameState.LIVE } }
 
         val toMatch = (mine + rows.flatMap { it.second }).distinctBy { it.id }.filter { matchable(it, now) }
-        val channels = playlistId?.let { match(it, toMatch, now, s.sportsBestQuality) }.orEmpty()
+        val channels = if (cachedOnly) emptyMap() else playlistId?.let { match(it, toMatch, now, s.sportsBestQuality) }.orEmpty()
         fun card(g: Game) = BoardGame(g, league(g), channels[g.id].orEmpty(), followedIn(g), local.parse(dayOf(g))!!.time + 12 * HOUR)
         SportsDiagnostics.info("board games=${mine.size + rows.sumOf { it.second.size }} requests=${batch.size} pending=$pending elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
         return SportsBoard(
@@ -253,6 +279,39 @@ class SportsScores(
             seenProgrammes = channels.values.flatten().filter { it.seen == Seen.SURE }.mapNotNullTo(HashSet()) { it.programme?.id },
             pending = pending,
         )
+    }
+
+    /** Restore public results from a bounded disk cache without a network request. */
+    private fun restoreScore(key: String) {
+        if (fetched.containsKey(key)) return
+        disk?.readGames(key)?.let { (at, games) -> fetched.putIfAbsent(key, Fetched(at, games, true)) }
+    }
+
+    /** At most two missing/stale scoreboards per pass; no EPG matching in the warm-up.
+     * Recent and upcoming dates first, limited to selected/relevant competitions.
+     */
+    suspend fun warmWindow(priority: List<String>) = withContext(Dispatchers.IO) {
+        val s = settings.settings.first()
+        if (!s.sportsScores) return@withContext
+        val picked = leagues(s, country())
+        val ids = (listOf(Leagues.KHL, Leagues.RPL) + priority + picked.sorted()).distinct()
+            .filter { it in picked && Leagues.byId(it) != null }.take(16)
+        if (ids.isEmpty()) return@withContext
+        lock.withLock {
+            val now = clock()
+            val today = EspnDays.covering(now, now + 1).first()
+            val dates = EspnDays.covering(now - SPORTS_WEEK, now + SPORTS_WEEK).distinct()
+            val near = EspnDays.covering(now - 86_400_000L, now + 2 * 86_400_000L).toSet()
+            val orderedDates = listOf(today) + dates.filter { it in near && it != today }.sortedDescending() +
+                dates.filter { it !in near }.sortedBy { kotlin.math.abs(dates.indexOf(it) - dates.indexOf(today)) }
+            val keys = orderedDates.flatMap { date -> ids.map { "$it|$date" } }
+            keys.forEach(::restoreScore)
+            val batch = keys.filter { k ->
+                val old = fetched[k]
+                old == null || now - old.atMs >= (if (!old.ok) 15 * MIN else if (k.substringAfter('|') > today) 30 * MIN else ttl(old, k.substringAfter('|'), today, now))
+            }.sortedBy { if (fetched[it] == null) 0 else 1 }.take(2)
+            refresh(batch, now)
+        }
     }
 
     /** Asks for the stale ones of [keys] ("league|yyyyMMdd"), 4 at a time. True when one of [keys] couldn't be updated. */
@@ -273,6 +332,7 @@ class SportsScores(
                         } }.awaitAll() }
                         for ((k, r) in results) {
                             fetched[k] = Fetched(now, r.getOrNull() ?: fetched[k]?.games.orEmpty(), r.isSuccess)
+                            r.getOrNull()?.let { disk?.writeGames(k, now, it) }
                             SportsDiagnostics.fetch("scoreboard", k, r)
                         }
                         if (results.any { it.second.exceptionOrNull() is IOException }) {
