@@ -1,6 +1,9 @@
 package app.tiviate
 
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -351,6 +354,29 @@ class SettingsTest {
         rule.onNodeWithTag("setting_record_late").activate()
         rule.waitUntil(3_000) { runBlocking { graph.settings.settings.first() }.let { it.recordEarlyMin == 2 && it.recordLateMin == 5 } }
         rule.waitUntil(3_000) { rule.textExists("5 min") }
+    }
+
+    /** A remote must be able to scroll past the last editable field to the QR code. */
+    @Test
+    fun phoneOrganiserQrIsReachableWithTheDpad() {
+        launchWith(xtream = false)
+        rule.onNodeWithTag("section_playlists").activate()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("setting_organise_phone") }
+        rule.onNodeWithTag("setting_organise_phone").activate()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("phone_qr_focus") }
+        val password = rule.onNodeWithTag("phone_backup_password")
+        password.performSemanticsAction(SemanticsActions.RequestFocus)
+        password.assertIsFocused()
+        Remote.down()
+        rule.waitForIdle()
+        rule.onNodeWithTag("phone_qr_focus").assertIsFocused()
+        val qr = rule.onNodeWithTag("phone_qr", useUnmergedTree = true).fetchSemanticsNode()
+        val screen = rule.onRoot().fetchSemanticsNode().size.height
+        assertTrue("The whole QR is visible", qr.positionInRoot.y >= 0f &&
+            qr.positionInRoot.y + qr.size.height <= screen)
+        Remote.up()
+        rule.waitForIdle()
+        password.assertIsFocused()
     }
 
     /** 0.7.4 (Tevium idea): Organise from your phone serves the TV's groups to a phone that has the code shown. */

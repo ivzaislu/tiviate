@@ -2,6 +2,10 @@ package app.tiviate.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -35,6 +41,8 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import app.tiviate.core.qr.QrCode
 import app.tiviate.data.PhoneLink
+import app.tiviate.ui.FormFactor
+import app.tiviate.ui.LocalFormFactor
 import app.tiviate.ui.t
 import app.tiviate.ui.theme.Tokens
 import kotlinx.coroutines.Dispatchers
@@ -80,7 +88,23 @@ fun PhonePanel(
         }
         Step(1, t("Connect your phone to the same Wi-Fi as this TV."))
         Step(2, t("Scan the code with the phone's camera, or open this address in its browser:"))
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        // In Playlists this is below the last editable field. D-pad navigation needs
+        // a real focus target to scroll the QR and address into view.
+        val remoteNavigation = form == PhoneLink.Form.ORGANISE && LocalFormFactor.current == FormFactor.TV
+        val bringQrIntoView = remember { BringIntoViewRequester() }
+        var qrFocused by remember { mutableStateOf(false) }
+        LaunchedEffect(remoteNavigation, qrFocused) {
+            if (remoteNavigation && qrFocused) bringQrIntoView.bringIntoView()
+        }
+        val qrRowModifier = if (remoteNavigation) Modifier.fillMaxWidth()
+            .testTag("phone_qr_focus")
+            .bringIntoViewRequester(bringQrIntoView)
+            .onFocusChanged { qrFocused = it.isFocused }
+            .focusable()
+            .border(2.dp, if (qrFocused) Tokens.Cyan else Color.Transparent, Tokens.SmallShape)
+            .padding(6.dp)
+        else Modifier
+        Row(modifier = qrRowModifier, horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             QrImage("$address/?code=$code", 112.dp, Modifier.testTag("phone_qr"))
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(address, modifier = Modifier.testTag("phone_address"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
