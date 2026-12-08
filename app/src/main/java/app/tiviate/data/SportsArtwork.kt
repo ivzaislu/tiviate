@@ -45,9 +45,9 @@ internal object SportsArtwork {
     private val extraHints = mapOf(
         Leagues.KHL to listOf("кхл", "khl"),
         Leagues.RPL to listOf("рпл", "мир рпл", "российская премьер лига"),
-        "soccer/uefa.europa.conf" to listOf("liga konferencji uefa", "liga konferencji", "лига конференций", "uefa conference league"),
+        "soccer/uefa.europa.conf" to listOf("liga konferencji uefa", "liga konferencji", "ligi konferencji uefa", "лига конференций", "uefa conference league"),
         "soccer/uefa.champions" to listOf("liga mistrzow", "лига чемпионов", "uefa champions league"),
-        "soccer/uefa.europa" to listOf("liga europy", "лига европы", "uefa europa league"),
+        "soccer/uefa.europa" to listOf("liga europy", "ligi europy uefa", "лига европы", "uefa europa league"),
         "soccer/caf.champions" to listOf("caf champions league", "африканская лига чемпионов"),
         "soccer/afc.champions" to listOf("afc champions league elite", "afc champions league", "азиатская лига чемпионов", "афк лига чемпионов элита", "афк лига чемпионов"),
         "soccer/ger.1" to listOf("бундеслига", "чемпионат германии", "german bundesliga", "bundesliga"),
@@ -64,7 +64,7 @@ internal object SportsArtwork {
         "soccer/esp.2" to listOf("сегунда"),
         "soccer/ita.2" to listOf("серия b", "серия б"),
         Leagues.VTB to listOf("баскетбол единая лига", "единая лига втб"),
-        "soccer/ger.2" to listOf("вторая бундеслига", "2 бундеслига"),
+        "soccer/ger.2" to listOf("вторая бундеслига", "2 бундеслига", "бундеслига 2"),
         "soccer/eng.fa" to listOf("кубок англии"),
         "soccer/usa.1" to listOf("млс"),
         "hockey/nhl" to listOf("нхл"),
@@ -90,15 +90,21 @@ internal object SportsArtwork {
         hintSource = source
         return hintsCache
     }
+    // Generic listings may still be real broadcasts. Keep them playable and avoid guessing teams.
+    private val genericTeamListing = Regex("(?iu)^(?:nfl football|nba basketball|basketbols[.:]? nba|hokejs[.:]? nhl|futbols[.:]? la liga|live match serie a)(?:\\s*┊\\s*\\d+)?\\s*$")
+    fun genericListing(title: String): Boolean =
+        genericTeamListing.matches(title.trimStart { it.isWhitespace() || it in "⋗›»>" }.trim())
+
     private val shortUclHeading = Regex("(?iu)^\\s*[⋗›»>]?\\s*(?:футбол[.:]\\s*)?лч\\s*[:.]\\s+")
     private val prefixBoundary = Regex("[.:,;]\\s+|\\s*\\(\\s*|\\s+[-–—]\\s+")
     private val suffixBoundary = Regex("[.,;:]\\s+|\\s+\\(|\\s+[-–—]\\s+")
     // Country annotations are not club names. Keep other parentheses (cities, age groups).
-    private val countrySuffix = Regex("(?iu)\\s*\\((?:турция|англия|германия|испания|италия|франция|португалия|шотландия|бельгия|нидерланды|польша|австрия|turkey|england|germany|spain|italy|france|portugal|scotland|belgium|netherlands|poland|austria|иран|узбекистан|саудовская аравия|катар|азербайджан|бразилия|аргентина|iran|uzbekistan|saudi arabia|qatar|azerbaijan|brazil|argentina|ksa|uae|qat|uzb|irn)\\)\\s*$")
+    private val countrySuffix = Regex("(?iu)\\s*\\((?:турция|англия|германия|испания|италия|франция|португалия|шотландия|бельгия|нидерланды|польша|австрия|turkey|england|germany|spain|italy|france|portugal|scotland|belgium|netherlands|poland|austria|иран|узбекистан|саудовская аравия|катар|азербайджан|бразилия|аргентина|iran|uzbekistan|saudi arabia|qatar|azerbaijan|brazil|argentina|ksa|uae|qat|uzb|irn|оаэ|греция|норвегия|greece|norway)\\)\\s*$")
     private val roundSuffix = Regex("(?iu)\\s+(?:etapa|spieltag|matchday|round|runde|тур)\\s*\\d{1,3}\\s*[.)]?$")
     // "Яркий матч" is an editorial prefix for a full replay, not part of a club name.
     private val presentationPrefix = Regex("(?iu)^(?:яркий матч|лучший матч|классический матч|матч дня|classic match|match of the day)\\.\\s+")
     private val nbaWrapper = Regex("(?iu)^(?:live\\s+)?nba basketball\\s*\\((.+?)\\s+\\d{1,2}\\.\\d{1,2}\\)\\s*(?:,\\s*\\d+\\s*min\\.?)?$")
+    private val livePairWrapper = Regex("(?iu)^live\\s+(premier league|nfl)\\s*\\((.+?)\\s+\\d{1,2}\\.\\d{1,2}\\)\\s*(?:,\\s*\\d+\\s*min\\.?)?$")
     private val recordedDate = Regex("\\((\\d{2}\\.\\d{2}\\.\\d{4})\\)\\s*$")
     fun datedReplay(title: String, programmeStart: Long): Boolean {
         val raw = recordedDate.find(title)?.groupValues?.get(1) ?: return false
@@ -163,6 +169,8 @@ internal object SportsArtwork {
         if (SportsDetector.isBandy(title + " " + category.orEmpty()) || SportsDetector.isNonMatchProgramme(title)) return null
         val text = " " + fold(title + " " + category.orEmpty()) + " "
         val sport = discipline(" " + fold(title) + " ") ?: discipline(text)
+        // The current German men's directory must not decorate a women's Bundesliga listing.
+        if (listOf(" frauen bundesliga ", " frauenbundesliga ", " women s bundesliga ").any { it in text }) return null
         // The two-letter abbreviation is safe only as a structured title heading.
         if ((sport == null || sport == "soccer") && shortUclHeading.containsMatchIn(title)) return "soccer/uefa.champions"
         val matches = hints().filter { (id, word) ->
@@ -305,7 +313,12 @@ internal object SportsArtwork {
             val body = if (leagueId == "basketball/nba") {
                 val wrapped = nbaWrapper.matchEntire(title)
                 wrapped?.groupValues?.get(1) ?: title
-            } else title
+            } else {
+                val wrapped = livePairWrapper.matchEntire(title)
+                val label = wrapped?.groupValues?.get(1)?.lowercase()
+                if (wrapped != null && (leagueId == "soccer/eng.1" && label == "premier league" ||
+                    leagueId == "football/nfl" && label == "nfl")) wrapped.groupValues[2] else title
+            }
             val candidates = LinkedHashMap<Pair<String?, String?>, Pair<Side, Side>>()
             var ambiguous = false
             var noLogo = false

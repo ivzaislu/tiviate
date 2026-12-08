@@ -144,9 +144,9 @@ object GameMatcher {
     /** League-scoped aliases: a football club must not inherit a hockey team's nickname. */
     // Explicit, bidirectional aliases for common European clubs. Never use across sports.
     private val SOCCER_RUSSIAN = aliasGroups(
-        listOf("Arsenal", "Арсенал"), listOf("Chelsea", "Челси"),
-        listOf("Manchester City", "Man City", "Манчестер Сити"), listOf("Manchester United", "Man United", "Манчестер Юнайтед"),
-        listOf("Liverpool", "Ливерпуль"), listOf("Tottenham Hotspur", "Tottenham", "Тоттенхэм"),
+        listOf("Arsenal", "Арсенал"), listOf("Chelsea", "Челси", "Челсі"),
+        listOf("Manchester City", "Man City", "Манчестер Сити", "Манчестер Сіті"), listOf("Manchester United", "Man United", "Man Utd", "Манчестер Юнайтед"),
+        listOf("Liverpool", "Ливерпуль", "Ліверпуль"), listOf("Tottenham Hotspur", "Tottenham", "Тоттенхэм", "Тоттенгем Готспур"),
         listOf("Bayern Munich", "Bayern München", "Bayern", "Бавария"),
         listOf("Borussia Dortmund", "Дортмунд", "Боруссия Дортмунд", "Боруссия Д"),
         listOf("Real Madrid", "Реал Мадрид", "Реал"), listOf("Barcelona", "Барселона"),
@@ -156,16 +156,16 @@ object GameMatcher {
         listOf("AC Milan", "Milan", "Милан"), listOf("Napoli", "Наполи"),
         listOf("Roma", "Рома"), listOf("Lazio", "Лацио"), listOf("Sevilla", "Севилья"),
         listOf("Málaga", "Malaga", "Малага"), listOf("Paris Saint-Germain", "PSG", "ПСЖ"),
-        listOf("Ajax", "Аякс"), listOf("PSV Eindhoven", "PSV", "ПСВ"), listOf("Feyenoord", "Feyenoord Rotterdam", "Фейеноорд", "Фейенорд"),
+        listOf("Ajax", "Ajax Amsterdam", "AFC Ajax Amsterdam", "Аякс"), listOf("PSV Eindhoven", "PSV", "ПСВ"), listOf("Feyenoord", "Feyenoord Rotterdam", "Фейеноорд", "Фейенорд"),
         listOf("RB Leipzig", "RasenBallsport Leipzig", "РБ Лейпциг", "Лейпциг"),
         listOf("Mainz", "Mainz 05", "1. FSV Mainz 05", "Майнц", "Майнц 05"),
         listOf("Strasbourg", "RC Strasbourg Alsace", "RC Strasbourg", "Страсбур"),
         listOf("Lorient", "FC Lorient", "Лорьян"),
         listOf("Hibernian", "FC Hibernian", "Hibernian FC", "Хиберниан"),
         listOf("Rangers", "Glasgow Rangers", "Rangers FC", "Рейнджерс", "Глазго Рейнджерс"),
-        listOf("Everton", "Эвертон"), listOf("Fulham", "Фулхэм", "Фулем"),
+        listOf("Everton", "Эвертон"), listOf("Fulham", "Фулхэм", "Фулем", "Фулгем"),
         listOf("Brentford", "Брентфорд"), listOf("Bournemouth", "AFC Bournemouth", "Борнмут"),
-        listOf("Hull City", "Hull", "Халл Сити"), listOf("Leeds United", "Leeds", "Лидс", "Лидс Юнайтед"),
+        listOf("Hull City", "Hull", "Халл Сити", "Галл Сіті"), listOf("Leeds United", "Leeds", "Лидс", "Лидс Юнайтед", "Лідс Юнайтед"),
         listOf("Ipswich Town", "Ipswich", "Ипсвич", "Ипсвич Таун"),
         listOf("Celta Vigo", "Celta de Vigo", "RC Celta", "Celta", "Сельта"),
         listOf("Real Betis", "Betis", "Реал Бетис", "Бетис"),
@@ -183,7 +183,7 @@ object GameMatcher {
         listOf("Aston Villa", "Aston Villa FC", "Астон Вилла"),
         listOf("Crystal Palace", "Crystal Palace FC", "Кристал Пэлас", "Кристал Пэлэс"),
         listOf("Galatasaray", "Galatasaray SK", "Галатасарай"),
-        listOf("Coventry City", "Coventry", "Ковентри Сити", "Ковентри"),
+        listOf("Coventry City", "Coventry", "Ковентри Сити", "Ковентри", "Ковентрі Сіті"),
         listOf("Eintracht Frankfurt", "Айнтрахт Франкфурт", "Айнтрахт"),
         listOf("Werder Bremen", "SV Werder Bremen", "Werder", "Вердер Бремен", "Вердер"),
         listOf("Dundee FC", "Dundee", "Данди"),
@@ -193,8 +193,8 @@ object GameMatcher {
         listOf("Hoffenheim", "TSG Hoffenheim", "TSG 1899 Hoffenheim", "Хоффенхайм"),
         listOf("Sturm Graz", "SK Sturm Graz", "SK Puntigamer Sturm Graz", "Штурм Грац"),
         listOf("Austria Vienna", "Austria Wien", "FK Austria Wien", "Аустрия Вена"),
-        listOf("Nottingham Forest", "Nottingham", "Ноттингем Форест", "Ноттингем"),
-        listOf("Brighton & Hove Albion", "Brighton and Hove Albion", "Brighton", "Брайтон"),
+        listOf("Nottingham Forest", "Nottingham", "Ноттингем Форест", "Ноттингем", "Ноттінгем Форест"),
+        listOf("Brighton & Hove Albion", "Brighton and Hove Albion", "Brighton", "Брайтон", "Брайтон енд Гоув Альбіон"),
         listOf("VfB Stuttgart", "Stuttgart", "Stoccarda", "Штутгарт"),
         listOf("SV Elversberg", "Elversberg", "Эльверсберг", "Эльферсберг"),
         listOf("Toulouse", "Тулуза"),
@@ -204,8 +204,15 @@ object GameMatcher {
         listOf("Union Berlin", "1. FC Union Berlin", "Унион Берлин"),
         listOf("Hamburg", "Hamburger SV", "Гамбург"),
         listOf("Olympiacos", "Olympiakos", "Olympiakos SFP", "Олимпиакос"),
-        listOf("Slavia Prague", "Slavia Praha", "Славия Прага"),
+        listOf("Slavia Prague", "Slavia Praha", "Slavia Prag", "Slavia Praga", "Славия Прага"),
         listOf("Bodo/Glimt", "Bodø/Glimt", "FK Bodo/Glimt", "FK Bodø/Glimt", "Будё-Глимт", "Буде-Глимт"),
+        listOf("AEK Athens", "AEK Atena", "АЕК Афины", "АЕК"),
+        listOf("Bayer Leverkusen", "Bayer 04 Leverkusen", "Байер Леверкузен", "Байер 04"),
+        listOf("Borussia Monchengladbach", "Borussia Mönchengladbach", "Боруссия М", "Боруссия Менхенгладбах"),
+        listOf("Willem II", "Willem II Tilburg"),
+        listOf("TSV Hartberg", "Hartberg", "TSV Egger Glas Hartberg"),
+        listOf("Grazer AK", "Grazer AK 1902", "GAK 1902"),
+        listOf("Villarreal", "Villareal", "Вильярреал"),
     )
     /** Names in different languages are explicit aliases, not transliteration guesses. */
     private val NBA_ALIASES = aliasGroups(
@@ -215,7 +222,7 @@ object GameMatcher {
         listOf("Cleveland Cavaliers", "Кливленд Кавальерс"), listOf("Dallas Mavericks", "Даллас Маверикс"),
         listOf("Denver Nuggets", "Денвер Наггетс"), listOf("Detroit Pistons", "Детройт Пистонс"),
         listOf("Golden State Warriors", "Голден Стэйт Уорриорз", "Голден Стейт Уорриорз"),
-        listOf("Houston Rockets", "Хьюстон Рокетс"), listOf("Indiana Pacers", "Indiana", "Индиана Пэйсерс", "Индиана Пейсерс"),
+        listOf("Houston Rockets", "Хьюстон Рокетс", "Hjūstonas Rockets"), listOf("Indiana Pacers", "Indiana", "Индиана Пэйсерс", "Индиана Пейсерс"),
         listOf("LA Clippers", "Los Angeles Clippers", "Лос-Анджелес Клипперс"),
         listOf("Los Angeles Lakers", "LA Lakers", "Лос-Анджелес Лейкерс"),
         listOf("Memphis Grizzlies", "Мемфис Гриззлис"), listOf("Miami Heat", "Miami", "Майами Хит"),
@@ -225,10 +232,14 @@ object GameMatcher {
         listOf("Oklahoma City Thunder", "Оклахома-Сити Тандер", "Оклахома Сити Тандер"),
         listOf("Orlando Magic", "Орландо Мэджик"),
         listOf("Philadelphia 76ers", "Филадельфия Сиксерс", "Филадельфия 76"),
-        listOf("Phoenix Suns", "Финикс Санз"), listOf("Portland Trail Blazers", "Портленд Трэйл Блэйзерс", "Портленд Трейл Блейзерс"),
+        listOf("Phoenix Suns", "Финикс Санз", "Fīniksas Suns"), listOf("Portland Trail Blazers", "Портленд Трэйл Блэйзерс", "Портленд Трейл Блейзерс"),
         listOf("Sacramento Kings", "Сакраменто Кингз"), listOf("San Antonio Spurs", "Сан-Антонио Спёрс", "Сан-Антонио Сперс"),
         listOf("Toronto Raptors", "Торонто Рэпторс", "Торонто Репторс"),
         listOf("Utah Jazz", "Юта Джаз"), listOf("Washington Wizards", "Вашингтон Уизардс"),
+    )
+    private val NBL_ALIASES = aliasGroups(
+        listOf("Sydney Kings", "Сидней Кингз", "Сидней Кингс"),
+        listOf("Perth Wildcats", "Перт Уайлдкэтс", "Перт Уайлдкатс"),
     )
     private val NHL_ALIASES = aliasGroups(
         listOf("Montreal Canadiens", "Montréal Canadiens", "Monreālas Canadiens", "Монреаль Канадиенс"),
@@ -387,6 +398,7 @@ object GameMatcher {
             Leagues.KHL -> KHL_ALIASES
             Leagues.MHL -> MHL_ALIASES
             "basketball/nba" -> NBA_ALIASES
+            "basketball/nbl" -> NBL_ALIASES
             "hockey/nhl" -> NHL_ALIASES
             else -> if (league?.id?.startsWith("soccer/") == true) SOCCER_RUSSIAN else emptyMap()
         }

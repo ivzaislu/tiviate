@@ -188,6 +188,27 @@ class SportsArtworkTest {
         assertNull(SportsArtwork.league("Хоккей. ЛЧ: Команда А – Команда Б", null))
     }
 
+    @Test fun reportThirdRoundUsesExplicitMultilingualNamesAndKeepsGenericListings() {
+        fun team(id: String, name: String) = Side(id, name, name, emptyList(), null, false, "https://example.test/$id.png")
+        fun check(league: String, title: String, a: String, b: String) {
+            assertEquals(title, league, SportsArtwork.league(title, null))
+            val art = SportsArtwork.guide(title, league, listOf(team("a", a), team("b", b)))
+            assertEquals(title, "a", art?.first?.id)
+            assertEquals(title, "b", art?.second?.id)
+            assertNull(art?.first?.score)
+        }
+        check("soccer/eng.1", "Футбол. Чемпіонат Англії. Прем'єр-ліга. Челсі - Ліверпуль.", "Chelsea", "Liverpool")
+        check("soccer/eng.1", "Live Premier League (Arsenal v Bournemouth 13.12), 180min.", "Arsenal", "Bournemouth")
+        check("basketball/nbl", "Баскетбол. Австралия. Сидней Кингз – Перт Уайлдкэтс", "Sydney Kings", "Perth Wildcats")
+        check("soccer/aut.1", "Fußball: Österreich, Admiral Bundesliga – TSV Egger Glas Hartberg – Grazer AK 1902, 15. Runde", "Hartberg", "Grazer AK")
+        assertTrue(SportsArtwork.genericListing("NFL Football ┊ 419"))
+        assertTrue(SportsArtwork.genericListing("⋗ NBA Basketball"))
+        assertFalse(SportsArtwork.genericListing("NFL Football: Bills vs Packers"))
+        assertFalse(app.tiviate.core.match.SportsDetector.isNonMatchProgramme("NFL Football ┊ 419"))
+        assertNull(SportsArtwork.league("Fußball Live - Frauen-Bundesliga", null))
+        assertEquals("soccer/ger.2", SportsArtwork.league("Бундеслига 2: Санкт-Паули – Хайденхайм", null))
+    }
+
     @Test fun vhlDatedRepeatsUseCrestsWithoutMatchingBandy() {
         fun team(id: String, name: String) = Side(id, name, name, emptyList(), null, false, "https://example.test/$id.png")
         val games = listOf(
