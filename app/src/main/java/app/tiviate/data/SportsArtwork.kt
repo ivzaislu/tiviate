@@ -166,6 +166,9 @@ internal object SportsArtwork {
     private fun discipline(text: String): String? =
         disciplineHints.firstOrNull { (_, words) -> words.any { it in text } }?.first
 
+    internal fun hasExplicitOtherDiscipline(text: String): Boolean =
+        SportsDetector.isBandy(text) || discipline(" " + fold(text) + " ") != null
+
     fun individualOrOtherSport(title: String): Boolean =
         discipline(" " + fold(title) + " ") in setOf("racing", "mma", "tennis", "golf", "other")
 
@@ -245,15 +248,23 @@ internal object SportsArtwork {
     /** Export-only diagnostic callback, using the existing exact matcher. */
     fun diagnosticMatcher(leagueId: String, teams: List<Side>): (String) -> GuideMatchDiagnostic {
         var reason = "NO_TEAM"
-        val match = compileMatcher(leagueId, teams) { reason = it }
+        val conflicts = LinkedHashSet<String>()
+        val match = compileMatcher(leagueId, teams, diagnostic = { reason = it }, conflict = { sides ->
+            sides.take(6).forEach { side ->
+                if (conflicts.size < 6) conflicts += "${side.name.take(80)} [${side.id?.take(64) ?: "no-id"}]"
+            }
+        })
         return { title ->
             reason = "NO_TEAM"
+            conflicts.clear()
             val art = match(title)
-            GuideMatchDiagnostic(if (art != null) "MATCHED" else reason, art)
+            GuideMatchDiagnostic(if (art != null) "MATCHED" else reason, art,
+                if (art == null && reason == "AMBIGUOUS") conflicts.toList() else emptyList())
         }
     }
 
-    private fun compileMatcher(leagueId: String, teams: List<Side>, diagnostic: ((String) -> Unit)? = null): (String) -> GuideArtwork? {
+    private fun compileMatcher(leagueId: String, teams: List<Side>, diagnostic: ((String) -> Unit)? = null,
+        conflict: ((List<Side>) -> Unit)? = null): (String) -> GuideArtwork? {
         val league = Leagues.byId(leagueId) ?: return { diagnostic?.invoke("NO_LEAGUE"); null }
         val names = HashMap<String, MutableList<Side>>()
         for (team in teams) {
@@ -330,7 +341,11 @@ internal object SportsArtwork {
                 val left = leftMatches(body.substring(0, sep.range.first))
                 if (left.isEmpty() || diagnostic == null && left.size != 1) continue
                 val right = rightMatches(body.substring(sep.range.last + 1))
-                if (diagnostic != null && right.isNotEmpty() && (left.size > 1 || right.size > 1)) ambiguous = true
+                if (diagnostic != null && right.isNotEmpty() && (left.size > 1 || right.size > 1)) {
+                    ambiguous = true
+                    if (left.size > 1) conflict?.invoke(left)
+                    if (right.size > 1) conflict?.invoke(right)
+                }
                 val a = left.singleOrNull() ?: continue
                 val b = right.singleOrNull() ?: continue
                 if (a.id == b.id) continue
@@ -339,6 +354,8 @@ internal object SportsArtwork {
             }
             val pair = candidates.values.singleOrNull()
             if (pair == null) {
+                if (candidates.size > 1 && conflict != null)
+                    conflict(candidates.values.take(3).flatMap { listOf(it.first, it.second) })
                 diagnostic?.invoke(when {
                     candidates.size > 1 || ambiguous -> "AMBIGUOUS"
                     noLogo -> "NO_LOGO"

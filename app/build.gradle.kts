@@ -7,6 +7,22 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Capture the checked-out revision at build time; a source archive without Git is explicitly unknown.
+val sportsGitRevision = runCatching {
+    providers.exec {
+        workingDir(rootProject.projectDir)
+        commandLine("git", "rev-parse", "HEAD")
+    }.standardOutput.asText.get().trim()
+}.getOrDefault("").takeIf { it.matches(Regex("[a-f0-9]{40}")) } ?: "unknown"
+
+val sportsTrackedState = if (sportsGitRevision == "unknown") "unknown" else runCatching {
+    val status = providers.exec {
+        workingDir(rootProject.projectDir)
+        commandLine("git", "status", "--porcelain", "--untracked-files=no")
+    }.standardOutput.asText.get()
+    if (status.isBlank()) "clean" else "modified"
+}.getOrDefault("unknown")
+
 android {
     sourceSets["androidTest"].assets.srcDir("$projectDir/schemas")
     namespace = "app.tiviate"
@@ -18,6 +34,8 @@ android {
         targetSdk = 35
         versionCode = 41
         versionName = "0.8.2"
+        buildConfigField("String", "GIT_REVISION", "\"$sportsGitRevision\"")
+        buildConfigField("String", "GIT_TRACKED_STATE", "\"$sportsTrackedState\"")
         testInstrumentationRunner = "app.tiviate.TiviateTestRunner"
         // Each instrumented test runs in a fresh process with cleared app data.
         testInstrumentationRunnerArguments["clearPackageData"] = "true"

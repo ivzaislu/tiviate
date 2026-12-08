@@ -32,6 +32,33 @@ class SportsArtworkTest {
         assertNull(SportsArtwork.guide("Fiorentina – Unknown. Liga Konferencji UEFA", conference, directory.teams))
     }
 
+    @Test fun countryArtworkUsesCachedDomesticTeamsButNeverAssignsCompetition() {
+        fun team(id: String, name: String) = Side(id, name, name, emptyList(), "3", true, "https://example.test/$id.png")
+        val a = team("101", "Eintracht Frankfurt")
+        val b = team("102", "Werder Bremen")
+        val matcher = SportsCountryArtwork(mapOf("soccer/ger.1" to LeagueArtwork(listOf(a)),
+            "soccer/ger.2" to LeagueArtwork(listOf(b, a))))
+        val match = matcher.match("Футбол. Германия. Айнтрахт Франкфурт – Вердер Бремен", null, null)!!
+        assertEquals(SportsCountryArtwork.UNKNOWN_COMPETITION, match.league)
+        assertEquals(a.id, match.first.id)
+        assertEquals(b.id, match.second.id)
+        assertNull(match.first.score)
+        assertFalse(match.second.winner)
+        assertNull(match.previousGameId)
+        assertNotNull(matcher.match("Deutschland: Eintracht Frankfurt – Werder Bremen", null, "Football"))
+        assertNull(matcher.match("Deutschland: Eintracht Frankfurt – Werder Bremen", null, null))
+        assertNull(matcher.match("Футбол. Италия. Eintracht Frankfurt – Werder Bremen", null, null))
+        assertNull(matcher.match("Футбол. Германия. Eintracht Frankfurt – Werder Bremen", null, "Basketball"))
+        assertNull(matcher.match("Футбол. Германия. Eintracht Frankfurt – Werder Bremen", null, "Women's Football"))
+        assertNull(matcher.match("Футбол. Германия. Eintracht Frankfurt U21 – Werder Bremen", null, null))
+        assertNull(matcher.match("Футбол. Германия. Eintracht Frankfurt – Werder Bremen", "Футбол. Австрия. Eintracht Frankfurt – Werder Bremen", null))
+        val duplicate = SportsCountryArtwork(mapOf("soccer/ger.1" to LeagueArtwork(listOf(a, b)),
+            "soccer/ger.2" to LeagueArtwork(listOf(a.copy(id = "999", logoUrl = null)))))
+        assertNull(duplicate.match("Футбол. Германия. Eintracht Frankfurt – Werder Bremen", null, null))
+        val otherProvider = SportsCountryArtwork(mapOf("soccer/ger.1" to LeagueArtwork(listOf(a, b.copy(id = "matchtv:102")))))
+        assertNull(otherProvider.match("Футбол. Германия. Eintracht Frankfurt – Werder Bremen", null, null))
+    }
+
     @Test fun ambiguousDynamoDoesNotReceiveTheWrongCrest() {
         val teams = listOf(
             Side("1", "Динамо Москва", "Динамо Москва", listOf("Динамо"), null, false, "https://example.test/m.png"),

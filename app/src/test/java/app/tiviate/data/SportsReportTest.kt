@@ -15,7 +15,11 @@ class SportsReportTest {
         val title = "Arsenal – Everton"
         assertEquals("NO_DIRECTORY", SportsArtwork.diagnosticMatcher(league, emptyList())(title).reason)
         assertEquals("NO_TEAM", SportsArtwork.diagnosticMatcher(league, listOf(a))(title).reason)
-        assertEquals("AMBIGUOUS", SportsArtwork.diagnosticMatcher(league, listOf(a, a.copy(id = "other"), b))(title).reason)
+        val conflict = SportsArtwork.diagnosticMatcher(league, listOf(a, a.copy(id = "other"), b))
+        val ambiguous = conflict(title)
+        assertEquals("AMBIGUOUS", ambiguous.reason)
+        assertEquals(setOf("Arsenal [a]", "Arsenal [other]"), ambiguous.conflicts.toSet())
+        assertTrue(conflict("Unknown – Everton").conflicts.isEmpty())
         assertEquals("NO_LOGO", SportsArtwork.diagnosticMatcher(league, listOf(a.copy(logoUrl = null), b.copy(logoUrl = null)))(title).reason)
         assertEquals("NON_MATCH", SportsArtwork.diagnosticMatcher(league, listOf(a, b))("Premier League Review Show").reason)
         val matched = SportsArtwork.diagnosticMatcher(league, listOf(a, b))(title)

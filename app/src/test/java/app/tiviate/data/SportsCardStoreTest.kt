@@ -156,6 +156,31 @@ class SportsCardStoreTest {
         assertTrue(enriched.pending)
     }
 
+    @Test fun countryArtworkEnrichesUnclassifiedCardsAndInvalidatesOnDirectoryChange() {
+        val initial = page()
+        val g = initial.events.single().guide!!
+        val title = "Футбол. Германия. Айнтрахт Франкфурт – Вердер Бремен"
+        val card = initial.events.single().copy(guide = g.copy(programme = g.programme.copy(title = title)))
+        val partial = initial.copy(events = listOf(card))
+        val a = app.tiviate.core.sports.Side("101", "Eintracht Frankfurt", "Eintracht Frankfurt", emptyList(), null, false, "https://example.test/a.png")
+        val b = app.tiviate.core.sports.Side("102", "Werder Bremen", "Werder Bremen", emptyList(), null, false, "https://example.test/b.png")
+        val directory = mapOf("soccer/ger.1" to LeagueArtwork(listOf(a, b)))
+        val builder = SportsCardBuilder()
+        val settings = AppSettings(sportsArtwork = true)
+        val enriched = builder.decorate(settings, "0", partial, directory, emptyMap())
+        val result = enriched.events.single()
+        assertEquals(card.key, result.key)
+        assertNull(result.guide?.leagueId)
+        assertNull(result.board)
+        assertNull(result.leagueLogo)
+        assertEquals(SportsCountryArtwork.UNKNOWN_COMPETITION, result.guideArt?.league)
+        assertEquals(emptyList<String>(), sportsStartupLeagues(enriched.events))
+        val removed = builder.decorate(settings, "0", enriched, emptyMap(), emptyMap())
+        assertNull(removed.events.single().guideArt)
+        val disabled = builder.decorate(settings.copy(sportsArtwork = false), "0", enriched, directory, emptyMap())
+        assertNull(disabled.events.single().guideArt)
+    }
+
     @Test fun expiredGuideCardsAreNotRestoredAsLive() = runBlocking {
         val store = SportsCardStore(folder.root) { now + 120_000 }
         store.write(scope, "20261129", page())

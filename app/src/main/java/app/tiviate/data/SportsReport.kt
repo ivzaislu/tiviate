@@ -10,7 +10,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-internal data class GuideMatchDiagnostic(val reason: String, val art: GuideArtwork?)
+internal data class GuideMatchDiagnostic(val reason: String, val art: GuideArtwork?, val conflicts: List<String> = emptyList())
 internal data class ExcludedSportsProgramme(val title: String, val startMs: Long, val channelIds: List<Long>)
 
 /** Compact evidence from existing pages; no channel names, IDs or URLs in exported text. */
@@ -54,6 +54,7 @@ internal object SportsReport {
         val format = SimpleDateFormat("yyyy-MM-dd HH:mm Z", Locale.ROOT).apply { timeZone = zone }
         val matchers = HashMap<String, (String) -> GuideMatchDiagnostic>()
         val pool = SportsArtwork.reusableFootballTeams(directory)
+        val countryArtwork by lazy { SportsCountryArtwork(directory) }
         val fixtures = (evidence.fixtures.values + history.values.flatten()).distinctBy { it.id }.groupBy { it.league }
         val aliases = HashMap<Pair<String, Side>, Set<String>>()
         fun names(side: Side, league: String) = aliases.getOrPut(league to side) { SportsArtwork.aliasKeys(side, league) }
@@ -82,7 +83,16 @@ internal object SportsReport {
             }
             if (!scope.key.artwork) { add("ARTWORK_DISABLED"); continue }
             if (league == null) {
-                add(if (SportsArtwork.individualOrOtherSport(p.title)) "NON_CLUB_DISCIPLINE" else "NO_LEAGUE", note)
+                val country = countryArtwork.match(p.title, p.subtitle, p.category)
+                val reason = when {
+                    country != null && (rendered ?: 0) >= 2 -> "MATCHED_COUNTRY_ARTWORK"
+                    country != null && rendered == null -> "NO_CARD_EVIDENCE"
+                    country != null && (!snapshot.complete || day in evidence.pending) -> "ARTWORK_PENDING"
+                    country != null -> "ARTWORK_NOT_APPLIED"
+                    SportsArtwork.individualOrOtherSport(p.title) -> "NON_CLUB_DISCIPLINE"
+                    else -> "NO_LEAGUE"
+                }
+                add(reason, note)
                 continue
             }
             val matcher = matchers.getOrPut(league) {
@@ -95,7 +105,9 @@ internal object SportsReport {
             val second = subtitle?.art
             if (first != null && second != null &&
                 setOf(first.first.id, first.second.id) != setOf(second.first.id, second.second.id)) {
-                add("AMBIGUOUS", note); continue
+                val sides = listOf(first.first, first.second, second.first, second.second).distinctBy { it.id }
+                val candidates = sides.joinToString("; ") { "${it.name.take(80)} [${it.id?.take(64) ?: "no-id"}]" }
+                add("AMBIGUOUS", note + " | conflicting public team candidates: " + clean(candidates)); continue
             }
             val art = first ?: second
             if (art == null) {
@@ -103,7 +115,10 @@ internal object SportsReport {
                 val reason = if (title.reason == "AMBIGUOUS" || subtitle?.reason == "AMBIGUOUS") "AMBIGUOUS"
                     else if (SportsArtwork.genericListing(p.title) && p.subtitle.isNullOrBlank()) "GENERIC_LISTING"
                     else title.reason
-                add(reason, note); continue
+                val conflicts = (title.conflicts + subtitle?.conflicts.orEmpty()).distinct().take(6)
+                add(reason, if (reason == "AMBIGUOUS" && conflicts.isNotEmpty())
+                    note + " | conflicting public team candidates: " + clean(conflicts.joinToString("; ")) else note)
+                continue
             }
             if (art.first.logoUrl == null || art.second.logoUrl == null) { add("NO_LOGO", note); continue }
             if (rendered != null && rendered < 2) {
@@ -133,6 +148,8 @@ internal object SportsReport {
         return buildString {
             appendLine("Tiviate sports matching diagnostics v1")
             appendLine("App version: " + app.tiviate.BuildConfig.VERSION_NAME)
+            appendLine("Build commit: " + app.tiviate.BuildConfig.GIT_REVISION)
+            appendLine("Build type: " + app.tiviate.BuildConfig.BUILD_TYPE + "; tracked working tree: " + app.tiviate.BuildConfig.GIT_TRACKED_STATE)
             appendLine("Created: ${format.format(Date(now))}")
             appendLine("Catalogue complete: ${snapshot.complete}; visible indexed rows: ${rows.size}")
             appendLine("Scores: ${scope.key.scores}; artwork: ${scope.key.artwork}; KHL source allowed: ${scope.key.khl}; NHL: ${scope.key.nhl}; Match TV: ${scope.key.matchTv}; Championat: ${scope.key.championat}")
@@ -140,9 +157,11 @@ internal object SportsReport {
             appendLine("Available pages: ${evidence.pages.joinToString()}; pending/failed: ${evidence.pending.joinToString()}")
             appendLine("League directories: ${directory.size}/$leagueCount (max 96); history: ${history.size} (max 64)")
             appendLine("Excluded shows: ${if (snapshot.excludedObserved) "sample from current scan, up to 500" else "not sampled on disk restore; no extra EPG scan"}")
+            appendLine("MATCHED_COUNTRY_ARTWORK means an exact country-scoped team pair has two crest references; competition and fixture remain unknown.")
             appendLine("ARTWORK_PENDING means matching crests exist in cache, but the guide or day page is still pending. It is not a confirmed rendering defect.")
             appendLine("GENERIC_LISTING is a broadcast title without team identities; it remains playable. NON_MATCH includes only a bounded sample of excluded shows.")
             appendLine("Reasons describe cached evidence, not proof of provider coverage. TIME_MISMATCH means same pair exists in cache but no compatible start time; may be a different fixture. NO_TEAM includes unsupported title formats. shownLogos counts stored image references, not successful image downloads.")
+            appendLine("AMBIGUOUS may include up to six conflicting public provider team names/IDs; these are not channel or playlist IDs.")
             appendLine("No stream URLs, credentials, channel names, playlist IDs, scores or EPG descriptions are intentionally exported. Review titles before sharing.")
             appendLine()
             counts.forEach { (k, n) -> appendLine("$k=$n") }

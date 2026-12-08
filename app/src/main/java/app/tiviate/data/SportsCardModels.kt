@@ -155,6 +155,8 @@ internal class SportsCardBuilder {
     private var fallbackDirectory = emptyMap<String, LeagueArtwork>()
     private var footballPool = emptyMap<String, List<Side>>()
     private var footballVersion = 0L
+    private var countryArtwork = SportsCountryArtwork(emptyMap())
+    private var countryVersion = 0L
 
     fun build(s: AppSettings, day: Int, archive: Boolean, guide: SportsNow,
         board: SportsBoard?, directory: Map<String, LeagueArtwork>,
@@ -170,6 +172,8 @@ internal class SportsCardBuilder {
         val raw = data.events
         if (artwork && fallbackDirectory != directory) {
             fallbackDirectory = directory
+            countryArtwork = SportsCountryArtwork(directory)
+            countryVersion++
             val next = SportsArtwork.reusableFootballTeams(directory)
             if (next != footballPool) { footballPool = next; footballVersion++ }
         }
@@ -184,7 +188,12 @@ internal class SportsCardBuilder {
             val leagueId = b?.game?.league ?: event.guide?.leagueId
             val art = if (artwork) leagueId?.let(directory::get) else null
             val past = if (artwork && b == null) leagueId?.let(history::get).orEmpty() else emptyList()
-            val version = if (artwork && b == null && leagueId?.let(SportsArtwork::reusableFootballLeague) == true) footballVersion else 0L
+            val version = when {
+                !artwork || b != null -> 0L
+                leagueId == null -> countryVersion
+                SportsArtwork.reusableFootballLeague(leagueId) -> footballVersion
+                else -> 0L
+            }
             val old = previous[event.key]
             if (old != null && old.input == event && old.art == art && old.history == past &&
                 old.enabled == artwork && old.matchTv == s.sportsMatchTv && old.championat == s.sportsChampionat &&
@@ -202,7 +211,7 @@ internal class SportsCardBuilder {
                     leagueLogo = if (artwork) directory[g.league]?.logoUrl ?: event.leagueLogo else null)
             } else if (artwork) {
                 val league = event.guide?.leagueId
-                val art = league?.let { id ->
+                val art = (league?.let { id ->
                     val local = localTeams.getOrPut(id) { SportsArtwork.combinedTeams(directory[id]?.teams.orEmpty(), history[id].orEmpty(), id) }
                     val matcher = matchers.getOrPut(id) { SportsArtwork.guideMatcher(id, local) }
                     fun agreed(m: (String) -> GuideArtwork?): GuideArtwork? {
@@ -220,13 +229,15 @@ internal class SportsCardBuilder {
                         // Club-only fallback must never link a historical fixture or a score.
                         agreed(fallback)
                     } else null
-                }?.takeIf { candidate -> listOf(candidate.first, candidate.second).none { side ->
+                } ?: if (league == null) event.guide?.programme?.let { p -> countryArtwork.match(p.title, p.subtitle, p.category) } else null)
+                    ?.takeIf { candidate -> listOf(candidate.first, candidate.second).none { side ->
                     (!s.sportsMatchTv && (side.id?.startsWith("matchtv:") == true || side.logoUrl?.contains("sportbox.ru/") == true)) ||
                         (!s.sportsChampionat && (side.id?.startsWith("championat:") == true || side.logoUrl?.contains("img.championat.com/") == true))
                 } }
                 event.copy(guideArt = art ?: event.guideArt?.takeIf { it.league == league && league != null && directory[league] == null && history[league].isNullOrEmpty() },
-                    leagueLogo = league?.let { directory[it]?.logoUrl } ?: event.leagueLogo)
-            } else event
+                    sport = if (art?.league == SportsCountryArtwork.UNKNOWN_COMPETITION) "soccer" else event.sport,
+                    leagueLogo = if (league == null) null else directory[league]?.logoUrl ?: event.leagueLogo)
+            } else if (event.guideArt?.league == SportsCountryArtwork.UNKNOWN_COMPETITION) event.copy(guideArt = null) else event
             updated[event.key] = Memo(event, art, past, artwork, s.sportsMatchTv, s.sportsChampionat, version, result)
             result
         }
