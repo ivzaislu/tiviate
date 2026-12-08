@@ -250,7 +250,7 @@ fun GroupsColumn(
 }
 
 /** The side menu's entries a screen can be on. */
-enum class RailItem { TV, LIBRARY, SERIES }
+enum class RailItem { TV, LIBRARY, SERIES, SPORTS }
 
 /** The side menu: Search, TV (this screen), Sports (with a guide or scores) and Settings at the bottom. */
 @Composable
@@ -270,10 +270,12 @@ fun NavRail(
     val settings = remember { FocusRequester() }
     val library = remember { FocusRequester() }
     val series = remember { FocusRequester() }
-    LaunchedEffect(focusFirst, onLibrary != null, onSeries != null) {
+    val sports = remember { FocusRequester() }
+    LaunchedEffect(focusFirst, onLibrary != null, onSeries != null, onSports != null) {
         if (focusFirst != null) focusSoon(when {
             focusFirst == RailItem.LIBRARY && onLibrary != null -> library
             focusFirst == RailItem.SERIES && onSeries != null -> series
+            focusFirst == RailItem.SPORTS && onSports != null -> sports
             else -> tv
         })
     }
@@ -290,13 +292,12 @@ fun NavRail(
         Text(t("Tiviate"), modifier = Modifier.padding(start = 14.dp, bottom = 12.dp), style = TextStyle(brush = Tokens.BrandGradient, fontSize = Tokens.TitleSize, fontWeight = FontWeight.Bold))
         // Up/Down stay inside the menu (the groups column beside it would otherwise be "closer").
         RailRow(Icons.Rounded.Search, t("Search"), "rail_search", onSearch, Modifier.focusRequester(search).focusProperties { up = FocusRequester.Cancel; down = tv })
-        val sports = remember { FocusRequester() }
         val recordings = remember { FocusRequester() }
         val belowSports = if (onLibrary != null) library else if (onSeries != null) series else recordings
         val aboveLibrary = if (onSports != null) sports else tv
         RailRow(Icons.Rounded.LiveTv, "TV", "rail_tv", onTv, Modifier.focusRequester(tv).focusProperties { up = search; down = if (onSports != null) sports else belowSports }, selected = here == RailItem.TV)
         onSports?.let {
-            RailRow(Icons.Rounded.SportsSoccer, t("Sports"), "rail_sports", it, Modifier.focusRequester(sports).focusProperties { up = tv; down = belowSports })
+            RailRow(Icons.Rounded.SportsSoccer, t("Sports"), "rail_sports", it, Modifier.focusRequester(sports).focusProperties { up = tv; down = belowSports }, selected = here == RailItem.SPORTS)
         }
         onLibrary?.let {
             RailRow(Icons.Rounded.Movie, t("Movies"), "rail_library", it, Modifier.focusRequester(library).focusProperties { up = aboveLibrary; down = if (onSeries != null) series else recordings }, selected = here == RailItem.LIBRARY)

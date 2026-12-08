@@ -102,6 +102,25 @@ class SportsTest {
      * to the guide), and the preview names its channel and goes fullscreen on OK too.
      */
     @Test
+    fun leftAtSportsEdgeOpensSharedMenuAndRightRestoresFocus() {
+        openSports()
+        rule.waitUntil(10_000) { rule.onAllNodesWithTagExists("sports_now_0") }
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("sports_now_0").assertIsFocused() }.isSuccess }
+        Remote.left()
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("rail_sports").assertIsFocused() }.isSuccess }
+        Remote.right()
+        rule.waitUntil(3_000) { !rule.onAllNodesWithTagExists("sports_drawer") }
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("sports_now_0").assertIsFocused() }.isSuccess }
+        Remote.left()
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("rail_sports").assertIsFocused() }.isSuccess }
+        Remote.up()
+        rule.waitForIdle()
+        rule.onNodeWithTag("rail_tv").assertIsFocused()
+        Remote.ok()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("guide_screen") && !rule.onAllNodesWithTagExists("sports_screen") }
+    }
+
+    @Test
     fun aSecondOkOnThePlayingGameGoesFullscreen() {
         openSports()
         rule.waitUntil(10_000) { rule.onAllNodesWithTagExists("sports_now_0") && rule.textExists("Beacon Sports Show") }

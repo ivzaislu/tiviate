@@ -2,6 +2,7 @@ package app.tiviate.ui.search
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,15 +29,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -53,7 +60,12 @@ import app.tiviate.core.sports.Leagues
 import app.tiviate.core.sports.Side
 import app.tiviate.data.*
 import app.tiviate.data.db.ChannelEntity
+import app.tiviate.ui.FormFactor
+import app.tiviate.ui.LocalFormFactor
 import app.tiviate.ui.LocalGraph
+import app.tiviate.ui.guide.NavRail
+import app.tiviate.ui.guide.RailItem
+import app.tiviate.ui.guide.GuideLaunch
 import app.tiviate.ui.LocalNavigator
 import app.tiviate.ui.LocalScreenActive
 import app.tiviate.ui.Screen
@@ -148,6 +160,8 @@ fun SportsScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val phone = usesBottomSheets()
+    val tv = LocalFormFactor.current == FormFactor.TV
+    val focusManager = LocalFocusManager.current
     val screenActive = LocalScreenActive.current
     val settings by graph.settings.screenSettings.collectAsStateWithLifecycle(graph.settings.latest)
     val playlists by graph.playlists.playlists.collectAsStateWithLifecycle(emptyList())
@@ -216,6 +230,10 @@ fun SportsScreen() {
     val grid = rememberLazyGridState()
     val restoreFocus = remember { FocusRequester() }
     val todayFocus = remember { FocusRequester() }
+    val contentFocus = remember { FocusRequester() }
+    var drawerOpen by remember { mutableStateOf(false) }
+    var drawerUsed by remember { mutableStateOf(false) }
+    var queryFocused by remember { mutableStateOf(false) }
     var restoring by remember { mutableStateOf(true) }
     var interacted by remember { mutableStateOf(false) }
     var focusedEvent by remember { mutableStateOf<String?>(null) }
@@ -223,11 +241,26 @@ fun SportsScreen() {
     val detail = all.firstOrNull { it.key == detailKey }
     var menuSelection by remember(pid, settings.activeProfileId) { mutableStateOf<String?>(null) }
     val menu = all.firstOrNull { it.key == menuSelection }
-    val restoreKey = if (restoring && detailKey == null && !interacted) {
+    fun openDrawer() {
+        if (!tv || !screenActive || drawerOpen || calendarOpen || menu != null) return
+        interacted = true
+        restoring = false
+        focusedEvent = null
+        drawerUsed = true
+        drawerOpen = true
+    }
+    fun closeDrawer() { drawerOpen = false }
+    LaunchedEffect(drawerOpen, screenActive) {
+        if (!drawerOpen && drawerUsed && screenActive) {
+            drawerUsed = false
+            focusSoon(contentFocus)
+        }
+    }
+    val restoreKey = if (restoring && detailKey == null && !interacted && !drawerOpen) {
         selectedKey?.takeIf { key -> cells.any { it.key == key } } ?: cells.firstOrNull { it.event != null }?.key
     } else null
-    LaunchedEffect(restoreKey, loading, detailKey, menu) {
-        if (detailKey != null || menu != null || !restoring || interacted) return@LaunchedEffect
+    LaunchedEffect(restoreKey, loading, detailKey, menu, drawerOpen) {
+        if (detailKey != null || menu != null || drawerOpen || !restoring || interacted) return@LaunchedEffect
         if (loading && cells.none { it.event != null }) return@LaunchedEffect
         val index = cells.indexOfFirst { it.key == restoreKey && it.event != null }
         if (index >= 0) {
@@ -286,8 +319,8 @@ fun SportsScreen() {
             toast = if (graph.scores.toggleFollow(game, side)) tf("Following %s", side.name) else tf("No longer following %s", side.name)
         }
     }
-    LaunchedEffect(focusedEvent, detailKey, settings.sportsPreview, screenActive, menu) {
-        if (!settings.sportsPreview || !screenActive || detailKey != null || menu != null) return@LaunchedEffect
+    LaunchedEffect(focusedEvent, detailKey, settings.sportsPreview, screenActive, menu, drawerOpen) {
+        if (!settings.sportsPreview || !screenActive || detailKey != null || menu != null || drawerOpen) return@LaunchedEffect
         val event = all.firstOrNull { it.key == focusedEvent && it.state == GameState.LIVE } ?: return@LaunchedEffect
         val c = event.channels.firstOrNull() ?: return@LaunchedEffect
         delay(1500)
@@ -296,19 +329,38 @@ fun SportsScreen() {
             graph.player.tune(valid, graph.playlists.get(valid.playlistId)?.userAgent)
         }
     }
-    BackHandler(enabled = screenActive && detailKey != null) { closeDetail() }
+    BackHandler(enabled = screenActive && detailKey != null && !drawerOpen) { closeDetail() }
+    BackHandler(enabled = screenActive && drawerOpen) { closeDrawer() }
     Box(Modifier.fillMaxSize()) {
+        // Keep the boundary handler separate from the focusRestorer, like the library rows.
+        Box(Modifier.fillMaxSize().focusProperties {
+            onEnter = { if (drawerOpen) cancelFocusChange() }
+            onExit = {
+                if (tv && !drawerOpen && !queryFocused && screenActive && !calendarOpen && menu == null &&
+                    requestedFocusDirection == FocusDirection.Left) {
+                    cancelFocusChange()
+                    openDrawer()
+                }
+            }
+        }.focusGroup()) {
         Column(Modifier.fillMaxSize().backgroundWithHole(Tokens.Background, { videoRect.takeIf { current != null } })
             .imePadding().testTag("sports_screen").onPreviewKeyEvent {
+                if (drawerOpen) return@onPreviewKeyEvent true
                 if (it.type == KeyEventType.KeyDown && menu == null) { interacted = true; restoring = false }
-                false
-            }.padding(horizontal = Tokens.SafeMargin, vertical = if (detailKey == null) 12.dp else Tokens.SafeMargin),
+                // A failed directional search at the very left edge never calls onExit.
+                if (tv && screenActive && !queryFocused && !calendarOpen && menu == null &&
+                    it.type == KeyEventType.KeyDown && it.key == Key.DirectionLeft) {
+                    if (!focusManager.moveFocus(FocusDirection.Left)) openDrawer()
+                    true
+                } else false
+            }.focusRequester(contentFocus).focusRestorer().focusGroup().padding(horizontal = Tokens.SafeMargin, vertical = if (detailKey == null) 12.dp else Tokens.SafeMargin),
             verticalArrangement = Arrangement.spacedBy(if (detailKey == null) 7.dp else 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (detailKey == null) {
                     SportsHomeHero(Modifier.weight(1f), showSearch, query, { query = it },
-                        onSearch = { showSearch = !showSearch; if (!showSearch) query = "" },
-                        onSettings = { nav.push(Screen.Settings) })
+                        onSearch = { showSearch = !showSearch; if (!showSearch) { query = ""; queryFocused = false } },
+                        onSettings = { nav.push(Screen.Settings) },
+                        onQueryFocus = { queryFocused = it })
                 } else Column(Modifier.weight(1f)) {
                     Text(t("Sports"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold))
                 }
@@ -417,9 +469,36 @@ fun SportsScreen() {
                 }
             }
         }
+        }
         toast?.let {
             Text(it, Modifier.align(Alignment.BottomCenter).padding(24.dp).background(Tokens.Raised, Tokens.PillShape).padding(12.dp).testTag("search_toast"),
                 style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.BodySize))
+        }
+        if (drawerOpen) {
+            val kids by graph.profiles.kidsOn.collectAsStateWithLifecycle(false)
+            val profiles by graph.profiles.observe().collectAsStateWithLifecycle(emptyList())
+            fun go(target: Screen) {
+                closeDrawer()
+                if (target == nav.previous) nav.back() else nav.push(target)
+            }
+            Box(Modifier.fillMaxSize().background(Tokens.Scrim)
+                .focusProperties { onExit = { cancelFocusChange() } }.focusGroup()
+                .testTag("sports_drawer")) {
+                NavRail(
+                    onSearch = { go(Screen.Search) },
+                    onTv = { GuideLaunch.menuOnLibrary = false; go(Screen.Guide) },
+                    onSettings = { go(Screen.Settings) },
+                    onLibrary = if (!kids && LibrarySources.eligible(playlists, false).isNotEmpty()) ({ go(Screen.Library) }) else null,
+                    onSeries = if (!kids && LibrarySources.eligible(playlists, true).isNotEmpty()) ({ go(Screen.SeriesLibrary) }) else null,
+                    onRecordings = { go(Screen.Recordings) },
+                    onSports = ::closeDrawer,
+                    profileName = if (settings.profiles) profiles.firstOrNull { it.id == settings.activeProfileId }?.name ?: t("Profiles") else null,
+                    onProfile = { closeDrawer(); graph.askProfile.value = true },
+                    here = RailItem.SPORTS,
+                    focusFirst = RailItem.SPORTS,
+                    onRight = ::closeDrawer,
+                )
+            }
         }
     }
     if (calendarOpen) {
@@ -584,7 +663,7 @@ private fun Modifier.sportsAtmosphere(sport: String = ""): Modifier {
 }
 
 @Composable
-private fun SportsHomeHero(modifier: Modifier, search: Boolean, query: String, onQuery: (String) -> Unit, onSearch: () -> Unit, onSettings: () -> Unit) {
+private fun SportsHomeHero(modifier: Modifier, search: Boolean, query: String, onQuery: (String) -> Unit, onSearch: () -> Unit, onSettings: () -> Unit, onQueryFocus: (Boolean) -> Unit) {
     Column(modifier.sportsAtmosphere().padding(vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(t("Sports"), style = TextStyle(color = Tokens.Text, fontSize = 30.sp, fontWeight = FontWeight.Bold))
         Text(t("Live broadcasts, scores and favorite teams"), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -593,7 +672,7 @@ private fun SportsHomeHero(modifier: Modifier, search: Boolean, query: String, o
             HomeChip(t("Search"), search, "sports_search", Icons.Rounded.Search, click = onSearch)
             HomeChip(t("Settings"), false, "sports_settings", Icons.Rounded.Settings, click = onSettings)
         }
-        if (search) TvTextField(t("Search games"), query, onQuery, Modifier.fillMaxWidth(),
+        if (search) TvTextField(t("Search games"), query, onQuery, Modifier.fillMaxWidth().onFocusChanged { onQueryFocus(it.hasFocus) },
             tag = "sports_query", keyboardType = KeyboardType.Text, clearable = true)
     }
 }
