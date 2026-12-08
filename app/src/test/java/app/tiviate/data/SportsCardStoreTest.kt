@@ -31,6 +31,34 @@ class SportsCardStoreTest {
             guide = SportsGame(programme, listOf(channel(1), channel(2))))), emptyList())
     }
 
+    @Test fun sportsShowsRetainGuideAndArchiveButNeverScoreOrCrests() = runBlocking {
+        val original = page().events.single().guide!!
+        val show = original.copy(programme = original.programme.copy(title = "Premier League Review Show"), leagueId = null)
+        assertTrue(show.isShow)
+        val live = sportsEvents(null, SportsNow(listOf(show), emptyList()), 0).single()
+        assertEquals("shows", live.sport)
+        assertTrue(live.playable(now))
+        assertTrue(live.displayTeams.isEmpty())
+        assertNull(live.board)
+        assertNull(live.guideCompetition)
+        assertTrue(sportsStartupLeagues(listOf(live)).isEmpty())
+        val finished = show.copy(programme = show.programme.copy(startMs = now - 7_200_000, stopMs = now - 3_600_000))
+        val snapshot = SportsCatalogSnapshot(1, null, "stamp", "visible", listOf(finished), true, now)
+        val archive = snapshot.at(now, false).archive
+        assertEquals(1, archive.size)
+        val tile = sportsEvents(null, SportsNow(emptyList(), emptyList(), archive), 0, true).single()
+        assertTrue(tile.archive)
+        assertEquals("shows", tile.sport)
+        assertNull(tile.visibleSources(emptyMap(), now, false))
+        val store = SportsCardStore(folder.root) { now }
+        val prepared = PreparedSportsPage(listOf(tile), emptyList())
+        store.write(scope, SportsCalendar.ARCHIVE, prepared)
+        val restored = store.read(scope, SportsCalendar.ARCHIVE) { mapOf(1L to channel(1), 2L to channel(2)) }!!
+        assertEquals("shows", restored.events.single().sport)
+        assertTrue(restored.events.single().guide!!.isShow)
+        assertTrue(restored.events.single().displayTeams.isEmpty())
+    }
+
     @Test fun readyCardRestoresWithoutProgrammeQueryAndNeverStoresPlaybackSecrets() = runBlocking {
         val store = SportsCardStore(folder.root) { now }
         val expected = page()

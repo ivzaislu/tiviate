@@ -49,7 +49,7 @@ internal object SportsReport {
 
     fun build(snapshot: SportsCatalogSnapshot, scope: SportsCardsState, rows: List<SportsGame>,
         excluded: List<ExcludedSportsProgramme>, directory: Map<String, LeagueArtwork>,
-        history: Map<String, List<Game>>, evidence: SportsReportEvidence, leagueCount: Int, now: Long): String {
+        history: Map<String, List<Game>>, evidence: SportsReportEvidence, leagueCount: Int, now: Long, shows: Int = 0): String {
         val zone = TimeZone.getTimeZone(scope.key.zone)
         val format = SimpleDateFormat("yyyy-MM-dd HH:mm Z", Locale.ROOT).apply { timeZone = zone }
         val matchers = HashMap<String, (String) -> GuideMatchDiagnostic>()
@@ -165,6 +165,7 @@ internal object SportsReport {
             appendLine("Build type: " + app.tiviate.BuildConfig.BUILD_TYPE + "; tracked working tree: " + app.tiviate.BuildConfig.GIT_TRACKED_STATE)
             appendLine("Created: ${format.format(Date(now))}")
             appendLine("Catalogue complete: ${snapshot.complete}; visible indexed rows: ${rows.size}")
+            appendLine("Sports shows: $shows (separate playable EPG category; not included in match diagnostics)")
             appendLine("Scores: ${scope.key.scores}; artwork: ${scope.key.artwork}; KHL source allowed: ${scope.key.khl}; NHL: ${scope.key.nhl}; Match TV: ${scope.key.matchTv}; Championat: ${scope.key.championat}")
             appendLine("Window: -${scope.key.pastDays} / +${scope.key.futureDays} days; zone: ${scope.key.zone}")
             appendLine("Available pages: ${evidence.pages.joinToString()}; pending/failed: ${evidence.pending.joinToString()}")

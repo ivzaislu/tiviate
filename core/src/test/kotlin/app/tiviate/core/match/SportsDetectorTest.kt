@@ -6,6 +6,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SportsDetectorTest {
+    @org.junit.Test fun editorialShowsRequireSportEvidenceAndNeverBecomeMatches() {
+        val title = "Premier League Review Show"
+        org.junit.Assert.assertTrue(SportsDetector.isSportsShow(title, listOf("Sport"), false))
+        org.junit.Assert.assertTrue(SportsDetector.isSportsShow(title, emptyList(), true))
+        org.junit.Assert.assertFalse(SportsDetector.isSportsShow("Magazine", emptyList(), false))
+        org.junit.Assert.assertFalse(SportsDetector.isSportsShow(title, listOf("Film"), true))
+        org.junit.Assert.assertFalse(SportsDetector.isSportsShow("т/с Обзор", listOf("Sport"), true))
+        org.junit.Assert.assertFalse(SportsDetector.isSportsShow("Arsenal – Everton. Replay", listOf("Sport"), true))
+        org.junit.Assert.assertEquals(SportsDetector.Verdict.NO, SportsDetector.verdict(title, listOf("Sport")))
+    }
+
 
     private fun sport(title: String, vararg categories: String, channel: String? = "Some Channel", group: String? = null) =
         SportsDetector.isSport(title, categories.toList(), channel, group)

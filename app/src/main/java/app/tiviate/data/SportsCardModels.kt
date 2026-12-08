@@ -13,7 +13,7 @@ internal data class EventTile(
 ) {
     // Lazy on restored pages as well; labels never become provider league IDs.
     val guideCompetition: SportsGuideCompetitions.Label? by lazy {
-        guide?.takeIf { it.leagueId == null }?.programme?.let { SportsGuideCompetitions.find(it.title, it.subtitle, it.category) }
+        guide?.takeIf { it.leagueId == null && !it.isShow }?.programme?.let { SportsGuideCompetitions.find(it.title, it.subtitle, it.category) }
     }
     val displayTeams: List<Side> get() = board?.let { g -> listOfNotNull(g.game.home, g.game.away).let { if (g.league.homeFirst) it else it.reversed() } } ?: guideArt?.let { listOf(it.first, it.second) }.orEmpty()
     val channels: List<ChannelEntity> get() = board?.channels?.map { it.channel } ?: guide?.channels.orEmpty()
@@ -36,6 +36,7 @@ private fun boardTile(game: BoardGame, section: String) = EventTile(
 )
 
 private fun guideSport(game: SportsGame): String {
+    if (game.isShow) return "shows"
     game.leagueId?.let { return it.substringBefore('/') }
     val programme = game.programme
     SportsGuideCompetitions.find(programme.title, programme.subtitle, programme.category)?.let { return it.sport }
@@ -76,7 +77,6 @@ internal fun sportsEvents(board: SportsBoard?, guide: SportsNow?, day: Int, arch
     val result = ArrayList<EventTile>()
     val seen = HashSet<String>()
     fun add(tile: EventTile) {
-        if (tile.guide != null && app.tiviate.core.match.SportsDetector.isNonMatchProgramme(tile.name)) return
         if (seen.add(tile.key)) result += tile
     }
     if (archiveOnly) {
@@ -210,7 +210,9 @@ internal class SportsCardBuilder {
                 updated[event.key] = old
                 return@map old.output
             }
-            val result = if (b != null) {
+            val result = if (event.guide?.isShow == true) {
+                event.copy(sport = "shows", guideArt = null, leagueLogo = null)
+            } else if (b != null) {
                 val g = b.game
                 fun decorate(side: Side?): Side? = side?.let {
                     if (!artwork) it.copy(logoUrl = null)

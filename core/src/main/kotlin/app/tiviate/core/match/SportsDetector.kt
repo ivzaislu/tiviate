@@ -64,6 +64,15 @@ object SportsDetector {
     private val BANDY = words("хоккей с мячом", "бенди", "bandy", "bandyhockey", "russischer hockey")
     private val SERIES_PREFIX = Regex("(?iu)^\\s*[тд]/с\\s")
     fun isNonMatchProgramme(title: String): Boolean = SERIES_PREFIX.containsMatchIn(title) || NON_MATCH.foundIn(fold(title))
+    /** Editorial sports programmes, not films/series, placeholders or full match replays.
+     * Generic words like magazine need a sports category or a sports channel.
+     */
+    fun isSportsShow(title: String, categories: List<String>, sportsChannel: Boolean): Boolean {
+        val text = fold(title)
+        if (SERIES_PREFIX.containsMatchIn(title) || FILLERS.foundIn(text) || !NON_MATCH.foundIn(text)) return false
+        val cats = categories.map(::fold)
+        return cats.none(::saysFilm) && (cats.any(::namesSport) || sportsChannel)
+    }
     fun isBandy(title: String): Boolean = BANDY.foundIn(fold(title))
 
     private val VERSUS = Regex("""\S\s+(?:vs?\.?|@|at|x|против)\s+\S""", RegexOption.IGNORE_CASE)

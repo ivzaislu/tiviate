@@ -514,7 +514,7 @@ class SportsScores(
         if (indexedCatalogue !== snapshot) {
             indexedCatalogue = snapshot
             catalogueMatches.clear()
-            indexedGuide = snapshot.games.groupBy { it.leagueId }
+            indexedGuide = snapshot.games.filterNot { it.isShow }.groupBy { it.leagueId }
             indexedUnknown = indexedGuide[null].orEmpty().groupBy { it.programme.startMs / HOUR }
         }
         val byLeague = indexedGuide

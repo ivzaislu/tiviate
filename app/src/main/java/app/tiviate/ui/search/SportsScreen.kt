@@ -147,7 +147,7 @@ internal fun homeCells(events: List<EventTile>, favorites: Boolean, onlyLive: Bo
     return result
 }
 
-private val sportFilters = listOf("" to "All", "soccer" to "Football", "hockey" to "Hockey", "basketball" to "Basketball",
+private val sportFilters = listOf("" to "All", "shows" to "Sports shows and highlights", "soccer" to "Football", "hockey" to "Hockey", "basketball" to "Basketball",
     "racing" to "Motorsport", "tennis" to "Tennis", "mma" to "Fighting", "football" to "American football",
     "baseball" to "Baseball", "cricket" to "Cricket", "rugby" to "Rugby", "rugby-league" to "Rugby league", "golf" to "Golf",
     "australian-football" to "Australian football", "field-hockey" to "Field hockey", "lacrosse" to "Lacrosse",
@@ -233,7 +233,8 @@ fun SportsScreen() {
             val g = event.board
             val followsTeam = selectedTeam == null || (g != null &&
                 listOfNotNull(g.game.home, g.game.away).any { SportsScores.followsSide(selectedTeam.team, g.game.league, it) })
-            (sport.isEmpty() || (event.guideCompetition?.sport ?: event.sport) == sport) &&
+            (if (sport == "shows") event.guide?.isShow == true
+                else event.guide?.isShow != true && (sport.isEmpty() || (event.guideCompetition?.sport ?: event.sport) == sport)) &&
                 (!liveOnly || event.state == GameState.LIVE) &&
                 (!upcomingOnly || event.state == GameState.PRE) &&
                 (!availableOnly || event.channels.isNotEmpty()) &&
@@ -659,7 +660,9 @@ private fun TeamBlock(side: Side, league: String, large: Boolean, modifier: Modi
 
 private fun eventLeague(event: EventTile) = event.board?.league ?: (event.guideArt?.league ?: event.guide?.leagueId)?.let { Leagues.byId(it) }
 private fun eventCompetitionName(event: EventTile, language: String = I18n.current): String? =
-    eventLeague(event)?.let { SportsDisplayNames.league(it, language) } ?: event.guideCompetition?.name(language)
+    if (event.guide?.isShow == true) {
+        if (language == "ru") "Передачи и обзоры" else "Sports shows and highlights"
+    } else eventLeague(event)?.let { SportsDisplayNames.league(it, language) } ?: event.guideCompetition?.name(language)
 private fun eventTeamLeague(event: EventTile): String = eventLeague(event)?.id ?: event.guideArt?.league.orEmpty()
 
 @Composable

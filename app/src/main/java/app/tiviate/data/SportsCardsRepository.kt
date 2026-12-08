@@ -94,7 +94,9 @@ internal class SportsCardsRepository(
         val pid = key.playlist ?: error("No active playlist")
         val allowed = visible(pid, snapshot.games.flatMap { it.channels }.map { it.id } +
             snapshot.excluded.flatMap { it.channelIds })
-        val rows = snapshot.games.filter { g -> g.channels.any { allowed[it.id]?.stableKey == it.stableKey } }
+        val visibleRows = snapshot.games.filter { g -> g.channels.any { allowed[it.id]?.stableKey == it.stableKey } }
+        val rows = visibleRows.filterNot { it.isShow }
+        val shows = visibleRows.count { it.isShow }
         val now = System.currentTimeMillis()
         val leagues = rows.sortedBy { kotlin.math.abs(it.programme.startMs - now) }.mapNotNull { it.leagueId }.distinct()
         val directory = if (key.artwork) scores.teamArtwork(leagues.take(96), cachedOnly = true, open = false) else emptyMap()
@@ -109,7 +111,7 @@ internal class SportsCardsRepository(
         check(current(scope) && catalog.state.value === snapshot) { "Sports catalogue changed; retry export" }
         val text = withContext(Dispatchers.Default) {
             SportsReport.build(snapshot, scope, rows, snapshot.excluded.filter { e -> e.channelIds.any { it in allowed } },
-                directory, history, evidence, leagues.size, System.currentTimeMillis())
+                directory, history, evidence, leagues.size, System.currentTimeMillis(), shows)
         }
         check(current(scope) && catalog.state.value === snapshot) { "Sports catalogue changed; retry export" }
         text

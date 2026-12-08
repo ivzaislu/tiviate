@@ -12,7 +12,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 /** A game (or other sport) in the guide and the channels showing it: favourites first, then list order, one per guide channel. */
-data class SportsGame(val programme: ProgrammeEntity, val channels: List<ChannelEntity>, val leagueId: String? = null)
+data class SportsGame(val programme: ProgrammeEntity, val channels: List<ChannelEntity>, val leagueId: String? = null) {
+    // Only catalogue-admitted non-match rows are stored as shows; no provider league assigned.
+    val isShow: Boolean by lazy { SportsDetector.isNonMatchProgramme(programme.title) }
+}
 
 /** Games on now and in the next 12 hours, each by start (a real matchup first among those starting together). */
 data class SportsNow(val onNow: List<SportsGame>, val later: List<SportsGame>, val archive: List<SportsGame> = emptyList())
@@ -56,14 +59,16 @@ internal class SportsFinder(private val db: TiviateDatabase, private val clock: 
         idle: suspend () -> Unit, publish: suspend (List<SportsGame>) -> Unit,
         pastDays: Int = 7, futureDays: Int = 7,
         onExcluded: ((ProgrammeEntity, List<Long>) -> Unit)? = null): List<SportsGame> = withContext(Dispatchers.Default) {
-        val first = quickOnAir(playlistId, now)
-        if (first.isNotEmpty()) publish(first)
+        val first = quickOnAir(playlistId, now, includeShows = true)
+        if (first.isNotEmpty()) publish(first.filterNot { it.isShow }.take(12_000) + first.filter { it.isShow }.take(2_000))
         val floor = SportsCalendar.start(now, -pastDays.coerceIn(1, 14))
         val ceiling = SportsCalendar.start(now, futureDays.coerceIn(1, 14) + 1)
         val byRef = stamps.filter { it.epgRef != null }.groupBy { requireNotNull(it.epgRef) }
         val sportsRefs = byRef.filterValues { rows -> rows.any { SportsDetector.isSportsChannel(it.name, it.groupName) } }.keys
         val ordinaryRefs = byRef.keys - sportsRefs
         val out = LinkedHashMap<Triple<String, Long, Long>, SportsGame>()
+        val shows = LinkedHashMap<Triple<String, Long, Long>, SportsGame>()
+        fun combined() = out.values.toList() + shows.values
         val categories = HashMap<String, Boolean>()
         suspend fun scan(refs: Collection<String>, sports: Boolean, from: Long, to: Long) {
             for (chunk in refs.chunked(32)) {
@@ -88,21 +93,24 @@ internal class SportsFinder(private val db: TiviateDatabase, private val clock: 
                     val isSport = category != null && categories.getOrPut(category) { SportsDetector.isSportCategory(category.split(SEP)) }
                     if (!sports && !isSport) false else {
                         val verdict = SportsDetector.verdict(p.title, category?.split(SEP).orEmpty())
-                        if (verdict == SportsDetector.Verdict.NO && onExcluded != null && SportsDetector.isNonMatchProgramme(p.title))
+                        val show = verdict == SportsDetector.Verdict.NO &&
+                            SportsDetector.isSportsShow(p.title, category?.split(SEP).orEmpty(), sports)
+                        if (!show && verdict == SportsDetector.Verdict.NO && onExcluded != null && SportsDetector.isNonMatchProgramme(p.title))
                             onExcluded(p, byRef[p.epgRef].orEmpty().map { it.id }.take(64))
-                        verdict != SportsDetector.Verdict.NO
+                        show || verdict != SportsDetector.Verdict.NO
                     }
                 }
                 if (hits.isNotEmpty()) {
                     val ids = hits.map { it.epgRef }.distinct().flatMap { byRef[it].orEmpty() }.map { it.id }.distinct()
                     val channels = ids.chunked(800).flatMap { db.channels().sportsChannels(playlistId, it) }.groupBy { it.epgRef }
-                    val games = classify(playlistId, hits, channels, keepSources = true)
+                    val games = classify(playlistId, hits, channels, keepSources = true, includeShows = true)
                     for (g in games) {
                         val p = g.programme
                         val k = Triple(SportsDetector.gameKey(p.title), p.startMs, p.stopMs)
-                        val old = out[k]
-                        if (old != null) out[k] = old.copy(channels = (old.channels + g.channels).distinctBy { it.id }.take(64))
-                        else if (out.size < 12_000) out[k] = g.copy(channels = g.channels.take(64))
+                        val target = if (g.isShow) shows else out
+                        val old = target[k]
+                        if (old != null) target[k] = old.copy(channels = (old.channels + g.channels).distinctBy { it.id }.take(64))
+                        else if (target.size < (if (g.isShow) 2_000 else 12_000)) target[k] = g.copy(channels = g.channels.take(64))
                     }
                 }
                 kotlinx.coroutines.delay(50)
@@ -111,21 +119,21 @@ internal class SportsFinder(private val db: TiviateDatabase, private val clock: 
         val nearFrom = maxOf(floor, now - WINDOW_MS)
         val nearTo = minOf(ceiling, now + WINDOW_MS)
         scan(sportsRefs, true, nearFrom, nearTo)
-        publish(out.values.toList())
+        publish(combined())
         // Current ordinary-channel sports matter more than distant sports-channel history.
         // The category filter and recognition rules are unchanged.
         scan(ordinaryRefs, false, nearFrom, nearTo)
-        publish(out.values.toList())
+        publish(combined())
         scan(sportsRefs, true, floor, nearFrom)
         scan(sportsRefs, true, nearTo, ceiling)
-        publish(out.values.toList())
+        publish(combined())
         scan(ordinaryRefs, false, floor, nearFrom)
         scan(ordinaryRefs, false, nearTo, ceiling)
-        out.values.toList()
+        combined()
     }
 
     /** A cold start needs only the current programmes of likely sports channels, not a scan of all guide categories. */
-    private suspend fun quickOnAir(playlistId: Long, now: Long): List<SportsGame> {
+    private suspend fun quickOnAir(playlistId: Long, now: Long, includeShows: Boolean = false): List<SportsGame> {
         val started = android.os.SystemClock.elapsedRealtime()
         val channels = db.channels().listRaw(SimpleSQLiteQuery(
             """SELECT c.* FROM channel c WHERE c.playlistId = ? AND c.epgRef IS NOT NULL AND ${ChannelQuery.VISIBLE}
@@ -145,7 +153,7 @@ internal class SportsFinder(private val db: TiviateDatabase, private val clock: 
         }.distinctBy { it.id }
         val read = android.os.SystemClock.elapsedRealtime()
         val byRef = channels.groupBy { it.epgRef }
-        val result = classify(playlistId, rows, byRef)
+        val result = classify(playlistId, rows, byRef, includeShows = includeShows)
         SportsDiagnostics.info("guide fast refs=${refs.size} rows=${rows.size} channelsMs=${selected - started} programmesMs=${read - selected} classifyMs=${android.os.SystemClock.elapsedRealtime() - read}")
         return result
     }
@@ -167,16 +175,21 @@ internal class SportsFinder(private val db: TiviateDatabase, private val clock: 
         return result
     }
 
-    private suspend fun classify(playlistId: Long, rows: List<ProgrammeEntity>, byRef: Map<String?, List<ChannelEntity>>, keepSources: Boolean = false): List<SportsGame> {
+    private suspend fun classify(playlistId: Long, rows: List<ProgrammeEntity>, byRef: Map<String?, List<ChannelEntity>>, keepSources: Boolean = false, includeShows: Boolean = false): List<SportsGame> {
         val favorites = db.favorites().observeKeys(playlistId).first().toSet()
         val order = compareBy<ChannelEntity>({ it.stableKey !in favorites }, { it.sortIndex })
         // A title alone counts on sports channels only: each programme is read once, each channel's name once.
         val sportsChannel = HashMap<Long, Boolean>()
         val hits = rows.mapNotNull { p ->
-            val verdict = SportsDetector.verdict(p.title, p.category?.split(SEP).orEmpty())
-            if (verdict == SportsDetector.Verdict.NO) return@mapNotNull null
+            val cats = p.category?.split(SEP).orEmpty()
+            val verdict = SportsDetector.verdict(p.title, cats)
+            if (verdict == SportsDetector.Verdict.NO && !includeShows) return@mapNotNull null
             byRef[p.epgRef].orEmpty()
-                .filter { verdict == SportsDetector.Verdict.YES || sportsChannel.getOrPut(it.id) { SportsDetector.isSportsChannel(it.name, it.groupName) } }
+                .filter {
+                    val sportChannel = sportsChannel.getOrPut(it.id) { SportsDetector.isSportsChannel(it.name, it.groupName) }
+                    if (verdict == SportsDetector.Verdict.NO) SportsDetector.isSportsShow(p.title, cats, sportChannel)
+                    else verdict == SportsDetector.Verdict.YES || sportChannel
+                }
                 .sortedWith(order).takeIf { it.isNotEmpty() }?.let { p to it }
         }
         // The same game on several guide channels is one game; the best placed channel's programme stands for it.

@@ -109,8 +109,8 @@ internal class SportsCatalog(
         if (before == null || before.playlistId != pid || before.profileId != key.profile) publish(null)
         val rows = db.channels().sportsStamps(pid)
         val visibility = hash(rows.map { it.toString() } + listOf(key.profile.toString()))
-        // Match-only revision: migrate already indexed rows, never repeat the full EPG scan.
-        val stamp = hash(listOf("sports-catalog-v4", pid.toString(), visibility, guideVersion().toString(), key.past.toString(), key.future.toString()) + key.offsets.sorted()) + ":names9"
+        // v5 includes editorial shows: one normal rebuild is required for old match-only indexes.
+        val stamp = hash(listOf("sports-catalog-v5", pid.toString(), visibility, guideVersion().toString(), key.past.toString(), key.future.toString()) + key.offsets.sorted()) + ":names9"
         val now = System.currentTimeMillis()
         if (before != null && before.stamp == stamp && before.complete && now - before.builtAt in 0 until SPORTS_WEEK) return
         if (before?.visibility != visibility) publish(null)
@@ -122,9 +122,8 @@ internal class SportsCatalog(
         }
         val start = android.os.SystemClock.elapsedRealtime()
         val recognized = HashMap<Long, Pair<Int, String?>>()
-        fun prepare(games: List<SportsGame>): List<SportsGame> = games.filterNot {
-            SportsDetector.isNonMatchProgramme(it.programme.title)
-        }.map { g ->
+        fun prepare(games: List<SportsGame>): List<SportsGame> = games.map { g ->
+            if (g.isShow) return@map g.copy(leagueId = null)
             val p = g.programme
             val old = recognized[p.id]
             val id = if (old != null && old.first == g.channels.size) old.second else {
@@ -161,7 +160,7 @@ internal class SportsCatalog(
         try {
             dir.mkdirs()
             val rows = JSONArray()
-            for (g in snapshot.games.take(12_000)) rows.put(JSONObject().put("p", g.programme.id)
+            for (g in snapshot.games.take(14_000)) rows.put(JSONObject().put("p", g.programme.id)
                 .put("c", JSONArray(g.channels.take(64).map { it.id })).put("league", g.leagueId))
             val bytes = JSONObject().put("v", 2).put("stamp", snapshot.stamp).put("at", snapshot.builtAt)
                 .put("rows", rows).toString().toByteArray(Charsets.UTF_8)
@@ -181,7 +180,7 @@ internal class SportsCatalog(
             val migrateNames = oldStamp == originalStamp || (2..8).any { oldStamp == originalStamp + ":names$it" }
             if (obj.getInt("v") != 2 || (oldStamp != stamp && !migrateNames) || now - at !in 0 until SPORTS_WEEK) return null
             val rows = obj.getJSONArray("rows")
-            check(rows.length() <= 12_000)
+            check(rows.length() <= 14_000)
             val entries = (0 until rows.length()).map { i ->
                 val row = rows.getJSONObject(i)
                 val c = row.getJSONArray("c"); check(c.length() <= 64)
@@ -194,8 +193,15 @@ internal class SportsCatalog(
             if (entries.isNotEmpty() && programmes.isEmpty()) return null
             val games = entries.mapNotNull { (p, ids, league) ->
                 val programme = programmes[p] ?: return@mapNotNull null
-                if (SportsDetector.isNonMatchProgramme(programme.title)) return@mapNotNull null
                 val matched = ids.mapNotNull(channels::get)
+                if (SportsDetector.isNonMatchProgramme(programme.title)) {
+                    val showChannels = matched.filter { channel ->
+                        // Stored source IDs are still checked against the current visible channel set.
+                        SportsDetector.isSportsShow(programme.title, programme.category?.split(app.tiviate.core.xmltv.XmltvProgramme.CATEGORY_SEPARATOR).orEmpty(),
+                            SportsDetector.isSportsChannel(channel.name, channel.groupName))
+                    }
+                    return@mapNotNull if (showChannels.isEmpty()) null else SportsGame(programme, showChannels)
+                }
                 if (matched.isEmpty()) null else SportsGame(programme, matched, if (migrateNames)
                     SportsArtwork.guideLeague(programme.title, programme.subtitle, programme.category, matched.map { it.name }) else league)
             }
