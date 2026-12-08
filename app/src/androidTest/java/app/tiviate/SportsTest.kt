@@ -1,6 +1,8 @@
 package app.tiviate
 
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollToKey
@@ -118,6 +120,24 @@ class SportsTest {
         rule.onNodeWithTag("rail_tv").assertIsFocused()
         Remote.ok()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("guide_screen") && !rule.onAllNodesWithTagExists("sports_screen") }
+    }
+
+    @Test
+    fun leftFromFirstFilterOpensMenuWithoutJumpingToSearch() {
+        openSports()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("sports_filter_all") }
+        rule.onNodeWithTag("sports_filter_all").performSemanticsAction(SemanticsActions.RequestFocus)
+        rule.onNodeWithTag("sports_filter_all").assertIsFocused()
+        Remote.right()
+        rule.waitForIdle()
+        rule.onNodeWithTag("sports_filter_soccer").assertIsFocused()
+        Remote.left()
+        rule.waitForIdle()
+        rule.onNodeWithTag("sports_filter_all").assertIsFocused()
+        Remote.left()
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("rail_sports").assertIsFocused() }.isSuccess }
+        Remote.back()
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("sports_filter_all").assertIsFocused() }.isSuccess }
     }
 
     @Test

@@ -234,6 +234,13 @@ fun SportsScreen() {
     var drawerOpen by remember { mutableStateOf(false) }
     var drawerUsed by remember { mutableStateOf(false) }
     var queryFocused by remember { mutableStateOf(false) }
+    var edgeControl by remember { mutableStateOf<String?>(null) }
+    // A horizontal row's first control is an explicit left boundary, regardless
+    // of a diagonally positioned focusable element in another row.
+    fun Modifier.menuEdge(id: String): Modifier = if (!tv) this else onFocusChanged {
+        if (it.hasFocus) edgeControl = id
+        else if (edgeControl == id) edgeControl = null
+    }
     var restoring by remember { mutableStateOf(true) }
     var interacted by remember { mutableStateOf(false) }
     var focusedEvent by remember { mutableStateOf<String?>(null) }
@@ -350,7 +357,13 @@ fun SportsScreen() {
                 // A failed directional search at the very left edge never calls onExit.
                 if (tv && screenActive && !queryFocused && !calendarOpen && menu == null &&
                     it.type == KeyEventType.KeyDown && it.key == Key.DirectionLeft) {
-                    if (!focusManager.moveFocus(FocusDirection.Left)) openDrawer()
+                    // Compose's spatial search can jump diagonally to the Search
+                    // chip instead of recognizing the left edge of the match grid.
+                    val gridEdge = focusedEvent?.let { key ->
+                        grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.column == 0
+                    } == true
+                    if (gridEdge || edgeControl != null) openDrawer()
+                    else if (!focusManager.moveFocus(FocusDirection.Left)) openDrawer()
                     true
                 } else false
             }.focusRequester(contentFocus).focusRestorer().focusGroup().padding(horizontal = Tokens.SafeMargin, vertical = if (detailKey == null) 12.dp else Tokens.SafeMargin),
@@ -360,7 +373,8 @@ fun SportsScreen() {
                     SportsHomeHero(Modifier.weight(1f), showSearch, query, { query = it },
                         onSearch = { showSearch = !showSearch; if (!showSearch) { query = ""; queryFocused = false } },
                         onSettings = { nav.push(Screen.Settings) },
-                        onQueryFocus = { queryFocused = it })
+                        onQueryFocus = { queryFocused = it },
+                        searchModifier = Modifier.menuEdge("search"))
                 } else Column(Modifier.weight(1f)) {
                     Text(t("Sports"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold))
                 }
@@ -392,7 +406,8 @@ fun SportsScreen() {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     sportFilters.forEach { (id, label) ->
-                        HomeChip(t(label), sport == id, "sports_filter_${id.ifEmpty { "all" }}", sportIcon(id)) {
+                        HomeChip(t(label), sport == id, "sports_filter_${id.ifEmpty { "all" }}", sportIcon(id),
+                            if (id.isEmpty()) Modifier.menuEdge("sports_filter_all") else Modifier) {
                             sport = id; favoriteKey = null; resetScroll()
                         }
                     }
@@ -401,7 +416,8 @@ fun SportsScreen() {
                     horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     SportsDay.entries.forEach { d ->
                         HomeChip(d.label, d.offset == day && !archiveOnly, "sports_day_${d.name.lowercase()}", if (d == SportsDay.TODAY) Icons.Rounded.CalendarToday else null,
-                            if (d == SportsDay.TODAY) Modifier.focusRequester(todayFocus) else Modifier) {
+                            (if (d == SportsDay.TODAY) Modifier.focusRequester(todayFocus) else Modifier)
+                                .then(if (d == SportsDay.entries.first()) Modifier.menuEdge("first_day") else Modifier)) {
                             selectedDay = d.offset; archiveOnly = false; resetScroll()
                         }
                     }
@@ -447,7 +463,8 @@ fun SportsScreen() {
                                 LazyRow(Modifier.fillMaxWidth().testTag("sports_favorite_teams"),
                                     contentPadding = PaddingValues(3.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                                     items(favorites, key = { it.key }) { favorite ->
-                                        FavoriteTeamCard(favorite, favorite.key == favoriteKey) {
+                                        FavoriteTeamCard(favorite, favorite.key == favoriteKey,
+                                            if (favorite.key == favorites.firstOrNull()?.key) Modifier.menuEdge("first_favorite") else Modifier) {
                                             favoriteKey = if (favoriteKey == favorite.key) null else favorite.key
                                             favoritesOnly = false; sport = ""; query = ""
                                         }
@@ -663,13 +680,13 @@ private fun Modifier.sportsAtmosphere(sport: String = ""): Modifier {
 }
 
 @Composable
-private fun SportsHomeHero(modifier: Modifier, search: Boolean, query: String, onQuery: (String) -> Unit, onSearch: () -> Unit, onSettings: () -> Unit, onQueryFocus: (Boolean) -> Unit) {
+private fun SportsHomeHero(modifier: Modifier, search: Boolean, query: String, onQuery: (String) -> Unit, onSearch: () -> Unit, onSettings: () -> Unit, onQueryFocus: (Boolean) -> Unit, searchModifier: Modifier) {
     Column(modifier.sportsAtmosphere().padding(vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(t("Sports"), style = TextStyle(color = Tokens.Text, fontSize = 30.sp, fontWeight = FontWeight.Bold))
         Text(t("Live broadcasts, scores and favorite teams"), maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            HomeChip(t("Search"), search, "sports_search", Icons.Rounded.Search, click = onSearch)
+            HomeChip(t("Search"), search, "sports_search", Icons.Rounded.Search, modifier = searchModifier, click = onSearch)
             HomeChip(t("Settings"), false, "sports_settings", Icons.Rounded.Settings, click = onSettings)
         }
         if (search) TvTextField(t("Search games"), query, onQuery, Modifier.fillMaxWidth().onFocusChanged { onQueryFocus(it.hasFocus) },
@@ -703,11 +720,11 @@ private fun HomeSectionHeading(label: String) {
 }
 
 @Composable
-private fun FavoriteTeamCard(favorite: FavoriteTile, selected: Boolean, click: () -> Unit) {
+private fun FavoriteTeamCard(favorite: FavoriteTile, selected: Boolean, modifier: Modifier = Modifier, click: () -> Unit) {
     val league = Leagues.byId(favorite.team.league)
     val sport = favorite.team.league.substringBefore('/')
     val side = favorite.side ?: Side(favorite.team.teamId, favorite.team.name, favorite.team.name, emptyList(), null, false)
-    FocusSurface(onClick = click, modifier = Modifier.width(178.dp).testTag("sports_favorite_${favorite.key}"),
+    FocusSurface(onClick = click, modifier = modifier.width(178.dp).testTag("sports_favorite_${favorite.key}"),
         container = if (selected) Tokens.Selected else Tokens.Surface, scale = 1f) {
         Row(Modifier.fillMaxWidth().height(47.dp).border(1.dp, if (selected) Tokens.Cyan else Tokens.Outline, Tokens.Shape)
             .padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
