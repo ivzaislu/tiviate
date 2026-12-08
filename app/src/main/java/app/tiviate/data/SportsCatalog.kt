@@ -110,7 +110,7 @@ internal class SportsCatalog(
         val rows = db.channels().sportsStamps(pid)
         val visibility = hash(rows.map { it.toString() } + listOf(key.profile.toString()))
         // v5 includes editorial shows: one normal rebuild is required for old match-only indexes.
-        val stamp = hash(listOf("sports-catalog-v5", pid.toString(), visibility, guideVersion().toString(), key.past.toString(), key.future.toString()) + key.offsets.sorted()) + ":names9"
+        val stamp = hash(listOf("sports-catalog-v6", pid.toString(), visibility, guideVersion().toString(), key.past.toString(), key.future.toString()) + key.offsets.sorted()) + ":names9"
         val now = System.currentTimeMillis()
         if (before != null && before.stamp == stamp && before.complete && now - before.builtAt in 0 until SPORTS_WEEK) return
         if (before?.visibility != visibility) publish(null)

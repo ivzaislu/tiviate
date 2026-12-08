@@ -97,6 +97,36 @@ class SportsArtworkTest {
         assertEquals("Russian First League", SportsGuideCompetitions.find("Футбол. Первая лига России", null, null)?.en)
     }
 
+    @Test fun newReportCompetitionsStaySeparateFromSeniorFootballAndOtherSports() {
+        val cases = listOf(
+            "FC Bayern Munich – SK Slavia Praha – UEFA Youth League 2026/2027" to "uefa-youth-league",
+            "Al Hussein – Al Seeb – AFC Champions League Two 2026/2027" to "afc-champions-two",
+            "Al Shorta – East Bengal – AFC Champions League 2" to "afc-champions-two",
+            "Le Mans Sarthe Basket – Bertram Derthona Tortona. Koszykówka mężczyzn: EuroCup" to "basketball-eurocup",
+            "Basketbols. ULEB Eirokauss. Siauliai – Frankfurt" to "basketball-eurocup",
+            "Basquetebol: Barça – Força Lleida. Liga ACB" to "basketball-acb",
+            "Basquetebol: Ovarense – Esgueira. Liga Portuguesa" to "basketball-portugal",
+            "Волейбол. Клубный чемпионат мира. Женщины" to "volley-club-world-women",
+            "Aluron CMC Warta Zawiercie – Guaguas Las Palmas. Siatkówka mężczyzn: Liga Mistrzów" to "volley-champions-men",
+            "Волейбол. ЛЧ. Женщины. Team A – Team B" to "volley-champions-women",
+            "Pallavolo: SuperLega Credem Banca 2026-2027" to "volley-italy-superlega",
+            "Piłka ręczna kobiet: Mistrzostwa Europy 2026 – mecz: Polska – Ukraina" to "ehf-women-euro"
+        )
+        for ((title, key) in cases) {
+            assertEquals(title, key, SportsGuideCompetitions.find(title, null, null)?.key)
+            assertNull(title, Leagues.byId(key))
+        }
+        for ((title, _) in cases.take(3)) {
+            assertNull(title, SportsArtwork.guideLeague(title, null, "Football", listOf("KHL TV")))
+            assertNull(title, SportsArtwork.league(title, "Football"))
+        }
+        assertEquals("soccer/afc.champions", SportsArtwork.league("Al Hilal – Al Ain. AFC Champions League Elite", null))
+        assertEquals("soccer/uefa.champions", SportsArtwork.league("Bayern – Slavia. UEFA Champions League", null))
+        assertNull(SportsGuideCompetitions.find("EuroCup", null, null))
+        assertNull(SportsGuideCompetitions.find("UEFA Youth League Highlights", null, null))
+        assertNull(SportsGuideCompetitions.find("AFC Champions League Two", null, "Basketball"))
+    }
+
     @Test fun reportBackedArtworkPairsResolveOnlyExactScopedProviderIdentities() {
         fun team(id: String, name: String, logo: String? = "https://example.test/team.png") =
             Side(id, name, name, emptyList(), "4", true, logo)

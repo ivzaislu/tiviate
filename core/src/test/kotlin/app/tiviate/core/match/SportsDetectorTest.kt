@@ -18,6 +18,39 @@ class SportsDetectorTest {
     }
 
 
+    @Test fun decemberReportEditorialFormatsStayOutsideMatches() {
+        val shows = listOf(
+            "NBC – NBA Showtime Postgame",
+            "The Association – Postgame",
+            "Conferenza stampa – Borussia D. – Inter",
+            "BUNDESLIGA SPECIAL #9 (Best of November)",
+            "UFC Connected: Mauricio Ruffy, Gable Stevenson, Joshua Van, Alexandre Pantoja ┊ 7",
+            "Debrief – DAZN F1",
+            "LALIGA Top Goals",
+            "Plebiscyt na Sportowca Roku – Sylwetki – Ewa Pajor",
+            "Jona 99 – Mehr Sein als Schein – Parallelen zu Virgil van Dijk? – Episode 1"
+        )
+        for (title in shows) {
+            assertTrue(title, SportsDetector.isNonMatchProgramme(title))
+            assertTrue(title, SportsDetector.isSportsShow(title, listOf("Sport"), false))
+            assertTrue(title, SportsDetector.isSportsShow(title, emptyList(), true))
+            assertEquals(title, SportsDetector.Verdict.NO, SportsDetector.verdict(title, listOf("Sport")))
+            assertFalse(title, SportsDetector.isSportsShow(title, listOf("Film"), true))
+        }
+        // A live multiplex, alternate game commentary and full replays are not editorial shows.
+        for (title in listOf(
+            "Fußball: UEFA Champions League – Dienstags-Konferenz I, Ligaphase, 6. Spieltag",
+            "NFL Football. Monday Night Football with Peyton and Eli: Dallas Cowboys at Seattle Seahawks",
+            "Bundesliga: Bayern – Mainz. Wiederholung",
+            "Archiwum Ligi Konferencji UEFA: Fiorentina – Lech Poznań – 20.04.2024",
+            "NBA Playback", "UFC Reloaded", "UEFA Champions League Classics"
+        )) {
+            assertFalse(title, SportsDetector.isNonMatchProgramme(title))
+            assertFalse(title, SportsDetector.isSportsShow(title, listOf("Sport"), true))
+            assertTrue(title, sport(title, "Sport", channel = "Sport 1"))
+        }
+    }
+
     private fun sport(title: String, vararg categories: String, channel: String? = "Some Channel", group: String? = null) =
         SportsDetector.isSport(title, categories.toList(), channel, group)
 

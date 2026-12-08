@@ -14,7 +14,39 @@ internal object SportsGuideCompetitions {
         required: List<String> = emptyList(), veto: List<String> = emptyList()) =
         Rule(Label(key, sport, en, ru), words(hints), words(required), words(veto))
 
+    private val youthLeague = listOf("uefa youth league", "юношеская лига уефа", "молодежная лига уефа",
+        "liga mlodziezowa uefa", "uefa jugendliga")
+    private val afcTwo = listOf("afc champions league two", "afc champions league 2", "afc champions league ii",
+        "лига чемпионов afc 2", "лига чемпионов афк 2", "лига чемпионов афк два")
+    // These explicit competitions must not fall through to senior UEFA/AFC aliases or a
+    // channel-derived league. Until their provider mapping is checked they are guide-only.
+    private val separateFootball = words(youthLeague + afcTwo)
+    fun requiresSeparateFootballCompetition(text: String): Boolean {
+        val folded = " " + SportsArtwork.fold(text) + " "
+        return separateFootball.any { it in folded }
+    }
+
     private val rules = listOf(
+        rule("uefa-youth-league", "soccer", "UEFA Youth League", "Юношеская лига УЕФА", youthLeague),
+        rule("afc-champions-two", "soccer", "AFC Champions League Two", "Лига чемпионов АФК 2", afcTwo),
+        rule("basketball-eurocup", "basketball", "Basketball EuroCup", "Еврокубок по баскетболу",
+            listOf("eurocup", "еврокубок", "uleb eirokauss"), required = listOf("basketball", "баскетбол", "koszykowka", "basketbols", "basquetebol", "pallacanestro")),
+        rule("basketball-acb", "basketball", "Spanish Liga ACB", "Чемпионат Испании по баскетболу",
+            listOf("liga acb"), required = listOf("basketball", "баскетбол", "basquetebol", "baloncesto", "koszykowka")),
+        rule("basketball-portugal", "basketball", "Portuguese Basketball League", "Чемпионат Португалии по баскетболу",
+            listOf("liga portuguesa"), required = listOf("basquetebol", "basketball", "баскетбол")),
+        rule("volley-club-world-women", "volleyball", "Women's Volleyball Club World Championship", "Клубный ЧМ по волейболу (женщины)",
+            listOf("волейбол клубный чемпионат мира женщины", "siatkowka kobiet klubowe mistrzostwa swiata",
+                "women s volleyball club world championship", "volleyball women s club world championship")),
+        rule("volley-champions-men", "volleyball", "Men's Volleyball Champions League", "Лига чемпионов по волейболу (мужчины)",
+            listOf("волейбол лч мужчины", "волейбол лига чемпионов мужчины", "siatkowka mezczyzn liga mistrzow",
+                "men s volleyball champions league")),
+        rule("volley-champions-women", "volleyball", "Women's Volleyball Champions League", "Лига чемпионов по волейболу (женщины)",
+            listOf("волейбол лч женщины", "волейбол лига чемпионов женщины", "siatkowka kobiet liga mistrzow",
+                "women s volleyball champions league")),
+        rule("volley-italy-superlega", "volleyball", "Italian Volleyball SuperLega", "Суперлига Италии по волейболу",
+            listOf("pallavolo superlega", "superlega credem banca"),
+            required = listOf("pallavolo", "volleyball", "волейбол", "siatkowka")),
         rule("ukraine-premier", "soccer", "Ukrainian Premier League", "Украинская Премьер-лига",
             listOf("українська прем єр ліга", "украинская премьер лига", "ukrainian premier league", "vbet ліга", "vbet upl")),
         rule("russia-first", "soccer", "Russian First League", "Первая лига России",
@@ -33,7 +65,8 @@ internal object SportsGuideCompetitions {
         rule("poland-volley", "volleyball", "Polish volleyball league", "Польская волейбольная лига",
             listOf("tauron liga", "plusliga", "plus liga"), required = listOf("siatkowka", "volleyball", "волейбол")),
         rule("ehf-women-euro", "handball", "Women's European Handball Championship", "Чемпионат Европы по гандболу (женщины)",
-            listOf("гандбол чемпионат европы женщины", "ehf euro 2026 zeny", "women s ehf euro", "ehf euro women")),
+            listOf("гандбол чемпионат европы женщины", "ehf euro 2026 zeny", "women s ehf euro", "ehf euro women",
+                "pilka reczna kobiet mistrzostwa europy")),
         rule("ehf-euro", "handball", "European Handball Championship", "Чемпионат Европы по гандболу",
             listOf("гандбол чемпионат европы", "ehf euro"), veto = listOf("женщины", "женская", "women", "zeny", "kobiet")),
         rule("austria-hla", "handball", "Handball Liga Austria", "Гандбольная лига Австрии",
@@ -57,6 +90,7 @@ internal object SportsGuideCompetitions {
     )
 
     fun find(title: String, subtitle: String?, category: String?): Label? {
+        if (app.tiviate.core.match.SportsDetector.isNonMatchProgramme(title)) return null
         if (title.length > 512 || (subtitle?.length ?: 0) > 512 || (category?.length ?: 0) > 256) return null
         val titleKey = SportsArtwork.fold(title)
         val text = " " + SportsArtwork.fold(title + " " + subtitle.orEmpty() + " " + category.orEmpty()) + " "

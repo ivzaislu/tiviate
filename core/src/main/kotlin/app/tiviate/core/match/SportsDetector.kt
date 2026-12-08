@@ -60,6 +60,12 @@ object SportsDetector {
         "rezumat", "rezumate", "resumen", "resúmenes", "résumé", "résumés",
         "samenvatting", "samenvattingen", "hoogtepunten", "melhores momentos",
         "özet", "maç özetleri",
+        // Report 2026-12-08 14:04: explicit editorial formats, not generic "show",
+        // "classics", "playback", "conference" or replay (which can be real broadcasts).
+        "nba showtime postgame", "the association postgame",
+        "conferenza stampa", "press conference", "pressekonferenz", "конференция пресс", "пресс конференция",
+        "bundesliga special", "laliga top goals", "ufc connected", "debrief dazn f1",
+        "plebiscyt na sportowca roku sylwetki", "jona 99 mehr sein als schein",
     )
     private val BANDY = words("хоккей с мячом", "бенди", "bandy", "bandyhockey", "russischer hockey")
     private val SERIES_PREFIX = Regex("(?iu)^\\s*[тд]/с\\s")

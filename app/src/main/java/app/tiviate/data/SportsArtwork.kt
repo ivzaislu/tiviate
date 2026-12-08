@@ -134,6 +134,7 @@ internal object SportsArtwork {
     fun guideLeague(title: String, subtitle: String?, category: String?, channelNames: List<String>): String? {
         // Bandy is not an ice-hockey competition, even on a KHL-labelled channel.
         if (SportsDetector.isBandy(title + " " + subtitle.orEmpty()) || SportsDetector.isNonMatchProgramme(title)) return null
+        if (SportsGuideCompetitions.requiresSeparateFootballCompetition(title + " " + subtitle.orEmpty() + " " + category.orEmpty())) return null
         // An explicitly named competition takes precedence over a broad EPG category.
         return league(title + " " + subtitle.orEmpty(), null)
             ?: league(title + " " + subtitle.orEmpty(), category) ?: if (
@@ -146,9 +147,9 @@ internal object SportsArtwork {
     // such as Championship, Bundesliga, Serie A and Champions League.
     private val disciplineHints = listOf(
         "field-hockey" to listOf("field hockey", "хоккей на траве", "feldhockey"),
-        "volleyball" to listOf("волейбол", "volleyball", "siatkowka", "volejbal"),
+        "volleyball" to listOf("волейбол", "volleyball", "siatkowka", "volejbal", "pallavolo"),
         "handball" to listOf("гандбол", "handball", "hazena", "pilka reczna", "hadzana"),
-        "basketball" to listOf("баскетбол", "basketball", "basquetebol", "koszykowka", "pallacanestro", "baschet", "basketbols", "nba"),
+        "basketball" to listOf("баскетбол", "basketball", "basquetebol", "koszykowka", "pallacanestro", "baschet", "basketbols", "baloncesto", "nba"),
         "hockey" to listOf("хоккей", "hockey", "hokej", "hokejs", "eishockey", "nhl", "кхл"),
         "rugby-league" to listOf("rugby league"),
         "rugby" to listOf("rugby", "регби", "ragby"),
@@ -176,6 +177,7 @@ internal object SportsArtwork {
 
     fun league(title: String, category: String?): String? {
         if (SportsDetector.isBandy(title + " " + category.orEmpty()) || SportsDetector.isNonMatchProgramme(title)) return null
+        if (SportsGuideCompetitions.requiresSeparateFootballCompetition(title + " " + category.orEmpty())) return null
         val text = " " + fold(title + " " + category.orEmpty()) + " "
         val sport = discipline(" " + fold(title) + " ") ?: discipline(text)
         // The current German men's directory must not decorate a women's Bundesliga listing.
