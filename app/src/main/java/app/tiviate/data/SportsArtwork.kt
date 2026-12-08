@@ -273,7 +273,9 @@ internal object SportsArtwork {
                 val text = " " + fold(raw) + " "
                 return names.keys.any { it.length >= 3 && (" " + it + " ") in text }
             }
-            fun leagueMeta(raw: String): Boolean = SportsArtwork.league(raw, null) == leagueId && !hasClub(raw)
+            fun leagueMeta(raw: String): Boolean =
+                (SportsArtwork.league(raw, null) == leagueId ||
+                    leagueId == "soccer/uefa.champions" && fold(raw) in setOf("лч", "футбол лч")) && !hasClub(raw)
             fun suffixMeta(raw: String): Boolean = leagueMeta(raw) ||
                 (metadataSuffix.matches(raw.trim()) && !hasClub(raw)) ||
                 (fold(raw).let { it.startsWith("ligaphase ") || it.startsWith("в перерыве спорт центр") } && !hasClub(raw)) ||
