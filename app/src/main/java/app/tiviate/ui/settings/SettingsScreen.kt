@@ -1178,7 +1178,7 @@ private fun SportsReportRows() {
     val scope = rememberCoroutineScope()
     val prefs = remember(context) { app.tiviate.data.SportsReportDelivery.preferences(context) }
     var email by remember { mutableStateOf(prefs.getString("email", "").orEmpty()) }
-    var relay by remember { mutableStateOf(prefs.getString("relay", "").orEmpty()) }
+    var relay by remember { mutableStateOf(prefs.getString("relay", app.tiviate.data.SportsReportDelivery.DEFAULT_RELAY).orEmpty()) }
     var token by remember { mutableStateOf(prefs.getString("token", "").orEmpty()) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -1222,7 +1222,7 @@ private fun SportsReportRows() {
     if (expanded) {
         Caption(t("Includes TV guide titles and matching reasons from existing caches. No additional sports requests. Review the report before sharing."))
         TvTextField(t("Report email"), email, { email = it }, tag = "sports_report_email")
-        TvTextField(t("Private mail relay URL (optional)"), relay, { relay = it }, tag = "sports_report_relay", hint = "http://192.168.x.x:8765/sports-report")
+        TvTextField(t("Private mail relay URL (optional)"), relay, { relay = it }, tag = "sports_report_relay", hint = "https://…/report")
         if (relay.isNotBlank()) {
             TvTextField(t("Mail relay token"), token, { token = it }, tag = "sports_report_token", password = true)
             Caption(t("The private relay sends to its server-configured recipient. Without a relay, a mail app is required."))

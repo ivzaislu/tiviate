@@ -21,6 +21,7 @@ import java.io.File
 /** User-initiated only. No automatic mail, no general logs, no upstream Tiviate report relay. */
 internal object SportsReportDelivery {
     private const val NAME = "tiviate-sports-report.txt"
+    const val DEFAULT_RELAY = "https://p01--report-mailer--564f9lc6sy59.code.run/report"
     fun preferences(context: Context) = context.getSharedPreferences("sports-report-delivery", Context.MODE_PRIVATE)
 
     suspend fun save(context: Context, text: String): String = withContext(Dispatchers.IO) {
