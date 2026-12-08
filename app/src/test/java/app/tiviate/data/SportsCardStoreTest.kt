@@ -31,6 +31,24 @@ class SportsCardStoreTest {
             guide = SportsGame(programme, listOf(channel(1), channel(2))))), emptyList())
     }
 
+    @Test fun sportsModesNeverMixMatchesShowsOrFavoriteRows() {
+        val match = page().events.single()
+        val g = match.guide!!
+        val show = match.copy(key = "guide:10", sport = "shows", guide = g.copy(
+            programme = g.programme.copy(id = 10, title = "Premier League Review Show")))
+        val mixed = listOf(match, show)
+        fun cards(shows: Boolean, archive: Boolean) =
+            app.tiviate.ui.search.homeCells(mixed, true, false, false, archive, showsMode = shows)
+        for (archive in listOf(false, true)) {
+            assertEquals(listOf(match.key), cards(false, archive).mapNotNull { it.event?.key })
+            assertEquals(listOf(show.key), cards(true, archive).mapNotNull { it.event?.key })
+            assertFalse(cards(true, archive).any { it.favoriteRow })
+        }
+        assertEquals("Shows on air", cards(true, false).first().heading)
+        assertTrue(app.tiviate.ui.search.sportsModeMatches(match, false))
+        assertFalse(app.tiviate.ui.search.sportsModeMatches(show, false))
+    }
+
     @Test fun sportsShowsRetainGuideAndArchiveButNeverScoreOrCrests() = runBlocking {
         val original = page().events.single().guide!!
         val show = original.copy(programme = original.programme.copy(title = "Premier League Review Show"), leagueId = null)

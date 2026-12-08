@@ -94,9 +94,14 @@ import kotlinx.coroutines.launch
 internal data class SportsCell(val key: String, val heading: String? = null, val event: EventTile? = null,
     val favoriteRow: Boolean = false, val featured: Boolean = false)
 
+/** The mode is independent of sport, date and archive filters. Unknown guide events stay in Matches. */
+internal fun sportsModeMatches(event: EventTile, showsMode: Boolean): Boolean =
+    (event.guide?.isShow == true) == showsMode
+
 /** Keep the first view short, with every other game still reachable below. No synthetic fixtures. */
 internal fun homeCells(events: List<EventTile>, favorites: Boolean, onlyLive: Boolean, onlyUpcoming: Boolean, archiveOnly: Boolean,
-    previous: List<SportsCell> = emptyList()): List<SportsCell> {
+    previous: List<SportsCell> = emptyList(), showsMode: Boolean = false): List<SportsCell> {
+    val modeEvents = events.filter { sportsModeMatches(it, showsMode) }
     val result = ArrayList<SportsCell>()
     // Remember layout, never old event data. Removed events disappear immediately.
     val previousSections = HashMap<String, MutableList<String>>()
@@ -114,11 +119,17 @@ internal fun homeCells(events: List<EventTile>, favorites: Boolean, onlyLive: Bo
     }
     if (archiveOnly) {
         val format = java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.getDefault())
-        events.sortedByDescending { it.startMs }.groupBy { format.format(java.util.Date(it.startMs)) }
+        modeEvents.sortedByDescending { it.startMs }.groupBy { format.format(java.util.Date(it.startMs)) }
             .forEach { (date, games) -> section(date, games, featured = true) }
         return result
     }
-    val live = events.filter { it.state == GameState.LIVE }
+    if (showsMode) {
+        section("Shows on air", modeEvents.filter { it.state == GameState.LIVE }.sortedBy { it.startMs }, featured = true, stable = true)
+        section("Upcoming shows", modeEvents.filter { it.state == GameState.PRE }.sortedBy { it.startMs })
+        section("Past shows", modeEvents.filter { it.state == GameState.POST }.sortedByDescending { it.startMs })
+        return result
+    }
+    val live = modeEvents.filter { it.state == GameState.LIVE }
         .sortedWith(compareBy<EventTile>({ it.channels.isEmpty() }, { it.board == null }, { it.knownReplay }, { it.startMs }, { it.key }))
     // Generic EPG listings do not establish which match is playing. Keep access
     // under More on air rather than promoting them to confirmed matches.
@@ -132,8 +143,8 @@ internal fun homeCells(events: List<EventTile>, favorites: Boolean, onlyLive: Bo
     val added = matchedLive.filter { it.key !in previouslyOnAir }
     val featuredLive = if (onlyLive) kept + added else (kept + added).take(2)
     val featuredKeys = featuredLive.mapTo(HashSet()) { it.key }
-    val upcoming = events.filter { it.state == GameState.PRE }.sortedBy { it.startMs }
-    val finished = events.filter { it.state == GameState.POST }.sortedByDescending { it.startMs }
+    val upcoming = modeEvents.filter { it.state == GameState.PRE }.sortedBy { it.startMs }
+    val finished = modeEvents.filter { it.state == GameState.POST }.sortedByDescending { it.startMs }
     // Guide cards describe what is scheduled on TV, not necessarily a live sporting event.
     section("Live and on air", featuredLive, featured = true, stable = true)
     if (favorites) {
@@ -147,7 +158,7 @@ internal fun homeCells(events: List<EventTile>, favorites: Boolean, onlyLive: Bo
     return result
 }
 
-private val sportFilters = listOf("" to "All", "shows" to "Sports shows and highlights", "soccer" to "Football", "hockey" to "Hockey", "basketball" to "Basketball",
+private val sportFilters = listOf("" to "All", "soccer" to "Football", "hockey" to "Hockey", "basketball" to "Basketball",
     "racing" to "Motorsport", "tennis" to "Tennis", "mma" to "Fighting", "football" to "American football",
     "baseball" to "Baseball", "cricket" to "Cricket", "rugby" to "Rugby", "rugby-league" to "Rugby league", "golf" to "Golf",
     "australian-football" to "Australian football", "field-hockey" to "Field hockey", "lacrosse" to "Lacrosse",
@@ -190,6 +201,9 @@ fun SportsScreen() {
     val day = selectedDay.coerceIn(-settings.sportsPastDays.coerceIn(1, 14), settings.sportsFutureDays.coerceIn(1, 14))
     var calendarOpen by remember { mutableStateOf(false) }
     var sport by rememberSaveable { mutableStateOf("") }
+    var showsMode by rememberSaveable { mutableStateOf(false) }
+    // A saved screen from the previous release could have the old "shows" sport filter.
+    LaunchedEffect(Unit) { if (sport == "shows") { showsMode = true; sport = "" } }
     var liveOnly by rememberSaveable { mutableStateOf(false) }
     var upcomingOnly by rememberSaveable { mutableStateOf(false) }
     var archiveOnly by rememberSaveable { mutableStateOf(false) }
@@ -226,20 +240,20 @@ fun SportsScreen() {
         if (!settings.sportsScores) { favoritesOnly = false; favoriteKey = null }
         else if (favoriteKey != null && favorites.none { it.key == favoriteKey }) favoriteKey = null
     }
-    val selectedTeam = favoriteKey?.let { k -> favorites.firstOrNull { it.key == k } }
+    val selectedTeam = if (showsMode) null else favoriteKey?.let { k -> favorites.firstOrNull { it.key == k } }
     val sportsLanguage = I18n.current
-    val filtered = remember(all, sportsLanguage, sport, liveOnly, upcomingOnly, availableOnly, hideFinished, favoritesOnly, selectedTeam, query, archiveOnly) {
+    val filtered = remember(all, sportsLanguage, showsMode, sport, liveOnly, upcomingOnly, availableOnly, hideFinished, favoritesOnly, selectedTeam, query, archiveOnly) {
         all.filter { event ->
             val g = event.board
             val followsTeam = selectedTeam == null || (g != null &&
                 listOfNotNull(g.game.home, g.game.away).any { SportsScores.followsSide(selectedTeam.team, g.game.league, it) })
-            (if (sport == "shows") event.guide?.isShow == true
-                else event.guide?.isShow != true && (sport.isEmpty() || (event.guideCompetition?.sport ?: event.sport) == sport)) &&
+            sportsModeMatches(event, showsMode) &&
+                (showsMode || sport.isEmpty() || (event.guideCompetition?.sport ?: event.sport) == sport) &&
                 (!liveOnly || event.state == GameState.LIVE) &&
                 (!upcomingOnly || event.state == GameState.PRE) &&
                 (!availableOnly || event.channels.isNotEmpty()) &&
-                (archiveOnly || !hideFinished || event.state != GameState.POST) &&
-                (!favoritesOnly || g?.followed?.isNotEmpty() == true) && followsTeam &&
+                (showsMode || archiveOnly || !hideFinished || event.state != GameState.POST) &&
+                (showsMode || !favoritesOnly || g?.followed?.isNotEmpty() == true) && followsTeam &&
                 (query.isBlank() || (event.name + " " + g?.league?.name.orEmpty() + " " +
                     eventCompetitionName(event, sportsLanguage).orEmpty() + " " +
                     event.displayTeams.joinToString(" ") { SportsDisplayNames.team(eventTeamLeague(event), it, language = sportsLanguage) + " " + it.name } + " " +
@@ -248,10 +262,10 @@ fun SportsScreen() {
     }
     // Reset the layout only for a different date, scope, or intentional filter change.
     // Commit the last successful composition without introducing a second recomposition.
-    val layoutHistory = remember(cardKey, anchorDate, day, archiveOnly, sport, liveOnly, upcomingOnly,
+    val layoutHistory = remember(cardKey, anchorDate, day, archiveOnly, showsMode, sport, liveOnly, upcomingOnly,
         availableOnly, hideFinished, favoritesOnly, favoriteKey, query) { arrayOf(emptyList<SportsCell>()) }
-    val cells = remember(filtered, favorites.isNotEmpty(), liveOnly, upcomingOnly, archiveOnly, layoutHistory) {
-        homeCells(filtered, favorites.isNotEmpty(), liveOnly, upcomingOnly, archiveOnly, layoutHistory[0])
+    val cells = remember(filtered, favorites.isNotEmpty(), liveOnly, upcomingOnly, archiveOnly, showsMode, layoutHistory) {
+        homeCells(filtered, !showsMode && favorites.isNotEmpty(), liveOnly, upcomingOnly, archiveOnly, layoutHistory[0], showsMode)
     }
     SideEffect { layoutHistory[0] = cells }
     val grid = rememberLazyGridState()
@@ -271,10 +285,20 @@ fun SportsScreen() {
     var restoring by remember { mutableStateOf(true) }
     var interacted by remember { mutableStateOf(false) }
     var focusedEvent by remember { mutableStateOf<String?>(null) }
-    val loading = guideLoading || (settings.sportsScores && page?.pending == true)
-    val detail = all.firstOrNull { it.key == detailKey }
+    val loading = guideLoading || (!showsMode && settings.sportsScores && page?.pending == true)
+    val detail = all.firstOrNull { it.key == detailKey && sportsModeMatches(it, showsMode) }
     var menuSelection by remember(pid, settings.activeProfileId) { mutableStateOf<String?>(null) }
-    val menu = all.firstOrNull { it.key == menuSelection }
+    val menu = all.firstOrNull { it.key == menuSelection && sportsModeMatches(it, showsMode) }
+    fun switchMode(next: Boolean) {
+        if (showsMode == next) return
+        showsMode = next
+        // Keep the selected day, Catch-up and common filters. Don't carry focus or search
+        // text into a different list, and don't reopen a match dialog from a show tab.
+        selectedKey = null; focusedEvent = null; detailKey = null; menuSelection = null
+        restoring = false; interacted = true
+        query = ""
+        if (cells.isNotEmpty()) scope.launch { grid.scrollToItem(0) }
+    }
     fun openDrawer() {
         if (!tv || !screenActive || drawerOpen || calendarOpen || menu != null) return
         interacted = true
@@ -353,9 +377,9 @@ fun SportsScreen() {
             toast = if (graph.scores.toggleFollow(game, side)) tf("Following %s", SportsDisplayNames.team(game.league, side)) else tf("No longer following %s", SportsDisplayNames.team(game.league, side))
         }
     }
-    LaunchedEffect(focusedEvent, detailKey, settings.sportsPreview, screenActive, menu, drawerOpen) {
+    LaunchedEffect(focusedEvent, detailKey, settings.sportsPreview, screenActive, menu, drawerOpen, showsMode) {
         if (!settings.sportsPreview || !screenActive || detailKey != null || menu != null || drawerOpen) return@LaunchedEffect
-        val event = all.firstOrNull { it.key == focusedEvent && it.state == GameState.LIVE } ?: return@LaunchedEffect
+        val event = all.firstOrNull { it.key == focusedEvent && it.state == GameState.LIVE && sportsModeMatches(it, showsMode) } ?: return@LaunchedEffect
         val c = event.channels.firstOrNull() ?: return@LaunchedEffect
         delay(1500)
         if (c.stableKey != current?.stableKey || c.playlistId != current?.playlistId) {
@@ -401,7 +425,7 @@ fun SportsScreen() {
                         onSearch = { showSearch = !showSearch; if (!showSearch) { query = ""; queryFocused = false } },
                         onSettings = { nav.push(Screen.Settings) },
                         onQueryFocus = { queryFocused = it },
-                        searchModifier = Modifier.menuEdge("search"))
+                        searchModifier = Modifier.menuEdge("search"), showsMode = showsMode, onMode = ::switchMode)
                 } else Column(Modifier.weight(1f)) {
                     Text(t("Sports"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold))
                 }
@@ -430,7 +454,7 @@ fun SportsScreen() {
                 }
             } else {
                 fun resetScroll() { if (cells.isNotEmpty()) scope.launch { grid.scrollToItem(0) } }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
+                if (!showsMode) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     sportFilters.forEach { (id, label) ->
                         HomeChip(t(label), sport == id, "sports_filter_${id.ifEmpty { "all" }}", sportIcon(id),
@@ -460,26 +484,26 @@ fun SportsScreen() {
                         archiveOnly = false; liveOnly = !liveOnly; if (liveOnly) upcomingOnly = false; resetScroll()
                     }
                     HomeChip(t("On your channels"), availableOnly, "sports_filter_available", Icons.Rounded.Tv) { availableOnly = !availableOnly; resetScroll() }
-                    if (settings.sportsScores) HomeChip(t("Favorites"), favoritesOnly || selectedTeam != null, "sports_filter_favorites", Icons.Rounded.Star) {
+                    if (!showsMode && settings.sportsScores) HomeChip(t("Favorites"), favoritesOnly || selectedTeam != null, "sports_filter_favorites", Icons.Rounded.Star) {
                         archiveOnly = false; favoritesOnly = !(favoritesOnly || selectedTeam != null); favoriteKey = null; resetScroll()
                     }
                     HomeChip(t("Starting soon"), upcomingOnly, "sports_filter_upcoming", Icons.Rounded.Schedule) {
                         archiveOnly = false; upcomingOnly = !upcomingOnly; if (upcomingOnly) liveOnly = false; resetScroll()
                     }
-                    HomeChip(t("Hide finished games"), hideFinished, "sports_filter_finished") { hideFinished = !hideFinished; resetScroll() }
+                    if (!showsMode) HomeChip(t("Hide finished games"), hideFinished, "sports_filter_finished") { hideFinished = !hideFinished; resetScroll() }
                 }
-                if (!settings.sportsScores) Text(t("For scores and every game of your leagues, turn on Settings → Sports."),
+                if (!showsMode && !settings.sportsScores) Text(t("For scores and every game of your leagues, turn on Settings → Sports."),
                     modifier = Modifier.testTag("sports_scores_hint"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
                 // Keep one status slot so the grid does not move up/down every refresh.
                 Box(Modifier.fillMaxWidth().heightIn(min = 20.dp)) {
                     when {
-                        boardProblem -> Text(t("Scores couldn't be updated. Showing the last ones."),
+                        !showsMode && boardProblem -> Text(t("Scores couldn't be updated. Showing the last ones."),
                             modifier = Modifier.testTag("sports_scores_error"), maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = TextStyle(color = Tokens.Danger, fontSize = Tokens.CaptionSize))
                         guideProblem -> SportsCaption(t("TV guide could not be loaded"))
                         loading && filtered.isEmpty() -> SportsCaption(t("Loading…"))
                         snapshot?.complete == false -> SportsCaption(t("Updating sports catalogue"))
-                        !loading && filtered.isEmpty() -> Text(t("No games match these filters."), modifier = Modifier.testTag("sports_day_empty"),
+                        !loading && filtered.isEmpty() -> Text(t(if (showsMode) "No shows match these filters." else "No games match these filters."), modifier = Modifier.testTag("sports_day_empty"),
                             maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
                     }
                 }
@@ -720,16 +744,18 @@ private fun Modifier.sportsAtmosphere(sport: String = ""): Modifier {
 }
 
 @Composable
-private fun SportsHomeHero(modifier: Modifier, search: Boolean, query: String, onQuery: (String) -> Unit, onSearch: () -> Unit, onSettings: () -> Unit, onQueryFocus: (Boolean) -> Unit, searchModifier: Modifier) {
+private fun SportsHomeHero(modifier: Modifier, search: Boolean, query: String, onQuery: (String) -> Unit, onSearch: () -> Unit, onSettings: () -> Unit, onQueryFocus: (Boolean) -> Unit, searchModifier: Modifier, showsMode: Boolean, onMode: (Boolean) -> Unit) {
     Column(modifier.sportsAtmosphere().padding(vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(t("Sports"), style = TextStyle(color = Tokens.Text, fontSize = 30.sp, fontWeight = FontWeight.Bold))
         Text(t("Live broadcasts, scores and favorite teams"), maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
-        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             HomeChip(t("Search"), search, "sports_search", Icons.Rounded.Search, modifier = searchModifier, click = onSearch)
             HomeChip(t("Settings"), false, "sports_settings", Icons.Rounded.Settings, click = onSettings)
+            HomeChip(t("Matches"), !showsMode, "sports_mode_matches", Icons.Rounded.Sports) { onMode(false) }
+            HomeChip(t("Sports shows and highlights"), showsMode, "sports_mode_shows", Icons.Rounded.LiveTv) { onMode(true) }
         }
-        if (search) TvTextField(t("Search games"), query, onQuery, Modifier.fillMaxWidth().onFocusChanged { onQueryFocus(it.hasFocus) },
+        if (search) TvTextField(t(if (showsMode) "Search shows" else "Search games"), query, onQuery, Modifier.fillMaxWidth().onFocusChanged { onQueryFocus(it.hasFocus) },
             tag = "sports_query", keyboardType = KeyboardType.Text, clearable = true)
     }
 }

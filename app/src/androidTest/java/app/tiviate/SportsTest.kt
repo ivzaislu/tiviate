@@ -123,6 +123,18 @@ class SportsTest {
     }
 
     @Test
+    fun showsModeIsSeparateFromSportFiltersAndCanReturnToMatches() {
+        openSports()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("sports_mode_matches") && rule.onAllNodesWithTagExists("sports_filter_all") }
+        rule.onNodeWithTag("sports_mode_shows").performSemanticsAction(SemanticsActions.RequestFocus)
+        rule.onNodeWithTag("sports_mode_shows").activate()
+        rule.waitUntil(5_000) { !rule.onAllNodesWithTagExists("sports_filter_all") && rule.onAllNodesWithTagExists("sports_filter_archive") }
+        assertTrue(!rule.onAllNodesWithTagExists("sports_favorite_teams"))
+        rule.onNodeWithTag("sports_mode_matches").activate()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("sports_filter_all") && rule.onAllNodesWithTagExists("sports_filter_soccer") }
+    }
+
+    @Test
     fun leftFromFirstFilterOpensMenuWithoutJumpingToSearch() {
         openSports()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("sports_filter_all") }
