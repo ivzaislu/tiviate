@@ -1,0 +1,3 @@
+# Sports display names
+
+The app's selected language (I18n.current), not the system locale or feed language, selects presentation labels. Curated Russian and English labels are independent of matching, provider IDs, cached cards, EPG titles, scores and favorites. Unknown names retain provider labels. League labels use league IDs; unknown leagues retain existing translation/fallback behavior. This is a bounded starter dictionary, not complete worldwide coverage. The offline matching dictionary is unchanged except for exposing its existing national-competition check. Search includes original and localized team and league names. No network calls.

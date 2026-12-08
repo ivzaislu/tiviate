@@ -170,7 +170,7 @@ internal object SportsMetadataAliases {
         "soccer/fifa.wworld.u17", "soccer/uefa.euro_u21", "soccer/uefa.euro_u21_qual", "soccer/uefa.euro.u19",
         "soccer/fifa.friendly_u21", "soccer/fifa.olympics", "soccer/fifa.w.olympics"
     )
-    private fun national(league: String) = league in international ||
+    fun isNationalCompetition(league: String) = league in international ||
         league.startsWith("soccer/fifa.worldq.") || league.startsWith("soccer/fifa.wworldq.")
 
     private fun key(value: String) = SportsArtwork.fold(value.replace("ł", "l").replace("Ł", "L"))
@@ -186,7 +186,7 @@ internal object SportsMetadataAliases {
 
     /** Only full, unambiguous directory names seed an expansion; do not infer a team from a short code. */
     fun teamNames(league: String, primary: String): List<String> {
-        val lookup = if (national(league)) countryIndex else clubIndex[league] ?: return emptyList()
+        val lookup = if (isNationalCompetition(league)) countryIndex else clubIndex[league] ?: return emptyList()
         val name = key(primary)
         val group = lookup[name]?.singleOrNull() ?: return emptyList()
         // Short directory codes alone are not sufficient identity evidence.

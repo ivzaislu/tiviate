@@ -1,0 +1,37 @@
+package app.tiviate.ui
+
+import app.tiviate.core.sports.Leagues
+import app.tiviate.core.sports.Side
+import org.junit.Assert.*
+import org.junit.Test
+
+class SportsDisplayNamesTest {
+    private fun side(name: String, short: String = name) = Side("id", name, short, emptyList(), null, false)
+
+    @Test fun languageChangesOnlyLabels() {
+        val s = side("Manchester City", "Man City")
+        assertEquals("Манчестер Сити", SportsDisplayNames.team("soccer/eng.1", s, language = "ru"))
+        assertEquals("Manchester City", SportsDisplayNames.team("soccer/eng.1", s, language = "de"))
+        assertEquals("id", s.id)
+        assertEquals("Manchester City", s.name)
+        assertEquals("Man City", s.short)
+        assertEquals("Ak Bars", SportsDisplayNames.team("hockey/khl", side("Ак Барс"), language = "en"))
+        assertEquals("Трактор", SportsDisplayNames.team("hockey/khl", side("Traktor"), language = "ru"))
+        assertEquals("Tractor", SportsDisplayNames.team("soccer/afc.champions", side("Трактор"), language = "en"))
+    }
+
+    @Test fun countriesAndFallbackAreScoped() {
+        assertEquals("Германия", SportsDisplayNames.team("soccer/fifa.world", side("Deutschland"), language = "ru"))
+        assertEquals("Germany", SportsDisplayNames.team("soccer/fifa.world", side("Германия"), language = "en"))
+        assertEquals("Germany U21", SportsDisplayNames.team("soccer/fifa.world", side("Germany U21"), language = "ru"))
+        assertEquals("Germany", SportsDisplayNames.team("hockey/nhl", side("Germany"), language = "ru"))
+        assertEquals("Unknown club", SportsDisplayNames.team("soccer/eng.1", side("Unknown club"), language = "ru"))
+        assertEquals("Динамо", SportsDisplayNames.team("hockey/khl", side("Динамо"), language = "en"))
+    }
+
+    @Test fun competitionNamesAreKeyedByLeagueId() {
+        val league = Leagues.byId("soccer/uefa.champions")!!
+        assertEquals("Лига чемпионов УЕФА", SportsDisplayNames.league(league, "ru"))
+        assertEquals("UEFA Champions League", SportsDisplayNames.league(league, "en"))
+    }
+}

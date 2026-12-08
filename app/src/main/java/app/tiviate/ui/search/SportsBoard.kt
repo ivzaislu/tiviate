@@ -38,6 +38,7 @@ import app.tiviate.data.SportsDay
 import app.tiviate.ui.components.FocusSurface
 import app.tiviate.ui.components.formatTime
 import app.tiviate.ui.guide.dayLabel
+import app.tiviate.ui.SportsDisplayNames
 import app.tiviate.ui.t
 import app.tiviate.ui.tf
 import app.tiviate.ui.theme.Tokens
@@ -75,7 +76,7 @@ internal fun SportsBoardRows(
     board?.leagues?.forEachIndexed { i, (league, games) ->
         // A row keeps its cards, and the focus, when its league goes live and moves up.
         key(league.id) {
-            Section(t(league.name)) { GameRow(games, "sports_game", mine = false, first.takeIf { i == 0 && board.mine.isEmpty() }, onOk, onHold, onCardFocused, hidden, onGameFocused) }
+            Section(SportsDisplayNames.league(league)) { GameRow(games, "sports_game", mine = false, first.takeIf { i == 0 && board.mine.isEmpty() }, onOk, onHold, onCardFocused, hidden, onGameFocused) }
         }
     }
 }
@@ -93,8 +94,8 @@ internal fun gameName(g: BoardGame): String {
     val away = g.game.away
     return when {
         g.league.event || home == null || away == null -> eventName(g.game)
-        g.league.homeFirst -> tf("%s v %s", home.name, away.name)
-        else -> tf("%s at %s", away.name, home.name)
+        g.league.homeFirst -> tf("%s v %s", SportsDisplayNames.team(g.league.id, home), SportsDisplayNames.team(g.league.id, away))
+        else -> tf("%s at %s", SportsDisplayNames.team(g.league.id, away), SportsDisplayNames.team(g.league.id, home))
     }
 }
 
@@ -166,12 +167,12 @@ private fun GameCard(g: BoardGame, mine: Boolean, hideScore: Boolean, modifier: 
     FocusSurface(onClick = onOk, onLongClick = onHold, modifier = modifier.width(300.dp)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                listOfNotNull(t(g.league.name), status).joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                listOfNotNull(SportsDisplayNames.league(g.league), status).joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = TextStyle(color = if (game.state == GameState.LIVE) Tokens.Live else Tokens.Cyan, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold),
             )
             val sides = sides(g)
             if (sides.size == 2) {
-                sides.forEach { SideLine(it, withScore = game.state != GameState.PRE && !hideScore) }
+                sides.forEach { SideLine(it, g.league.id, withScore = game.state != GameState.PRE && !hideScore) }
             } else {
                 Text(eventName(game), maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.Medium))
             }
@@ -184,10 +185,10 @@ private fun GameCard(g: BoardGame, mine: Boolean, hideScore: Boolean, modifier: 
 }
 
 @Composable
-private fun SideLine(side: Side, withScore: Boolean) {
+private fun SideLine(side: Side, league: String, withScore: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            side.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            SportsDisplayNames.team(league, side), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = if (side.winner && withScore) FontWeight.Bold else FontWeight.Medium),
         )
         if (withScore) side.score?.let { Text(it, maxLines = 1, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold)) }

@@ -1331,7 +1331,7 @@ private fun SportsSection() {
                     val p = page.coerceIn(0, pages - 1)
                     if (pages > 1) ValueRow(t("League list page"), "${p + 1} / $pages", "setting_leagues_page") { page = (p + 1) % pages }
                     sorted.drop(p * 40).take(40).forEach { l ->
-                        ToggleRow(t(l.name), l.id in picked, {
+                        ToggleRow(app.tiviate.ui.SportsDisplayNames.league(l), l.id in picked, {
                             update { s -> app.tiviate.data.SportsScores.leagues(s, country).let { now ->
                                 s.copy(sportsAllLeagues = false, sportsLeagues = if (l.id in now) now - l.id else now + l.id)
                             } }
@@ -1342,8 +1342,8 @@ private fun SportsSection() {
             Heading(t("Teams you follow"))
             if (shownTeams.isEmpty()) Caption(t("None yet: in Sports, hold OK on a game to follow a team."))
             shownTeams.forEach { team ->
-                val league = app.tiviate.core.sports.Leagues.byId(team.league)?.name?.let(::t) ?: team.league
-                ToggleRow("${team.name} · $league", team in follows, {
+                val league = app.tiviate.core.sports.Leagues.byId(team.league)?.let { app.tiviate.ui.SportsDisplayNames.league(it) } ?: team.league
+                ToggleRow("${app.tiviate.ui.SportsDisplayNames.team(team.league, app.tiviate.core.sports.Side(team.teamId, team.name, team.name, emptyList(), null, false))} · $league", team in follows, {
                     update { s -> s.copy(sportsTeams = if (team.stored in s.sportsTeams) s.sportsTeams - team.stored else s.sportsTeams + team.stored) }
                 }, tag = "setting_team_${team.league}:${team.teamId}")
             }
