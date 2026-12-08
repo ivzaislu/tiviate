@@ -42,7 +42,7 @@ internal object SportsArtwork {
                 !(leagueId.startsWith("hockey/") && it in ambiguousHockeyNames) }.toSet()
     }
 
-    private val extraHints = mapOf(
+    private val originalHints = mapOf(
         Leagues.KHL to listOf("кхл", "khl"),
         Leagues.RPL to listOf("рпл", "мир рпл", "российская премьер лига"),
         "soccer/uefa.europa.conf" to listOf("liga konferencji uefa", "liga konferencji", "ligi konferencji uefa", "лига конференций", "uefa conference league"),
@@ -79,6 +79,9 @@ internal object SportsArtwork {
         "soccer/fifa.wworldq.uefa" to listOf("pilka nozna kobiet eliminacje mistrzostw swiata"),
         "soccer/uefa.wchampions" to listOf("женская лига чемпионов", "women s champions league"),
     )
+    private val extraHints = (originalHints.keys + SportsMetadataAliases.competitions.keys).associateWith { id ->
+        (originalHints[id].orEmpty() + SportsMetadataAliases.competitions[id].orEmpty()).distinct()
+    }
     @Volatile private var hintSource: List<app.tiviate.core.sports.League>? = null
     @Volatile private var hintsCache = emptyList<Pair<String, String>>()
     @Synchronized private fun hints(): List<Pair<String, String>> {
@@ -254,7 +257,7 @@ internal object SportsArtwork {
         val league = Leagues.byId(leagueId) ?: return { diagnostic?.invoke("NO_LEAGUE"); null }
         val names = HashMap<String, MutableList<Side>>()
         for (team in teams) {
-            for (name in GameMatcher.artworkNames(team, league).flatMap {
+            for (name in (GameMatcher.artworkNames(team, league) + SportsMetadataAliases.teamNames(leagueId, team.name)).flatMap {
                 val value = if (leagueId == "soccer/tur.1") turkishCompany.replaceFirst(it, "")
                     else if (leagueId == Leagues.VTB) vtbCity.replaceFirst(it, "") else it
                 listOf(fold(value), bare(value))
