@@ -452,6 +452,9 @@ internal object SportsDisplayNames {
     fun team(league: String, side: Side, short: Boolean = false, language: String = I18n.current): String {
         val entry = lookup(league, side.name)
         if (entry != null) return if (language == "ru") entry.ru else entry.en
+        GeneratedEspnTeamNames.find(league, side.id)?.let { names ->
+            return if (language == "ru") names.ru else names.en
+        }
         // Unknown names stay exactly as supplied, except for an existing short display label.
         return if (short) side.short.ifBlank { side.name } else side.name
     }

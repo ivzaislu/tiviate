@@ -31,6 +31,15 @@ class SportsDisplayNamesTest {
         assertEquals("Динамо", SportsDisplayNames.team("hockey/khl", side("Динамо"), language = "en"))
     }
 
+    @Test fun generatedNamesUseOnlyTheEspnFootballNamespace() {
+        val braga = side("SC Braga").copy(id = "2994")
+        assertEquals("Брага", SportsDisplayNames.team("soccer/por.1", braga, language = "ru"))
+        assertEquals("Braga", SportsDisplayNames.team("soccer/por.1", braga, language = "de"))
+        assertEquals("SC Braga", SportsDisplayNames.team("hockey/nhl", braga, language = "ru"))
+        assertEquals("SC Braga", SportsDisplayNames.team("soccer/por.1", braga.copy(id = "matchtv:2994"), language = "ru"))
+        assertEquals("SC Braga", SportsDisplayNames.team("soccer/matchtv.pol.1", braga, language = "ru"))
+    }
+
     @Test fun competitionNamesAreKeyedByLeagueId() {
         val league = Leagues.byId("soccer/uefa.champions")!!
         assertEquals("Лига чемпионов УЕФА", SportsDisplayNames.league(league, "ru"))

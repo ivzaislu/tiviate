@@ -1,0 +1,32 @@
+name: Sports metadata dictionary
+on:
+  push:
+    branches: [feature/sports-expansion]
+    paths:
+      - 'tools/sports-metadata/**'
+      - '.github/workflows/sports-metadata.yml'
+      - 'app/src/main/java/app/tiviate/ui/GeneratedEspnTeamNames.kt'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tools/sports-metadata -p 'test_*.py'
+      - run: python3 tools/sports-metadata/build_espn_names.py --check
+  candidate:
+    needs: seed
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 tools/sports-metadata/build_espn_names.py --fetch --output candidate/GeneratedEspnTeamNames.kt --snapshot candidate/espn-names.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sports-metadata-candidate
+          path: candidate/
+          retention-days: 14
