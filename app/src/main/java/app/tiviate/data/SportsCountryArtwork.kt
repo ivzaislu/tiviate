@@ -61,7 +61,7 @@ internal class SportsCountryArtwork(private val directory: Map<String, LeagueArt
             if (domestic.matchEntire(league)?.groupValues?.get(1) != country) continue
             for (side in art.teams) {
                 val id = side.id ?: continue
-                for (name in SportsArtwork.aliasKeys(side, league)) {
+                for (name in SportsArtwork.aliasKeys(side, league) + SportsRuntimeMetadata.aliases(league, side).map(SportsArtwork::fold)) {
                     if (name.length < 3 || name in generic) continue
                     // Keep all competing provider identities, including entries without a crest.
                     // Multiple observations of the same provider ID are not separate clubs.

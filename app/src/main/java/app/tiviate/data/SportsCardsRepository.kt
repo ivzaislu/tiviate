@@ -48,6 +48,7 @@ internal class SportsCardsRepository(
     fun start(scope: CoroutineScope) {
         if (job?.isActive == true) return
         job = scope.launch(Dispatchers.IO) {
+            SportsRuntimeMetadata.load(context)
             val keys = settings.settings.map { SportsCardKey.of(it) }.distinctUntilChanged()
             // Invalidate immediately on channel/group/profile changes; all restored sources are checked again.
             val changes = db.invalidationTracker.createFlow("channel", "group_pref", "kids_group", "playlist")

@@ -122,7 +122,7 @@ internal object SportsArtwork {
     private val vtbCity = Regex("(?iu)\\s*\\((?:саратов|санкт-петербург)\\)\\s*$")
     private val dateSuffix = Regex("(?iu)\\s+\\(?\\d{1,2}\\.\\d{1,2}(?:\\.\\d{2,4})?\\)?(?:\\s*,\\s*\\d+\\s*min\\.?)?\\s*$")
     private val metadataSuffix = Regex("(?iu)^(?:\\(?\\d{1,3}[.]?\\s*(?:spieltag|тур|round|runde|matchday)\\b|\\d+\\s*min\\b|etapa\\s+\\d+|\\d{4}/\\d{2,4}).*")
-    private data class MatcherKey(val league: String, val teams: List<Side>)
+    private data class MatcherKey(val league: String, val teams: List<Side>, val metadataGeneration: Int)
     private val matcherCache = LinkedHashMap<MatcherKey, (String) -> GuideArtwork?>(24, .75f, true)
     private val matcherLock = Any()
     private val replayWords = Regex("(?iu)(?:^|[^\\p{L}])(повтор|повторная трансляция|replay|rerun|wiederholung|powtórka|powtorka)(?:$|[^\\p{L}])")
@@ -237,7 +237,7 @@ internal object SportsArtwork {
         guideMatcher(leagueId, teams)(title)
 
     fun guideMatcher(leagueId: String, teams: List<Side>): (String) -> GuideArtwork? {
-        val key = MatcherKey(leagueId, teams)
+        val key = MatcherKey(leagueId, teams, SportsRuntimeMetadata.generation)
         synchronized(matcherLock) { matcherCache[key]?.let { return it } }
         val matcher = compileMatcher(leagueId, teams)
         synchronized(matcherLock) {
@@ -270,7 +270,8 @@ internal object SportsArtwork {
         val league = Leagues.byId(leagueId) ?: return { diagnostic?.invoke("NO_LEAGUE"); null }
         val names = HashMap<String, MutableList<Side>>()
         for (team in teams) {
-            for (name in (GameMatcher.artworkNames(team, league) + SportsMetadataAliases.teamNames(leagueId, team.name)).flatMap {
+            for (name in (GameMatcher.artworkNames(team, league) + SportsMetadataAliases.teamNames(leagueId, team.name) +
+                SportsRuntimeMetadata.aliases(leagueId, team)).flatMap {
                 val value = if (leagueId == "soccer/tur.1") turkishCompany.replaceFirst(it, "")
                     else if (leagueId == Leagues.VTB) vtbCity.replaceFirst(it, "") else it
                 listOf(fold(value), bare(value))

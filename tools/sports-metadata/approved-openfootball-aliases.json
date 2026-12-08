@@ -1,0 +1,72 @@
+{
+  "revision": "ae3800227c449447b3a337fc0aac79a8f02f4c8b",
+  "clubs": [
+    [
+      "89",
+      "esp",
+      "europe/spain/es.clubs.txt",
+      173,
+      [
+        "Real Sociedad San Sebastián",
+        "Real Sociedad de Fútbol",
+        "R. Sociedad"
+      ]
+    ],
+    [
+      "105",
+      "ita",
+      "europe/italy/it.clubs.txt",
+      54,
+      [
+        "Atalanta Bergamo",
+        "Atalanta BC",
+        "Atalanta Bergamasca Calcio"
+      ]
+    ],
+    [
+      "360",
+      "eng",
+      "europe/england/eng.clubs.txt",
+      124,
+      [
+        "Manchester United FC",
+        "Manchester Utd.",
+        "Man. United",
+        "Manchester United Football Club"
+      ]
+    ],
+    [
+      "440",
+      "ukr",
+      "europe/ukraine/ua.clubs.txt",
+      5,
+      [
+        "FC Dynamo Kyiv",
+        "Dynamo Kiev",
+        "Dinamo Kiev",
+        "Dynamo Kiew",
+        "FC Dynamo Kiew"
+      ]
+    ],
+    [
+      "2994",
+      "por",
+      "europe/portugal/pt.clubs.txt",
+      119,
+      [
+        "SC Braga",
+        "Sporting Braga",
+        "Sporting Clube de Braga"
+      ]
+    ],
+    [
+      "8180",
+      "pol",
+      "europe/poland/pl.clubs.txt",
+      20,
+      [
+        "Górnik Zabrze Sportowa Spółka Akcyjna"
+      ]
+    ]
+  ]
+}

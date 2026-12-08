@@ -150,6 +150,7 @@ internal object SportsReport {
         return buildString {
             appendLine("Tiviate sports matching diagnostics v1")
             appendLine("App version: " + app.tiviate.BuildConfig.VERSION_NAME)
+            appendLine("Sports metadata: " + SportsRuntimeMetadata.status)
             appendLine("Build commit: " + app.tiviate.BuildConfig.GIT_REVISION)
             appendLine("Build type: " + app.tiviate.BuildConfig.BUILD_TYPE + "; tracked working tree: " + app.tiviate.BuildConfig.GIT_TRACKED_STATE)
             appendLine("Created: ${format.format(Date(now))}")

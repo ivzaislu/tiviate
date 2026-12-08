@@ -38,6 +38,7 @@ jobs:
       - name: Sports regression tests
         if: github.ref_name == 'feature/sports-expansion'
         run: |
+          python3 tools/sports-metadata/build_runtime.py --check
           bash gradlew :core:test --tests 'app.tiviate.core.sports.*' --tests 'app.tiviate.core.match.*' --no-daemon --stacktrace
-          bash gradlew :app:testDebugUnitTest --tests 'app.tiviate.data.SportsScoresTest' --tests 'app.tiviate.data.KhlScoresTest' --tests 'app.tiviate.data.NhlScoresTest' --tests 'app.tiviate.data.ChampionatScoresTest' --tests 'app.tiviate.data.SportsArtworkTest' --tests 'app.tiviate.data.SportsMetadataAliasesTest' --tests 'app.tiviate.ui.SportsDisplayNamesTest' --tests 'app.tiviate.data.SportsCardStoreTest' --tests 'app.tiviate.data.SportsReportTest' --tests 'app.tiviate.data.MatchTvScoresTest' --tests 'app.tiviate.data.EspnDiscoveryTest' --tests 'app.tiviate.data.ChannelRepositoryTest' --no-daemon --stacktrace
+          bash gradlew :app:testDebugUnitTest --tests 'app.tiviate.data.SportsScoresTest' --tests 'app.tiviate.data.KhlScoresTest' --tests 'app.tiviate.data.NhlScoresTest' --tests 'app.tiviate.data.ChampionatScoresTest' --tests 'app.tiviate.data.SportsArtworkTest' --tests 'app.tiviate.data.SportsMetadataAliasesTest' --tests 'app.tiviate.data.SportsRuntimeMetadataTest' --tests 'app.tiviate.ui.SportsDisplayNamesTest' --tests 'app.tiviate.data.SportsCardStoreTest' --tests 'app.tiviate.data.SportsReportTest' --tests 'app.tiviate.data.MatchTvScoresTest' --tests 'app.tiviate.data.EspnDiscoveryTest' --tests 'app.tiviate.data.ChannelRepositoryTest' --no-daemon --stacktrace
           bash gradlew :app:compileDebugAndroidTestKotlin :app:assemblePerformance --no-daemon --stacktrace
