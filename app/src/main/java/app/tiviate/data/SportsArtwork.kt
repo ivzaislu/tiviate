@@ -48,8 +48,9 @@ internal object SportsArtwork {
         "soccer/uefa.europa.conf" to listOf("liga konferencji uefa", "liga konferencji", "ligi konferencji uefa", "лига конференций", "uefa conference league"),
         "soccer/uefa.champions" to listOf("liga mistrzow", "лига чемпионов", "uefa champions league"),
         "soccer/uefa.europa" to listOf("liga europy", "ligi europy uefa", "лига европы", "uefa europa league"),
-        "soccer/caf.champions" to listOf("caf champions league", "африканская лига чемпионов"),
-        "soccer/afc.champions" to listOf("afc champions league elite", "afc champions league", "азиатская лига чемпионов", "афк лига чемпионов элита", "афк лига чемпионов"),
+        "soccer/caf.champions" to listOf("caf champions league", "африканская лига чемпионов", "лига чемпионов caf", "лига чемпионов каф"),
+        "soccer/afc.champions" to listOf("afc champions league elite", "afc champions league", "азиатская лига чемпионов", "афк лига чемпионов элита", "афк лига чемпионов",
+            "лига чемпионов afc", "лига чемпионов афк", "afc лига чемпионов"),
         "soccer/ger.1" to listOf("бундеслига", "чемпионат германии", "german bundesliga", "bundesliga"),
         "soccer/fra.1" to listOf("чемпионат франции", "французская лига 1", "french ligue 1", "футбол лига 1"),
         "soccer/fifa.world.u17" to listOf("fifa men s u17 world cup", "fifa u17 world cup", "fifa u 17 world cup"),
@@ -91,7 +92,7 @@ internal object SportsArtwork {
         return hintsCache
     }
     // Generic listings may still be real broadcasts. Keep them playable and avoid guessing teams.
-    private val genericTeamListing = Regex("(?iu)^(?:nfl football|nba basketball|basketbols[.:]? nba|hokejs[.:]? nhl|futbols[.:]? la liga|live match serie a)(?:\\s*┊\\s*\\d+)?\\s*$")
+    private val genericTeamListing = Regex("(?iu)^(?:nfl football|nfl live|nfl network|nba basketball|nba playback|basketbols[.:]? nba|hokejs[.:]? nhl|futbols[.:]? la liga|live match serie a|(?:uefa )?champions league(?: live| classics| 20[0-9]{2})?)(?:\\s*┊\\s*\\d+)?\\s*$")
     fun genericListing(title: String): Boolean =
         genericTeamListing.matches(title.trimStart { it.isWhitespace() || it in "⋗›»>" }.trim())
 
@@ -99,7 +100,7 @@ internal object SportsArtwork {
     private val prefixBoundary = Regex("[.:,;]\\s+|\\s*\\(\\s*|\\s+[-–—]\\s+")
     private val suffixBoundary = Regex("[.,;:]\\s+|\\s+\\(|\\s+[-–—]\\s+")
     // Country annotations are not club names. Keep other parentheses (cities, age groups).
-    private val countrySuffix = Regex("(?iu)\\s*\\((?:турция|англия|германия|испания|италия|франция|португалия|шотландия|бельгия|нидерланды|польша|австрия|turkey|england|germany|spain|italy|france|portugal|scotland|belgium|netherlands|poland|austria|иран|узбекистан|саудовская аравия|катар|азербайджан|бразилия|аргентина|iran|uzbekistan|saudi arabia|qatar|azerbaijan|brazil|argentina|ksa|uae|qat|uzb|irn|оаэ|греция|норвегия|greece|norway)\\)\\s*$")
+    private val countrySuffix = Regex("(?iu)\\s*\\((?:турция|англия|германия|испания|италия|франция|португалия|шотландия|бельгия|нидерланды|польша|австрия|turkey|england|germany|spain|italy|france|portugal|scotland|belgium|netherlands|poland|austria|иран|узбекистан|саудовская аравия|катар|азербайджан|бразилия|аргентина|iran|uzbekistan|saudi arabia|qatar|azerbaijan|brazil|argentina|ksa|uae|qat|uzb|irn|кса|оаэ|греция|норвегия|greece|norway)\\)\\s*$")
     private val roundSuffix = Regex("(?iu)\\s+(?:etapa|spieltag|matchday|round|runde|тур)\\s*\\d{1,3}\\s*[.)]?$")
     // "Яркий матч" is an editorial prefix for a full replay, not part of a club name.
     private val presentationPrefix = Regex("(?iu)^(?:яркий матч|лучший матч|классический матч|матч дня|classic match|match of the day)\\.\\s+")

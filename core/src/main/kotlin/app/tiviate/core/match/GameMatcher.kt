@@ -237,6 +237,19 @@ object GameMatcher {
         listOf("Toronto Raptors", "Торонто Рэпторс", "Торонто Репторс"),
         listOf("Utah Jazz", "Юта Джаз"), listOf("Washington Wizards", "Вашингтон Уизардс"),
     )
+    // Only the Asian competitions: similarly named clubs in other confederations
+    // are not interchangeable. Do not equate bare Al Ahli or Al Hilal globally.
+    private val AFC_ALIASES = aliasGroups(
+        listOf("Pakhtakor", "Pakhtakor Tashkent", "Пахтакор"),
+        listOf("Tractor", "Tractor FC", "Tractor Sazi", "Трактор"),
+        listOf("Al Wasl", "Al-Wasl", "Аль Васл", "Аль-Васл"),
+        listOf("Al Shamal", "Al-Shamal", "Аль-Шамаль"),
+        listOf("Al Qadsiah", "Al-Qadsiah", "Аль-Кадисия", "Аль-Кадисия Эль-Хубар"),
+        listOf("Shabab Al Ahli", "Shabab Al-Ahli Dubai", "Шабаб Аль-Ахли"),
+        listOf("Al Ain", "Al-Ain", "Аль Айн", "Аль-Айн"),
+        listOf("Esteghlal", "Esteghlal Tehran", "Эстеглал"),
+        listOf("Al Gharafa", "Al-Gharafa", "Аль-Гарафа", "Аль-Графа"),
+    )
     private val NBL_ALIASES = aliasGroups(
         listOf("Sydney Kings", "Сидней Кингз", "Сидней Кингс"),
         listOf("Perth Wildcats", "Перт Уайлдкэтс", "Перт Уайлдкатс"),
@@ -305,6 +318,11 @@ object GameMatcher {
         listOf("МХК Динамо СПб", "МХК Динамо Санкт-Петербург", "МХК Динамо (Санкт-Петербург)", "МХК Динамо (СПб)", "MHK Dynamo St Petersburg", "MHC Dynamo St Petersburg"),
         listOf("Стальные Лисы", "Stalnye Lisy", "Steel Foxes"),
     )
+    private val nonEuropeanChampions = words(
+        "afc champions league", "лига чемпионов afc", "лига чемпионов афк",
+        "афк лига чемпионов", "afc лига чемпионов", "азиатская лига чемпионов",
+        "caf champions league", "лига чемпионов caf", "лига чемпионов каф", "африканская лига чемпионов",
+    )
     private val hockeyCompetitions = mapOf(
         Leagues.KHL to words("кхл", "khl"),
         Leagues.MHL to words("мхл", "mhl"),
@@ -359,6 +377,9 @@ object GameMatcher {
         if (REPLAY.foundIn(text) && !LIVE.foundIn(text)) return true
         if (game.league.startsWith("hockey/") && SportsDetector.isBandy(text)) return true
         if (league != null && words(league.notWords).foundIn(text)) return true
+        // Explicit continental identifiers must never bind a programme to the
+        // similarly named UEFA competition, even if a club name happens to match.
+        if (game.league == "soccer/uefa.champions" && nonEuropeanChampions.foundIn(text)) return true
         if (game.league in hockeyCompetitions) {
             val explicit = hockeyCompetitions.filterValues { it.foundIn(text) }.keys
             if (explicit.isNotEmpty() && game.league !in explicit) return true
@@ -399,6 +420,7 @@ object GameMatcher {
             Leagues.MHL -> MHL_ALIASES
             "basketball/nba" -> NBA_ALIASES
             "basketball/nbl" -> NBL_ALIASES
+            "soccer/afc.champions", "soccer/afc.champions_qual" -> AFC_ALIASES
             "hockey/nhl" -> NHL_ALIASES
             else -> if (league?.id?.startsWith("soccer/") == true) SOCCER_RUSSIAN else emptyMap()
         }

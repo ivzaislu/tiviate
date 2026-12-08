@@ -209,6 +209,28 @@ class SportsArtworkTest {
         assertEquals("soccer/ger.2", SportsArtwork.league("Бундеслига 2: Санкт-Паули – Хайденхайм", null))
     }
 
+    @Test fun reportFourthRoundKeepsContinentalCompetitionsDistinct() {
+        val title = "⋗ Футбол. Лига чемпионов AFC – Элита. Пахтакор (Узбекистан) – Трактор (Иран)"
+        val league = "soccer/afc.champions"
+        assertEquals(league, SportsArtwork.league(title, null))
+        assertEquals(league, SportsArtwork.league("Футбол. Лига чемпионов АФК. Аль Васл (ОАЭ) – Аль Шамаль (Катар)", null))
+        assertEquals("soccer/caf.champions", SportsArtwork.league("Футбол. Лига чемпионов CAF. MC Alger – Zamalek", null))
+        assertEquals("soccer/uefa.champions", SportsArtwork.league("Футбол. Лига чемпионов. Реал – ПСВ", null))
+        fun team(id: String, name: String) = Side(id, name, name, emptyList(), null, false, "https://example.test/$id.png")
+        val art = SportsArtwork.guide(title, league, listOf(team("a", "Pakhtakor Tashkent"), team("b", "Tractor FC")))
+        assertEquals("a", art?.first?.id)
+        assertEquals("b", art?.second?.id)
+        val other = SportsArtwork.guide("Футбол. АФК Лига Чемпионов Элита. Аль Васл (ОАЭ) – Аль Шамаль (КСА)",
+            league, listOf(team("a", "Al Wasl"), team("b", "Al Shamal")))
+        assertEquals("a", other?.first?.id)
+        assertEquals("b", other?.second?.id)
+        assertTrue(SportsArtwork.genericListing("⋗ UEFA Champions League 2026 ┊ 102"))
+        assertTrue(SportsArtwork.genericListing("NFL Live"))
+        assertFalse(SportsArtwork.genericListing("Champions League: Real Madrid – PSV"))
+        assertFalse(app.tiviate.core.match.SportsDetector.isNonMatchProgramme("UEFA Champions League Classics"))
+        assertTrue(app.tiviate.core.match.SportsDetector.isNonMatchProgramme("Микрофон на судьях МХЛ"))
+    }
+
     @Test fun vhlDatedRepeatsUseCrestsWithoutMatchingBandy() {
         fun team(id: String, name: String) = Side(id, name, name, emptyList(), null, false, "https://example.test/$id.png")
         val games = listOf(
