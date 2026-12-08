@@ -1,0 +1,27 @@
+name: Alternative sports crest review
+on:
+  push:
+    branches: [feature/sports-expansion]
+    paths:
+      - 'tools/sports-metadata/audit_sportsdb_crests.py'
+      - 'tools/sports-metadata/test_audit_sportsdb_crests.py'
+      - '.github/workflows/sports-alternative-crests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tools/sports-metadata -p 'test_audit_sportsdb_crests.py'
+      - run: python3 tools/sports-metadata/audit_sportsdb_crests.py --output audit/sportsdb-crests.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sportsdb-crest-review
+          path: audit/
+          retention-days: 14
