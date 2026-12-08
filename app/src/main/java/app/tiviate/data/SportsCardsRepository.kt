@@ -30,6 +30,11 @@ internal class SportsCardsRepository(
     private var job: Job? = null
     private var loader: Job? = null
     private val prefetched = LinkedHashSet<String>()
+    // Public metadata only; carry it across successive partial snapshots of the same scope.
+    private class Metadata(val key: SportsCardKey, val stamp: String) {
+        var directory = emptyMap<String, LeagueArtwork>()
+        var history = emptyMap<String, List<Game>>()
+    }
 
     fun selectDay(offset: Int) { selected.value = offset.coerceIn(-14, 14) }
     private fun date() = SportsCalendar.date(System.currentTimeMillis())
@@ -47,13 +52,17 @@ internal class SportsCardsRepository(
             // Invalidate immediately on channel/group/profile changes; all restored sources are checked again.
             val changes = db.invalidationTracker.createFlow("channel", "group_pref", "kids_group", "playlist")
                 .onEach { mutable.value = null }
+            var metadata: Metadata? = null
             combine(keys, catalog.state, changes) { key, snap, _ -> key to snap }.collectLatest { (key, snap) ->
                 if (snap == null || key.playlist != snap.playlistId || key.profile != snap.profileId) {
                     mutable.value = null
+                    metadata = null
                     return@collectLatest
                 }
+                val cache = metadata?.takeIf { it.key == key && it.stamp == snap.stamp }
+                    ?: Metadata(key, snap.stamp).also { metadata = it }
                 while (currentCoroutineContext().isActive) {
-                    try { produce(key, snap); break }
+                    try { produce(key, snap, cache); break }
                     catch (e: CancellationException) { throw e }
                     catch (e: Exception) { SportsDiagnostics.failure("cards", "produce", e); delay(5_000) }
                 }
@@ -179,7 +188,7 @@ internal class SportsCardsRepository(
         return data.copy(events = data.events + retained)
     }
 
-    private suspend fun produce(key: SportsCardKey, snapshot: SportsCatalogSnapshot) {
+    private suspend fun produce(key: SportsCardKey, snapshot: SportsCatalogSnapshot, metadata: Metadata) {
         val pid = snapshot.playlistId
         if (db.playlists().get(pid)?.enabled != true) { mutable.value = null; return }
         var builder = SportsCardBuilder()
@@ -209,8 +218,8 @@ internal class SportsCardsRepository(
         // Every second pass is today; all other dates rotate fairly. No navigation-triggered HTTP burst.
         val dayOrder = offsets.filter { it != 0 }.flatMap { listOf(0, it) }
         var turn = 0
-        var directory = emptyMap<String, LeagueArtwork>()
-        var history = emptyMap<String, List<Game>>()
+        var directory = metadata.directory
+        var history = metadata.history
         var initial = true
         var pendingToday = false
         var lastEarlyDirectoryAt = 0L
@@ -248,6 +257,7 @@ internal class SportsCardsRepository(
             val result = scores.teamArtwork(ids, cachedOnly = !fetch, open = catalog.screenOpen,
                 directoryOnly = true, maxDirectoryRequests = requested)
             directory = (directory + result).entries.toList().takeLast(96).associate { it.toPair() }
+            metadata.directory = directory
             val decorated = withContext(Dispatchers.Default) {
                 builder.decorate(s, "0", page, directory, history)
             }
@@ -285,7 +295,7 @@ internal class SportsCardsRepository(
                         scores.earlyChampionatBoard(pid, offset, catalog.screenOpen) else null
                     val data = withContext(Dispatchers.Default) {
                         builder.build(s, offset, false, dayGuide(now, scope, offset, s), board,
-                            emptyMap(), emptyMap(), s.sportsScores, false)
+                            directory, history, s.sportsScores, false)
                     }
                     val saved = previous?.pages?.get(page) ?: if (snapshot.complete && key.scores)
                         read(scope, page, publicFallback = true) else null
@@ -295,7 +305,7 @@ internal class SportsCardsRepository(
                 if (SportsCalendar.ARCHIVE !in initialized) {
                     val data = withContext(Dispatchers.Default) {
                         builder.build(s, 0, true, snapshot.at(now, s.catchupGuess, key.pastDays), null,
-                            emptyMap(), emptyMap(), false, false)
+                            directory, history, false, false)
                     }
                     publish(scope, SportsCalendar.ARCHIVE, data, snapshot.complete)
                     initialized += SportsCalendar.ARCHIVE
@@ -319,7 +329,8 @@ internal class SportsCardsRepository(
                     val chosen = snapshot.games.mapNotNull { it.leagueId }.distinct()
                     val ids = (listOf(Leagues.KHL, Leagues.RPL).filter { it in chosen } + chosen +
                         SportsScores.followed(s).map { it.league }).distinct().take(96)
-                    directory = directory + scores.teamArtwork(ids, cachedOnly = true, open = false)
+                    directory = (directory + scores.teamArtwork(ids, cachedOnly = true, open = false)).entries.toList().takeLast(96).associate { it.toPair() }
+                    metadata.directory = directory
                 }
                 // Prepare the remaining EPG day pages in bounded portions before slow API rotation.
                 // Valid persisted pages are reused, without constructing their cards again.
@@ -414,6 +425,7 @@ internal class SportsCardsRepository(
                     val ids = (priority + SportsScores.followed(s).map { it.league } +
                         board?.leagues.orEmpty().map { it.first.id }).distinct().take(96)
                     directory = (directory + scores.teamArtwork(ids, open = open)).entries.toList().takeLast(96).associate { it.toPair() }
+                    metadata.directory = directory
                     // Publish crests immediately; a slow history batch must not delay them.
                     val withCrests = withContext(Dispatchers.Default) {
                         builder.decorate(s, day.toString(), data, directory, history)
@@ -423,6 +435,7 @@ internal class SportsCardsRepository(
                     if (!syncBusy() && (day == 0 || history.isEmpty())) {
                         val historical = snapshot.games.mapNotNull { it.leagueId }.distinct().take(64)
                         history = scores.guideHistory(historical, open = open)
+                        metadata.history = history
                     }
                     val decorated = withContext(Dispatchers.Default) {
                         builder.build(s, day, false, guide, board, directory, history,

@@ -89,16 +89,26 @@ import coil3.request.ImageRequest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private data class SportsCell(val key: String, val heading: String? = null, val event: EventTile? = null,
+internal data class SportsCell(val key: String, val heading: String? = null, val event: EventTile? = null,
     val favoriteRow: Boolean = false, val featured: Boolean = false)
 
 /** Keep the first view short, with every other game still reachable below. No synthetic fixtures. */
-private fun homeCells(events: List<EventTile>, favorites: Boolean, onlyLive: Boolean, onlyUpcoming: Boolean, archiveOnly: Boolean): List<SportsCell> {
+internal fun homeCells(events: List<EventTile>, favorites: Boolean, onlyLive: Boolean, onlyUpcoming: Boolean, archiveOnly: Boolean,
+    previous: List<SportsCell> = emptyList()): List<SportsCell> {
     val result = ArrayList<SportsCell>()
-    fun section(label: String, games: List<EventTile>, featured: Boolean = false) {
+    // Remember layout, never old event data. Removed events disappear immediately.
+    val previousSections = HashMap<String, MutableList<String>>()
+    var previousHeading: String? = null
+    previous.forEach { cell ->
+        if (cell.heading != null) previousHeading = cell.heading
+        else if (cell.event != null) previousHeading?.let { previousSections.getOrPut(it) { ArrayList() }.add(cell.key) }
+    }
+    fun section(label: String, games: List<EventTile>, featured: Boolean = false, stable: Boolean = false) {
         if (games.isEmpty()) return
+        val ranks = if (stable) previousSections[label].orEmpty().withIndex().associate { it.value to it.index } else emptyMap()
+        val ordered = if (ranks.isEmpty()) games else games.sortedBy { ranks[it.key] ?: Int.MAX_VALUE }
         result += SportsCell("header:$label", heading = label)
-        result += games.map { SportsCell(it.key, event = it, featured = featured) }
+        result += ordered.map { SportsCell(it.key, event = it, featured = featured) }
     }
     if (archiveOnly) {
         val format = java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.getDefault())
@@ -107,23 +117,29 @@ private fun homeCells(events: List<EventTile>, favorites: Boolean, onlyLive: Boo
         return result
     }
     val live = events.filter { it.state == GameState.LIVE }
-        .sortedWith(compareBy<EventTile>({ it.channels.isEmpty() }, { it.board == null }, { it.knownReplay }))
+        .sortedWith(compareBy<EventTile>({ it.channels.isEmpty() }, { it.board == null }, { it.knownReplay }, { it.startMs }, { it.key }))
     // Generic EPG listings do not establish which match is playing. Keep access
     // under More on air rather than promoting them to confirmed matches.
     val matchedLive = live.filter { !it.knownReplay && (it.board != null ||
         it.guideArt != null && it.guideArt.previousGameId == null) }
-    val featuredLive = if (onlyLive) matchedLive else matchedLive.take(2)
+    val previouslyFeatured = previousSections["Live and on air"].orEmpty().toHashSet()
+    val previouslyOnAir = previouslyFeatured + previousSections["More on air"].orEmpty()
+    // A card already on screen does not move up just because a logo arrived.
+    // Genuine state transitions and confirmed replays still change their section.
+    val kept = live.filter { it.key in previouslyFeatured && !it.knownReplay }
+    val added = matchedLive.filter { it.key !in previouslyOnAir }
+    val featuredLive = if (onlyLive) kept + added else (kept + added).take(2)
     val featuredKeys = featuredLive.mapTo(HashSet()) { it.key }
     val upcoming = events.filter { it.state == GameState.PRE }.sortedBy { it.startMs }
     val finished = events.filter { it.state == GameState.POST }.sortedByDescending { it.startMs }
     // Guide cards describe what is scheduled on TV, not necessarily a live sporting event.
-    section("Live and on air", featuredLive, featured = true)
+    section("Live and on air", featuredLive, featured = true, stable = true)
     if (favorites) {
         result += SportsCell("header:Favorite teams", heading = "Favorite teams")
         result += SportsCell("favorite-teams", favoriteRow = true)
     }
     section("Starting soon", if (onlyUpcoming) upcoming else upcoming.take(4))
-    section("More on air", live.filter { it.key !in featuredKeys }, featured = true)
+    section("More on air", live.filter { it.key !in featuredKeys }, featured = true, stable = true)
     if (!onlyUpcoming) section("More upcoming games", upcoming.drop(4))
     section("Finished games", finished)
     return result
@@ -224,9 +240,14 @@ fun SportsScreen() {
                     event.channels.joinToString(" ") { it.name }).contains(query.trim(), ignoreCase = true))
         }
     }
-    val cells = remember(filtered, favorites.isNotEmpty(), liveOnly, upcomingOnly, archiveOnly) {
-        homeCells(filtered, favorites.isNotEmpty(), liveOnly, upcomingOnly, archiveOnly)
+    // Reset the layout only for a different date, scope, or intentional filter change.
+    // Commit the last successful composition without introducing a second recomposition.
+    val layoutHistory = remember(cardKey, anchorDate, day, archiveOnly, sport, liveOnly, upcomingOnly,
+        availableOnly, hideFinished, favoritesOnly, favoriteKey, query) { arrayOf(emptyList<SportsCell>()) }
+    val cells = remember(filtered, favorites.isNotEmpty(), liveOnly, upcomingOnly, archiveOnly, layoutHistory) {
+        homeCells(filtered, favorites.isNotEmpty(), liveOnly, upcomingOnly, archiveOnly, layoutHistory[0])
     }
+    SideEffect { layoutHistory[0] = cells }
     val grid = rememberLazyGridState()
     val restoreFocus = remember { FocusRequester() }
     val todayFocus = remember { FocusRequester() }
@@ -443,13 +464,19 @@ fun SportsScreen() {
                 }
                 if (!settings.sportsScores) Text(t("For scores and every game of your leagues, turn on Settings → Sports."),
                     modifier = Modifier.testTag("sports_scores_hint"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
-                if (boardProblem) Text(t("Scores couldn't be updated. Showing the last ones."),
-                    modifier = Modifier.testTag("sports_scores_error"), style = TextStyle(color = Tokens.Danger, fontSize = Tokens.CaptionSize))
-                if (guideProblem) SportsCaption(t("TV guide could not be loaded"))
-                if (loading && filtered.isEmpty()) SportsCaption(t("Loading…"))
-                else if (snapshot?.complete == false) SportsCaption(t("Updating sports catalogue"))
-                if (!loading && filtered.isEmpty()) Text(t("No games match these filters."), modifier = Modifier.testTag("sports_day_empty"),
-                    style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+                // Keep one status slot so the grid does not move up/down every refresh.
+                Box(Modifier.fillMaxWidth().heightIn(min = 20.dp)) {
+                    when {
+                        boardProblem -> Text(t("Scores couldn't be updated. Showing the last ones."),
+                            modifier = Modifier.testTag("sports_scores_error"), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(color = Tokens.Danger, fontSize = Tokens.CaptionSize))
+                        guideProblem -> SportsCaption(t("TV guide could not be loaded"))
+                        loading && filtered.isEmpty() -> SportsCaption(t("Loading…"))
+                        snapshot?.complete == false -> SportsCaption(t("Updating sports catalogue"))
+                        !loading && filtered.isEmpty() -> Text(t("No games match these filters."), modifier = Modifier.testTag("sports_day_empty"),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+                    }
+                }
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                     val columns = if (maxWidth >= 740.dp && !phone) 4 else if (maxWidth >= 400.dp) 2 else 1
                     LazyVerticalGrid(columns = GridCells.Fixed(columns), state = grid,
@@ -753,7 +780,7 @@ private fun HomeMatchCard(event: EventTile, hidden: Boolean, featured: Boolean, 
         else -> t("Not on your channels")
     }
     FocusSurface(onClick = onOk, onLongClick = onHold, modifier = modifier.fillMaxWidth(), scale = 1.015f) {
-        Column(Modifier.fillMaxWidth().heightIn(min = if (featured) 110.dp else 91.dp)
+        Column(Modifier.fillMaxWidth().heightIn(min = if (featured) 132.dp else 104.dp)
             .border(1.dp, Tokens.Outline, Tokens.Shape).sportsAtmosphere(event.sport).padding(horizontal = 10.dp, vertical = 7.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

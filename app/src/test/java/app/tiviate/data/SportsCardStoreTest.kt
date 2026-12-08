@@ -85,6 +85,25 @@ class SportsCardStoreTest {
         assertEquals(23 * 3_600_000L, SportsCalendar.start(noon, 1, zone) - SportsCalendar.start(noon, 0, zone))
     }
 
+    @Test fun liveCardsStayInPlaceWhenArtworkArrives() {
+        val a = page().events.single()
+        val b = a.copy(key = "guide:10", guide = a.guide!!.copy(programme = a.guide.programme.copy(id = 10)))
+        val old = app.tiviate.ui.search.homeCells(listOf(a, b), false, false, false, false)
+        val side = app.tiviate.core.sports.Side("a", "Arsenal", "Arsenal", emptyList(), null, false, "https://example.test/a.png")
+        val enriched = b.copy(guideArt = GuideArtwork("soccer/eng.1", side, side.copy(id = "b", name = "Chelsea")))
+        val next = app.tiviate.ui.search.homeCells(listOf(enriched, a), false, false, false, false, old)
+        assertEquals(old.map { it.key }, next.map { it.key })
+        assertEquals(enriched, next.first { it.key == b.key }.event)
+        val fresh = app.tiviate.ui.search.homeCells(listOf(a, enriched), false, false, false, false)
+        assertTrue(fresh.any { it.heading == "Live and on air" })
+        val removed = app.tiviate.ui.search.homeCells(listOf(a), false, false, false, false, next)
+        assertFalse(removed.any { it.key == b.key })
+        val finished = a.copy(state = GameState.POST)
+        val changed = app.tiviate.ui.search.homeCells(listOf(finished, enriched), false, false, false, false, next)
+        assertTrue(changed.any { it.heading == "Finished games" })
+        assertEquals(GameState.POST, changed.first { it.key == a.key }.event?.state)
+    }
+
     @Test fun partialGuideCardCanBeEnrichedWithoutBuildingTheScheduleAgain() {
         val initial = page()
         val g = initial.events.single().guide!!
