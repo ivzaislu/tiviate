@@ -40,6 +40,17 @@ class SportsDisplayNamesTest {
         assertEquals("SC Braga", SportsDisplayNames.team("soccer/matchtv.pol.1", braga, language = "ru"))
     }
 
+    @Test fun importedWikidataLabelsKeepYouthIdentityAndProviderNamespace() {
+        val club = side("MC Alger").copy(id = "7501")
+        assertEquals("МК Алжир", SportsDisplayNames.team("soccer/caf.champions", club, language = "ru"))
+        assertEquals("MC Alger", SportsDisplayNames.team("soccer/caf.champions", club, language = "en"))
+        assertEquals("MC Alger", SportsDisplayNames.team("soccer/caf.champions", club.copy(id = "championat:7501"), language = "ru"))
+        val youth = side("Ukraine U21").copy(id = "4207")
+        assertEquals("Украина U21", SportsDisplayNames.team("soccer/uefa.euro_u21", youth, language = "ru"))
+        assertEquals("Ukraine U21", GeneratedEspnTeamNames.find("soccer/uefa.euro_u21", "4207")?.en)
+        assertEquals("Ukraine", GeneratedEspnTeamNames.find("soccer/fifa.worldq.uefa", "457")?.en)
+    }
+
     @Test fun competitionNamesAreKeyedByLeagueId() {
         val league = Leagues.byId("soccer/uefa.champions")!!
         assertEquals("Лига чемпионов УЕФА", SportsDisplayNames.league(league, "ru"))

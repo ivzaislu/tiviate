@@ -30,3 +30,23 @@ jobs:
           name: sports-metadata-candidate
           path: candidate/
           retention-days: 14
+
+  openfootball:
+    needs: seed
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: openfootball/clubs
+          ref: ae3800227c449447b3a337fc0aac79a8f02f4c8b
+          path: openfootball-source
+          persist-credentials: false
+      - run: |
+          python3 tools/sports-metadata/build_catalogue.py --source openfootball-source --revision ae3800227c449447b3a337fc0aac79a8f02f4c8b --output catalogue/sports-metadata.db --stats catalogue/coverage.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sports-metadata-catalogue
+          path: catalogue/
+          retention-days: 14
