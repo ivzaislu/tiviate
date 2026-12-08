@@ -85,6 +85,38 @@ class SportsCardStoreTest {
         assertEquals(23 * 3_600_000L, SportsCalendar.start(noon, 1, zone) - SportsCalendar.start(noon, 0, zone))
     }
 
+    @Test fun persistentClubIndexReusesOnlyPublicMetadataWithinProviderScope() {
+        val league = "soccer/eng.1"
+        val cup = "soccer/uefa.champions"
+        val settings = AppSettings(sportsArtwork = true, sportsChampionat = true)
+        val side = app.tiviate.core.sports.Side("123", "Arsenal", "Arsenal", listOf("Arsenal"), "3", true, "https://example.test/arsenal.png")
+        val disk = SportsPublicCache(folder.root) { now }
+        val index = SportsClubIndex(disk) { now }
+        val first = index.enrich(settings, listOf(league, cup), mapOf(league to LeagueArtwork(listOf(side)),
+            cup to LeagueArtwork(listOf(side.copy(logoUrl = null)))), false)
+        assertEquals(side.logoUrl, first.getValue(cup).teams.single().logoUrl)
+        assertNull(first.getValue(league).teams.single().score)
+        assertFalse(first.getValue(league).teams.single().winner)
+        val restored = SportsClubIndex(disk) { now }
+        assertEquals(side.logoUrl, restored.enrich(settings, listOf(league), emptyMap(), true).getValue(league).teams.single().logoUrl)
+        assertTrue(restored.enrich(settings.copy(sportsChampionat = false), listOf(league), emptyMap(), true).isEmpty())
+        val changed = side.copy(name = "Different club", short = "Different club", logoUrl = null)
+        assertNull(restored.enrich(settings, listOf(league), mapOf(league to LeagueArtwork(listOf(changed))), false)
+            .getValue(league).teams.single().logoUrl)
+    }
+
+    @Test fun khlSwitchDoesNotChangeOtherLeagueSelections() {
+        val all = AppSettings(sportsAllLeagues = true)
+        val off = SportsScores.toggleKhl(all, "DE")
+        assertTrue(off.sportsAllLeagues)
+        assertFalse(app.tiviate.core.sports.Leagues.KHL in SportsScores.leagues(off, "DE"))
+        assertEquals(SportsScores.leagues(all, "DE") - app.tiviate.core.sports.Leagues.KHL, SportsScores.leagues(off, "DE"))
+        assertEquals(all, SportsScores.toggleKhl(off, "DE"))
+        val selected = AppSettings(sportsLeagues = setOf("soccer/eng.1"))
+        val on = SportsScores.toggleKhl(selected, "DE")
+        assertEquals(setOf("soccer/eng.1", app.tiviate.core.sports.Leagues.KHL), SportsScores.leagues(on, "DE"))
+    }
+
     @Test fun liveCardsStayInPlaceWhenArtworkArrives() {
         val a = page().events.single()
         val b = a.copy(key = "guide:10", guide = a.guide!!.copy(programme = a.guide.programme.copy(id = 10)))

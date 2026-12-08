@@ -135,7 +135,7 @@ internal object SportsReport {
             appendLine("App version: " + app.tiviate.BuildConfig.VERSION_NAME)
             appendLine("Created: ${format.format(Date(now))}")
             appendLine("Catalogue complete: ${snapshot.complete}; visible indexed rows: ${rows.size}")
-            appendLine("Scores: ${scope.key.scores}; artwork: ${scope.key.artwork}; NHL: ${scope.key.nhl}; Match TV: ${scope.key.matchTv}; Championat: ${scope.key.championat}")
+            appendLine("Scores: ${scope.key.scores}; artwork: ${scope.key.artwork}; KHL source allowed: ${scope.key.khl}; NHL: ${scope.key.nhl}; Match TV: ${scope.key.matchTv}; Championat: ${scope.key.championat}")
             appendLine("Window: -${scope.key.pastDays} / +${scope.key.futureDays} days; zone: ${scope.key.zone}")
             appendLine("Available pages: ${evidence.pages.joinToString()}; pending/failed: ${evidence.pending.joinToString()}")
             appendLine("League directories: ${directory.size}/$leagueCount (max 96); history: ${history.size} (max 64)")

@@ -325,6 +325,8 @@ data class AppSettings(
     val sportsArtwork: Boolean? = null,
     val sportsMatchTv: Boolean = false,
     val sportsNhl: Boolean = false,
+    // Preserve the previous league-selection behaviour until explicitly switched off.
+    val sportsKhl: Boolean = true,
     val sportsChampionat: Boolean = false,
     /** The leagues picked (ids from [app.tiviate.core.sports.Leagues]); null = the device country's, empty = none. */
     val sportsLeagues: Set<String>? = null,
@@ -560,6 +562,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p.setOrRemove(SPORTS_ARTWORK, next.sportsArtwork)
             p[SPORTS_MATCH_TV] = next.sportsMatchTv
             p[SPORTS_NHL] = next.sportsNhl
+            p[SPORTS_KHL] = next.sportsKhl
             p[SPORTS_CHAMPIONAT] = next.sportsChampionat
             p.setOrRemove(SPORTS_LEAGUES, next.sportsLeagues)
             p[SPORTS_ALL_LEAGUES] = next.sportsAllLeagues
@@ -724,6 +727,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         sportsArtwork = p[SPORTS_ARTWORK],
         sportsMatchTv = p[SPORTS_MATCH_TV] ?: false,
         sportsNhl = p[SPORTS_NHL] ?: false,
+        sportsKhl = p[SPORTS_KHL] ?: true,
         sportsChampionat = p[SPORTS_CHAMPIONAT] ?: false,
         sportsLeagues = p[SPORTS_LEAGUES],
         sportsAllLeagues = p[SPORTS_ALL_LEAGUES] ?: false,
@@ -890,6 +894,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val SPORTS_ARTWORK = booleanPreferencesKey("sports_artwork")
         private val SPORTS_MATCH_TV = booleanPreferencesKey("sports_match_tv")
         private val SPORTS_NHL = booleanPreferencesKey("sports_nhl")
+        private val SPORTS_KHL = booleanPreferencesKey("sports_khl")
         private val SPORTS_CHAMPIONAT = booleanPreferencesKey("sports_championat")
         private val SPORTS_LEAGUES = stringSetPreferencesKey("sports_leagues")
         private val SPORTS_ALL_LEAGUES = booleanPreferencesKey("sports_all_leagues")

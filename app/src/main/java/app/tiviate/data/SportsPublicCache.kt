@@ -17,7 +17,7 @@ import java.security.MessageDigest
  */
 internal class SportsPublicCache(root: File, private val clock: () -> Long) {
     private val dir = root.resolve("public")
-    private fun maxAge(kind: String) = if (kind == "champclubs" || kind == "matchclubs") 30L * 86_400_000L else SPORTS_WEEK
+    private fun maxAge(kind: String) = if (kind in setOf("champclubs", "matchclubs", "clubindex")) 30L * 86_400_000L else SPORTS_WEEK
     private fun maxEntry(kind: String) = if (kind == "aggregate") 2 * 1024 * 1024 else 512 * 1024
     private fun file(kind: String, key: String): AtomicFile {
         val hash = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
@@ -90,6 +90,18 @@ internal class SportsPublicCache(root: File, private val clock: () -> Long) {
     } catch (_: Exception) { null }
     fun writeMatchTvDay(key: String, at: Long, day: MatchTvDay) {
         if (day.games.size <= 1000) write("matchtv", key, at, JSONArray(day.games.map(::game)), leagueLogos = day.logos)
+    }
+
+    fun readClubIndex(key: String): Pair<Long, LeagueArtwork>? = try {
+        read("clubindex", key)?.let { o ->
+            val rows = o.getJSONArray("rows"); check(rows.length() in 1..500)
+            o.getLong("at") to LeagueArtwork((0 until rows.length()).map { side(rows.getJSONObject(it)) },
+                SportsArtwork.httpsImage(string(o, "logo")))
+        }
+    } catch (_: Exception) { null }
+
+    fun writeClubIndex(key: String, at: Long, value: LeagueArtwork) {
+        if (value.teams.size in 1..500) write("clubindex", key, at, JSONArray(value.teams.map(::side)), value.logoUrl)
     }
 
     fun readDirectory(key: String, longLived: Boolean = false, matchTv: Boolean = false): Pair<Long, LeagueArtwork>? = try {

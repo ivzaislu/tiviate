@@ -111,14 +111,14 @@ internal data class SportsCardKey(
     val playlist: Long?, val profile: Long?, val scores: Boolean, val artwork: Boolean,
     val matchTv: Boolean, val allLeagues: Boolean, val leagues: List<String>?, val teams: List<String>,
     val bestQuality: Boolean, val catchupGuess: Boolean, val locale: String, val zone: String,
-    val pastDays: Int, val futureDays: Int, val nhl: Boolean, val championat: Boolean,
+    val pastDays: Int, val futureDays: Int, val nhl: Boolean, val championat: Boolean, val khl: Boolean = true,
 ) {
     companion object {
         fun of(s: AppSettings) = SportsCardKey(s.activePlaylistId, s.activeProfileId, s.sportsScores,
             s.sportsArtwork ?: s.sportsScores, s.sportsMatchTv, s.sportsAllLeagues,
             s.sportsLeagues?.sorted(), s.sportsTeams.sorted(), s.sportsBestQuality, s.catchupGuess,
             java.util.Locale.getDefault().toLanguageTag(), java.util.TimeZone.getDefault().id,
-            s.sportsPastDays.coerceIn(1, 14), s.sportsFutureDays.coerceIn(1, 14), s.sportsNhl, s.sportsChampionat)
+            s.sportsPastDays.coerceIn(1, 14), s.sportsFutureDays.coerceIn(1, 14), s.sportsNhl, s.sportsChampionat, s.sportsKhl)
     }
 }
 

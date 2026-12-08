@@ -95,6 +95,7 @@ class SportsScores(
     private val disk = cacheDir?.let { SportsPublicCache(it, clock) }
     private val nhl = NhlScores(this.http, clock, disk)
     private val artwork = SportsArtworkDirectory(this.http, khl, clock, disk)
+    private val clubIndex = SportsClubIndex(disk, clock)
     private val matchTv = MatchTvScores(this.http, clock, disk)
     private val championat = ChampionatScores(this.http, clock, disk)
     private val discovery = EspnDiscovery(this.http, clock, cacheDir)
@@ -177,7 +178,7 @@ class SportsScores(
                     else -> LeagueArtwork(SportsArtwork.mergeTeams(id, a.teams, b.teams), a.logoUrl ?: b.logoUrl)
                 }
             }
-            return mergeRussian(merged)
+            return withContext(Dispatchers.IO) { clubIndex.enrich(s, allowed, mergeRussian(merged), cachedOnly) }
         }
         if (s.sportsMatchTv && !cachedOnly && allowed.any(MatchTvJson::supports)) {
             matchTv.refresh(EspnDays.covering(clock(), clock() + 1), maxRequests = 1, open = open)
@@ -185,7 +186,7 @@ class SportsScores(
         val original = artwork.load(other.filterNot(Leagues::matchTvOnly), cachedOnly, budget) + nativeMap
         val aggregateTeams = withContext(Dispatchers.IO) { aggregate.artwork(allowed) }
         val extra = if (s.sportsMatchTv) withContext(Dispatchers.IO) { matchTv.artwork(allowed) } else emptyMap()
-        return mergeRussian(allowed.mapNotNull { id ->
+        val combined = mergeRussian(allowed.mapNotNull { id ->
             if (id == NhlJson.LEAGUE && native != null) return@mapNotNull id to native
             val base = original[id]
             val fromGames = aggregateTeams[id]
@@ -202,6 +203,7 @@ class SportsScores(
             }
             value?.let { id to it }
         }.toMap())
+        return withContext(Dispatchers.IO) { clubIndex.enrich(s, allowed, combined, cachedOnly) }
     }
 
     /** Recent results used only to enrich guide artwork; never promoted to live playback events.
@@ -815,7 +817,16 @@ class SportsScores(
         }.filter { providerLeagueEnabled(s, it.league) }.sortedBy { it.name }
 
         fun providerLeagueEnabled(s: AppSettings, id: String): Boolean =
-            !Leagues.matchTvOnly(id) || s.sportsMatchTv || s.sportsChampionat && ChampionatJson.supports(id)
+            (id != Leagues.KHL || s.sportsKhl) &&
+                (!Leagues.matchTvOnly(id) || s.sportsMatchTv || s.sportsChampionat && ChampionatJson.supports(id))
+
+        /** Turn the KHL source off without changing All leagues or other saved choices. */
+        fun toggleKhl(s: AppSettings, country: String): AppSettings {
+            val enabled = Leagues.KHL in leagues(s, country)
+            if (enabled) return s.copy(sportsKhl = false)
+            return s.copy(sportsKhl = true, sportsLeagues = if (s.sportsAllLeagues) s.sportsLeagues
+                else (s.sportsLeagues ?: Leagues.defaults(country)) + Leagues.KHL)
+        }
 
         fun leagues(s: AppSettings, country: String): Set<String> =
             (if (s.sportsAllLeagues) Leagues.ALL.map { it.id } else s.sportsLeagues ?: Leagues.defaults(country))

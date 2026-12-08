@@ -932,5 +932,10 @@
   "Report exceeds the mail server size limit": "Bericht überschreitet das Größenlimit",
   "Mail relay rate limit reached": "Anfragelimit des Mail-Relays erreicht",
   "Mail server could not confirm delivery": "Mailserver konnte den Versand nicht bestätigen",
-  "Mail relay is not configured or unavailable": "Mail-Relay nicht konfiguriert oder nicht erreichbar"
+  "Mail relay is not configured or unavailable": "Mail-Relay nicht konfiguriert oder nicht erreichbar",
+  "Sports metadata sources": "Sport-Metadatenquellen",
+  "ESPN is the base source when scores or emblems are enabled. RPL uses ESPN.": "ESPN ist die Basisquelle bei aktivierten Ergebnissen oder Wappen. Die RPL nutzt ESPN.",
+  "KHL official data (experimental)": "Offizielle KHL-Daten (experimentell)",
+  "KHL uses the league's mobile data service. Turning it off disables KHL metadata, not TV broadcasts.": "Die KHL nutzt den mobilen Dienst der Liga. Das Ausschalten deaktiviert KHL-Metadaten, nicht TV-Übertragungen.",
+  "Sports display": "Sportanzeige"
 }
