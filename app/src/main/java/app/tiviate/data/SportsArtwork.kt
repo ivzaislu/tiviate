@@ -269,7 +269,7 @@ internal object SportsArtwork {
         conflict: ((List<Side>) -> Unit)? = null): (String) -> GuideArtwork? {
         val league = Leagues.byId(leagueId) ?: return { diagnostic?.invoke("NO_LEAGUE"); null }
         val names = HashMap<String, MutableList<Side>>()
-        for (team in teams) {
+        for (team in SportsArtworkIdentity.collapse(leagueId, teams)) {
             for (name in (GameMatcher.artworkNames(team, league) + SportsMetadataAliases.teamNames(leagueId, team.name) +
                 SportsRuntimeMetadata.aliases(leagueId, team)).flatMap {
                 val value = if (leagueId == "soccer/tur.1") turkishCompany.replaceFirst(it, "")

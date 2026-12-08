@@ -84,6 +84,39 @@ class SportsArtworkTest {
         assertEquals("Russian First League", SportsGuideCompetitions.find("Футбол. Первая лига России", null, null)?.en)
     }
 
+    @Test fun reportBackedArtworkPairsResolveOnlyExactScopedProviderIdentities() {
+        fun team(id: String, name: String, logo: String? = "https://example.test/team.png") =
+            Side(id, name, name, emptyList(), "4", true, logo)
+        val lyon = team("167", "Lyon", null)
+        val lyonTv = team("matchtv:6386722c-cef6-556b-add5-03671ccdea92", "Лион")
+        val lille = team("987", "Lillestrom")
+        val lilleTv = team("matchtv:7f1ffb54-7579-511d-ac26-573f270c3c63", "Лиллестрем")
+        val league = "soccer/uefa.europa"
+        val title = "Olympique Lyon – Lillestrom SK. Piłka nożna: Liga Europy UEFA"
+        val teams = listOf(lyon, lyonTv, lille, lilleTv)
+        val found = SportsArtwork.diagnosticMatcher(league, teams)(title)
+        assertEquals("MATCHED", found.reason)
+        assertEquals("167", found.art?.first?.id)
+        assertEquals("987", found.art?.second?.id)
+        assertEquals(lyonTv.logoUrl, found.art?.first?.logoUrl)
+        assertNull(found.art?.first?.score)
+        assertFalse(found.art!!.first.winner)
+        assertEquals(4, SportsArtworkIdentity.collapse("soccer/fra.w.1", teams).size)
+        assertEquals(4, SportsArtworkIdentity.collapse("hockey/nhl", teams).size)
+        assertEquals(3, SportsArtworkIdentity.collapse(league,
+            listOf(lyon, lyonTv.copy(name = "Different club"), lille)).size)
+        assertEquals(3, SportsArtworkIdentity.collapse(league,
+            listOf(lyon, lyonTv.copy(id = "matchtv:other"), lille)).size)
+        assertEquals("AMBIGUOUS", SportsArtwork.diagnosticMatcher(league,
+            teams + lyon.copy(id = "999"))(title).reason)
+        val atalanta = team("105", "Atalanta")
+        val atalantaTv = team("matchtv:ef38b7ee-6c93-5d45-bcf8-f9bef9694c4c", "Аталанта")
+        val ajax = team("777", "Ajax Amsterdam")
+        assertEquals("105", SportsArtwork.guide("Ajax Amsterdam – Atalanta BC", conference,
+            listOf(ajax, atalanta, atalantaTv))?.second?.id)
+        assertEquals(2, SportsArtworkIdentity.collapse("soccer/ita.1", listOf(atalanta, atalantaTv, ajax)).size)
+    }
+
     @Test fun ambiguousDynamoDoesNotReceiveTheWrongCrest() {
         val teams = listOf(
             Side("1", "Динамо Москва", "Динамо Москва", listOf("Динамо"), null, false, "https://example.test/m.png"),

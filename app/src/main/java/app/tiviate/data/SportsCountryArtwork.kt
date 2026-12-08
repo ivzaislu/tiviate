@@ -59,7 +59,7 @@ internal class SportsCountryArtwork(private val directory: Map<String, LeagueArt
         val names = HashMap<String, MutableMap<String, Side>>()
         for ((league, art) in directory) {
             if (domestic.matchEntire(league)?.groupValues?.get(1) != country) continue
-            for (side in art.teams) {
+            for (side in SportsArtworkIdentity.collapse(league, art.teams)) {
                 val id = side.id ?: continue
                 for (name in SportsArtwork.aliasKeys(side, league) + SportsRuntimeMetadata.aliases(league, side).map(SportsArtwork::fold)) {
                     if (name.length < 3 || name in generic) continue
