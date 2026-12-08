@@ -30,7 +30,7 @@ internal object SportsArtwork {
     private val separators = Regex("\\s+(?:[-–—/]|vs?\\.?|против|at|@)\\s+|[–—]|(?<=[\\p{L}\\p{N}])-(?=[\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
     private val ambiguousHockeyNames = setOf("динамо", "dynamo", "dinamo", "мхк динамо", "mhk dynamo", "mhc dynamo", "хк динамо")
     private val clubWords = setOf("fc", "afc", "acf", "cf", "hc", "hk", "fk", "sc", "ac", "fk", "pfc", "хк", "фк", "фкк")
-    private fun fold(text: String): String = nonWord.replace(
+    internal fun fold(text: String): String = nonWord.replace(
         marks.replace(Normalizer.normalize(text.lowercase().replace("ł", "l").replace("ß", "ss"), Normalizer.Form.NFD), ""), " ").trim()
     private fun bare(text: String): String = fold(text).split(' ').dropWhile { it in clubWords }.dropLastWhile { it in clubWords }.joinToString(" ")
 

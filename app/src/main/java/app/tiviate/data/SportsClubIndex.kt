@@ -56,8 +56,8 @@ internal class SportsClubIndex(private val disk: SportsPublicCache?, private val
             val merged = current.map { side ->
                 val prior = old[side.id]
                 // Do not preserve aliases if the provider recycled an identity.
-                val same = prior != null && app.tiviate.core.match.SportsDetector.fold(prior.name) ==
-                    app.tiviate.core.match.SportsDetector.fold(side.name)
+                val same = prior != null && SportsArtwork.fold(prior.name) ==
+                    SportsArtwork.fold(side.name)
                 if (same && prior != null) side.copy(
                     names = (side.names + prior.names).distinct().take(32),
                     logoUrl = side.logoUrl ?: prior.logoUrl) else side
@@ -83,9 +83,9 @@ internal class SportsClubIndex(private val disk: SportsPublicCache?, private val
             if (!league.startsWith("soccer/") || league.startsWith("soccer/matchtv.")) art
             else art.copy(teams = art.teams.map { side ->
                 if (side.logoUrl != null) side else {
-                    val names = app.tiviate.core.match.SportsDetector.fold(side.name)
+                    val names = SportsArtwork.fold(side.name)
                     val candidates = logos[side.id].orEmpty().filter {
-                        app.tiviate.core.match.SportsDetector.fold(it.name) == names
+                        SportsArtwork.fold(it.name) == names
                     }.mapNotNull { it.logoUrl }.distinct()
                     side.copy(logoUrl = candidates.singleOrNull())
                 }
