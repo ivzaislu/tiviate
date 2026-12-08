@@ -104,7 +104,10 @@ internal object SportsReport {
                 add(reason, note); continue
             }
             if (art.first.logoUrl == null || art.second.logoUrl == null) { add("NO_LOGO", note); continue }
-            if (rendered != null && rendered < 2) { add("ARTWORK_NOT_APPLIED", note); continue }
+            if (rendered != null && rendered < 2) {
+                add(if (!snapshot.complete || day in evidence.pending) "ARTWORK_PENDING" else "ARTWORK_NOT_APPLIED", note)
+                continue
+            }
             if (rendered == null) { add("NO_CARD_EVIDENCE", note); continue }
             if (!scope.key.scores || p.stopMs <= now) { add("MATCHED_ARTWORK"); continue }
             if (SportsArtwork.datedReplay(p.title, p.startMs) || SportsArtwork.replay(p.title, p.subtitle)) {
@@ -135,6 +138,7 @@ internal object SportsReport {
             appendLine("Available pages: ${evidence.pages.joinToString()}; pending/failed: ${evidence.pending.joinToString()}")
             appendLine("League directories: ${directory.size}/$leagueCount (max 96); history: ${history.size} (max 64)")
             appendLine("Excluded shows: ${if (snapshot.excludedObserved) "sample from current scan, up to 500" else "not sampled on disk restore; no extra EPG scan"}")
+            appendLine("ARTWORK_PENDING means matching crests exist in cache, but the guide or day page is still pending. It is not a confirmed rendering defect.")
             appendLine("Reasons describe cached evidence, not proof of provider coverage. TIME_MISMATCH means same pair exists in cache but no compatible start time; may be a different fixture. NO_TEAM includes unsupported title formats. shownLogos counts stored image references, not successful image downloads.")
             appendLine("No stream URLs, credentials, channel names, playlist IDs, scores or EPG descriptions are intentionally exported. Review titles before sharing.")
             appendLine()

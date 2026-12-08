@@ -150,7 +150,7 @@ object GameMatcher {
         listOf("Bayern Munich", "Bayern München", "Bayern", "Бавария"),
         listOf("Borussia Dortmund", "Дортмунд", "Боруссия Дортмунд", "Боруссия Д"),
         listOf("Real Madrid", "Реал Мадрид", "Реал"), listOf("Barcelona", "Барселона"),
-        listOf("Atletico Madrid", "Atlético Madrid", "Атлетико Мадрид", "Атлетико"),
+        listOf("Atletico Madrid", "Atlético Madrid", "Atletico de Madrid", "Atlético de Madrid", "Атлетико Мадрид", "Атлетико"),
         listOf("Fiorentina", "Фиорентина"), listOf("Raków Częstochowa", "Rakow Czestochowa", "Raków", "Ракув", "Ракув Ченстохова"),
         listOf("Juventus", "Ювентус"), listOf("Internazionale", "Inter Milan", "Inter", "Интер"),
         listOf("AC Milan", "Milan", "Милан"), listOf("Napoli", "Наполи"),
@@ -198,8 +198,14 @@ object GameMatcher {
         listOf("VfB Stuttgart", "Stuttgart", "Stoccarda", "Штутгарт"),
         listOf("SV Elversberg", "Elversberg", "Эльверсберг", "Эльферсберг"),
         listOf("Toulouse", "Тулуза"),
-        listOf("Marseille", "Olympique Marseille", "Марсель"),
+        listOf("Marseille", "Olympique Marseille", "Olympique de Marseille", "Olympique Marsylia", "Марсель"),
         listOf("Nice", "OGC Nice", "Ницца"),
+        listOf("Athletic Club", "Athletic Bilbao", "Athletic Club Bilbao", "Атлетик Бильбао", "Атлетик"),
+        listOf("Union Berlin", "1. FC Union Berlin", "Унион Берлин"),
+        listOf("Hamburg", "Hamburger SV", "Гамбург"),
+        listOf("Olympiacos", "Olympiakos", "Olympiakos SFP", "Олимпиакос"),
+        listOf("Slavia Prague", "Slavia Praha", "Славия Прага"),
+        listOf("Bodo/Glimt", "Bodø/Glimt", "FK Bodo/Glimt", "FK Bodø/Glimt", "Будё-Глимт", "Буде-Глимт"),
     )
     /** Names in different languages are explicit aliases, not transliteration guesses. */
     private val NBA_ALIASES = aliasGroups(

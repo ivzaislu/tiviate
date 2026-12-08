@@ -46,6 +46,8 @@ object SportsDetector {
         "nfl monday night countdown", "nfl gameday final", "punkt für punkt mit",
         "the rebuild inside the montreal canadiens", "brothers of the world",
         "off the pitch", "player zone u23", "uno di noi", "das herz des deutschen fußballs",
+        "alle spiele alle tore", "serie a top goals", "premier league review", "premier league heroes",
+        "mlb plays of the week", "wacky cfl moments", "raptors in 30", "you decide", "being mario götze",
         "zusammenfassung", "zusammenfassungen", "sportmagazin", "fußball podcast",
         "souhrn", "sestřih", "sestřihy", "skróty", "skrót", "magazyn ligowy",
         "rezumat", "rezumate", "resumen", "resúmenes", "résumé", "résumés",

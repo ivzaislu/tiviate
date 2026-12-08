@@ -169,6 +169,25 @@ class SportsArtworkTest {
         assertEquals("ind", art?.second?.id)
     }
 
+    @Test fun reportRoundTwoRecognizesExactAliasesAndStructuredMetadata() {
+        fun team(id: String, name: String) = Side(id, name, name, emptyList(), null, false, "https://example.test/$id.png")
+        fun check(league: String, title: String, a: String, b: String) {
+            assertEquals(title, league, SportsArtwork.league(title, null))
+            val art = SportsArtwork.guide(title, league, listOf(team("a", a), team("b", b)))
+            assertEquals(title, "a", art?.first?.id)
+            assertEquals(title, "b", art?.second?.id)
+            assertNull(art?.first?.score)
+        }
+        check("soccer/uefa.champions", "ЛЧ: Реал – ПСВ", "Real Madrid", "PSV Eindhoven")
+        check("soccer/esp.1", "Ла лига: Атлетик Бильбао – Реал Мадрид", "Athletic Club", "Real Madrid")
+        check("soccer/tur.1", "Beşiktaş A.Ş. – Samsunspor A.Ş. – Turkish Super League 2027", "Beşiktaş", "Samsunspor")
+        check("soccer/afc.champions", "Al-Hilal (KSA) – Al-Ain FC (UAE). AFC Champions League Elite (6. Spieltag)", "Al-Hilal", "Al-Ain")
+        check(Leagues.VTB, "Баскетбол. Единая Лига. Автодор (Саратов) – Зенит (Санкт-Петербург)", "Автодор", "Зенит")
+        check("soccer/aut.1", "Fußball: Österreich, Admiral Bundesliga – SK Puntigamer Sturm Graz – FK Austria Wien, 15. Runde", "Sturm Graz", "Austria Vienna")
+        assertEquals("soccer/fifa.world.u17", SportsArtwork.league("2026 FIFA Men's U17 World Cup: Quarterfinal – Spain vs. Argentina", null))
+        assertNull(SportsArtwork.league("Хоккей. ЛЧ: Команда А – Команда Б", null))
+    }
+
     @Test fun vhlDatedRepeatsUseCrestsWithoutMatchingBandy() {
         fun team(id: String, name: String) = Side(id, name, name, emptyList(), null, false, "https://example.test/$id.png")
         val games = listOf(
