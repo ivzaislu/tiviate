@@ -10,7 +10,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-internal data class GuideMatchDiagnostic(val reason: String, val art: GuideArtwork?, val conflicts: List<String> = emptyList())
+internal data class GuideMatchDiagnostic(val reason: String, val art: GuideArtwork?, val conflicts: List<String> = emptyList(), val missingCrests: List<String> = emptyList())
 internal data class ExcludedSportsProgramme(val title: String, val startMs: Long, val channelIds: List<Long>)
 
 /** Compact evidence from existing pages; no channel names, IDs or URLs in exported text. */
@@ -118,11 +118,20 @@ internal object SportsReport {
                     else if (SportsArtwork.genericListing(p.title) && p.subtitle.isNullOrBlank()) "GENERIC_LISTING"
                     else title.reason
                 val conflicts = (title.conflicts + subtitle?.conflicts.orEmpty()).distinct().take(6)
-                add(reason, if (reason == "AMBIGUOUS" && conflicts.isNotEmpty())
-                    note + " | conflicting public team candidates: " + clean(conflicts.joinToString("; ")) else note)
+                val missing = (title.missingCrests + subtitle?.missingCrests.orEmpty()).distinct().take(4)
+                val detail = when {
+                    reason == "AMBIGUOUS" && conflicts.isNotEmpty() -> note + " | conflicting public team candidates: " + clean(conflicts.joinToString("; "))
+                    reason == "NO_LOGO" && missing.isNotEmpty() -> note + " | missing public crests: " + clean(missing.joinToString("; "))
+                    else -> note
+                }
+                add(reason, detail)
                 continue
             }
-            if (art.first.logoUrl == null || art.second.logoUrl == null) { add("NO_LOGO", note); continue }
+            if (art.first.logoUrl == null || art.second.logoUrl == null) {
+                val missing = listOf(art.first, art.second).filter { it.logoUrl == null }
+                    .joinToString("; ") { "${it.name.take(80)} [${it.id?.take(64) ?: "no-id"}]" }
+                add("NO_LOGO", note + " | missing public crests: " + clean(missing)); continue
+            }
             if (rendered != null && rendered < 2) {
                 add(if (!snapshot.complete || day in evidence.pending) "ARTWORK_PENDING" else "ARTWORK_NOT_APPLIED", note)
                 continue

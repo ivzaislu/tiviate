@@ -251,7 +251,10 @@ internal object SportsArtwork {
     fun diagnosticMatcher(leagueId: String, teams: List<Side>): (String) -> GuideMatchDiagnostic {
         var reason = "NO_TEAM"
         val conflicts = LinkedHashSet<String>()
-        val match = compileMatcher(leagueId, teams, diagnostic = { reason = it }, conflict = { sides ->
+        var missingCrests = emptyList<String>()
+        val match = compileMatcher(leagueId, teams, diagnostic = { reason = it }, missing = { sides ->
+            missingCrests = sides.filter { it.logoUrl == null }.map { "${it.name.take(80)} [${it.id?.take(64) ?: "no-id"}]" }
+        }, conflict = { sides ->
             sides.take(6).forEach { side ->
                 if (conflicts.size < 6) conflicts += "${side.name.take(80)} [${side.id?.take(64) ?: "no-id"}]"
             }
@@ -259,14 +262,16 @@ internal object SportsArtwork {
         return { title ->
             reason = "NO_TEAM"
             conflicts.clear()
+            missingCrests = emptyList()
             val art = match(title)
             GuideMatchDiagnostic(if (art != null) "MATCHED" else reason, art,
-                if (art == null && reason == "AMBIGUOUS") conflicts.toList() else emptyList())
+                if (art == null && reason == "AMBIGUOUS") conflicts.toList() else emptyList(),
+                missingCrests)
         }
     }
 
     private fun compileMatcher(leagueId: String, teams: List<Side>, diagnostic: ((String) -> Unit)? = null,
-        conflict: ((List<Side>) -> Unit)? = null): (String) -> GuideArtwork? {
+        conflict: ((List<Side>) -> Unit)? = null, missing: ((List<Side>) -> Unit)? = null): (String) -> GuideArtwork? {
         val league = Leagues.byId(leagueId) ?: return { diagnostic?.invoke("NO_LEAGUE"); null }
         val names = HashMap<String, MutableList<Side>>()
         for (team in SportsArtworkIdentity.collapse(leagueId, teams)) {
@@ -339,8 +344,7 @@ internal object SportsArtwork {
             }
             val candidates = LinkedHashMap<Pair<String?, String?>, Pair<Side, Side>>()
             var ambiguous = false
-            var noLogo = false
-            for (sep in separators.findAll(body).take(12)) {
+             for (sep in separators.findAll(body).take(12)) {
                 val left = leftMatches(body.substring(0, sep.range.first))
                 if (left.isEmpty() || diagnostic == null && left.size != 1) continue
                 val right = rightMatches(body.substring(sep.range.last + 1))
@@ -352,7 +356,7 @@ internal object SportsArtwork {
                 val a = left.singleOrNull() ?: continue
                 val b = right.singleOrNull() ?: continue
                 if (a.id == b.id) continue
-                if (a.logoUrl == null && b.logoUrl == null) { noLogo = true; continue }
+                // Include crestless pairs in uniqueness checking; a logo is not identity evidence.
                 candidates[a.id to b.id] = a to b
             }
             val pair = candidates.values.singleOrNull()
@@ -361,12 +365,16 @@ internal object SportsArtwork {
                     conflict(candidates.values.take(3).flatMap { listOf(it.first, it.second) })
                 diagnostic?.invoke(when {
                     candidates.size > 1 || ambiguous -> "AMBIGUOUS"
-                    noLogo -> "NO_LOGO"
-                    else -> "NO_TEAM"
+                     else -> "NO_TEAM"
                 })
                 return@match null
             }
             val (first, second) = pair
+            if (first.logoUrl == null || second.logoUrl == null) missing?.invoke(listOf(first, second))
+            if (first.logoUrl == null && second.logoUrl == null) {
+                diagnostic?.invoke("NO_LOGO")
+                return@match null
+            }
             GuideArtwork(leagueId, first.copy(score = null, winner = false), second.copy(score = null, winner = false))
         }
     }
@@ -385,6 +393,29 @@ internal object SportsArtwork {
         ClubIdentity("ger", listOf("Eintracht Frankfurt", "Айнтрахт Франкфурт")),
         ClubIdentity("ger", listOf("Werder Bremen", "SV Werder Bremen", "Вердер Бремен")),
     )
+    // Country-only presentation hints. These do not expand cross-league merging.
+    private val countryClubs = reusableClubs + listOf(
+        ClubIdentity("fra", listOf("Toulouse", "Toulouse FC", "Тулуза")),
+        ClubIdentity("fra", listOf("Paris Saint-Germain", "Paris SG", "PSG", "Пари Сен-Жермен", "ПСЖ")),
+        ClubIdentity("ita", listOf("Genoa", "Genoa CFC", "Дженоа")),
+        ClubIdentity("ita", listOf("Torino", "Torino FC", "Торино")),
+        ClubIdentity("ita", listOf("Fiorentina", "ACF Fiorentina", "Фиорентина")),
+        ClubIdentity("ita", listOf("Cagliari", "Cagliari Calcio", "Кальяри")),
+        ClubIdentity("ita", listOf("Napoli", "SSC Napoli", "Наполи")),
+        ClubIdentity("ita", listOf("Lecce", "US Lecce", "Лечче")),
+        ClubIdentity("esp", listOf("Sevilla", "Sevilla FC", "Севилья")),
+        ClubIdentity("esp", listOf("Málaga", "Málaga CF", "Малага")),
+        ClubIdentity("ger", listOf("SV Elversberg", "Elversberg", "Эльверсберг", "Эльферсберг")),
+        ClubIdentity("ger", listOf("VfB Stuttgart", "Stuttgart", "Штутгарт")),
+        ClubIdentity("aut", listOf("Sturm Graz", "SK Sturm Graz", "Штурм Грац")),
+        ClubIdentity("aut", listOf("Austria Wien", "FK Austria Wien", "Аустрия Вена"))
+    )
+    fun countryOnlyAliases(league: String, side: Side): Set<String> {
+        val country = nationalClubs.matchEntire(league)?.groupValues?.get(1) ?: return emptySet()
+        val primary = fold(side.name)
+        return countryClubs.singleOrNull { it.country == country && it.aliases.any { name -> fold(name) == primary } }
+            ?.aliases?.map(::fold)?.toSet().orEmpty()
+    }
     private val continentalClubs = setOf("soccer/uefa.champions", "soccer/uefa.europa", "soccer/uefa.europa.conf",
         "soccer/uefa.champions_qual", "soccer/uefa.europa_qual", "soccer/uefa.europa.conf_qual", "soccer/uefa.super_cup")
     private val nationalClubs = Regex("soccer/([a-z]{3})\\.[1-5]")

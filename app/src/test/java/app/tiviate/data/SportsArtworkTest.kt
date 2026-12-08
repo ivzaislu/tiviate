@@ -59,6 +59,19 @@ class SportsArtworkTest {
         assertNull(otherProvider.match("Футбол. Германия. Eintracht Frankfurt – Werder Bremen", null, null))
     }
 
+    @Test fun countryArtworkUsesPresentationAliasesButNotOtherCountriesOrAmbiguousIds() {
+        fun team(id: String, name: String) = Side(id, name, name, emptyList(), null, false, "https://example.test/$id.png")
+        val a = team("101", "Toulouse FC")
+        val b = team("102", "Paris Saint-Germain")
+        val title = "Футбол. Франция. Тулуза – ПСЖ"
+        val matcher = SportsCountryArtwork(mapOf("soccer/fra.1" to LeagueArtwork(listOf(a, b))))
+        assertEquals("101", matcher.match(title, null, null)?.first?.id)
+        assertNull(matcher.match("Франция. Тулуза – ПСЖ", null, null))
+        assertNull(matcher.match("Футбол. Италия. Тулуза – ПСЖ", null, null))
+        val ambiguous = SportsCountryArtwork(mapOf("soccer/fra.1" to LeagueArtwork(listOf(a, b, a.copy(id = "999", logoUrl = null)))))
+        assertNull(ambiguous.match(title, null, null))
+    }
+
     @Test fun guideOnlyCompetitionsAreNotScoreboardRoutes() {
         val examples = listOf(
             "УПЛ. Епіцентр – Оболонь. 12 тур. 2025/26" to "ukraine-premier",

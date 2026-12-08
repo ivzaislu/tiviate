@@ -1,0 +1,25 @@
+name: AFC and CAF crest audit
+on:
+  push:
+    branches: [feature/sports-expansion]
+    paths:
+      - 'tools/sports-metadata/audit_afc_caf.py'
+      - 'tools/sports-metadata/test_audit_afc_caf.py'
+      - '.github/workflows/sports-crest-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tools/sports-metadata -p 'test_audit_afc_caf.py'
+      - run: python3 tools/sports-metadata/audit_afc_caf.py --output audit/afc-caf.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: afc-caf-crest-audit
+          path: audit/
+          retention-days: 14
