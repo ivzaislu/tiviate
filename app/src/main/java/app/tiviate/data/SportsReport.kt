@@ -84,15 +84,17 @@ internal object SportsReport {
             if (!scope.key.artwork) { add("ARTWORK_DISABLED"); continue }
             if (league == null) {
                 val country = countryArtwork.match(p.title, p.subtitle, p.category)
+                val guideCompetition = SportsGuideCompetitions.find(p.title, p.subtitle, p.category)
                 val reason = when {
                     country != null && (rendered ?: 0) >= 2 -> "MATCHED_COUNTRY_ARTWORK"
                     country != null && rendered == null -> "NO_CARD_EVIDENCE"
                     country != null && (!snapshot.complete || day in evidence.pending) -> "ARTWORK_PENDING"
                     country != null -> "ARTWORK_NOT_APPLIED"
+                    guideCompetition != null -> "GUIDE_COMPETITION_ONLY"
                     SportsArtwork.individualOrOtherSport(p.title) -> "NON_CLUB_DISCIPLINE"
                     else -> "NO_LEAGUE"
                 }
-                add(reason, note)
+                add(reason, if (guideCompetition == null) note else note + " | guide competition: " + guideCompetition.key)
                 continue
             }
             val matcher = matchers.getOrPut(league) {
@@ -157,6 +159,7 @@ internal object SportsReport {
             appendLine("Available pages: ${evidence.pages.joinToString()}; pending/failed: ${evidence.pending.joinToString()}")
             appendLine("League directories: ${directory.size}/$leagueCount (max 96); history: ${history.size} (max 64)")
             appendLine("Excluded shows: ${if (snapshot.excludedObserved) "sample from current scan, up to 500" else "not sampled on disk restore; no extra EPG scan"}")
+            appendLine("GUIDE_COMPETITION_ONLY means the EPG identifies a competition but no confirmed metadata mapping is assigned; not a score or crest match.")
             appendLine("MATCHED_COUNTRY_ARTWORK means an exact country-scoped team pair has two crest references; competition and fixture remain unknown.")
             appendLine("ARTWORK_PENDING means matching crests exist in cache, but the guide or day page is still pending. It is not a confirmed rendering defect.")
             appendLine("GENERIC_LISTING is a broadcast title without team identities; it remains playable. NON_MATCH includes only a bounded sample of excluded shows.")

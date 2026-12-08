@@ -999,5 +999,8 @@
   "ESPN is the base source when scores or emblems are enabled. RPL uses ESPN.": "ESPN — основной источник при включённых результатах или эмблемах. РПЛ использует ESPN.",
   "KHL official data (experimental)": "Официальные данные КХЛ (экспериментально)",
   "KHL uses the league's mobile data service. Turning it off disables KHL metadata, not TV broadcasts.": "КХЛ использует мобильный сервис лиги. Отключение выключает метаданные КХЛ, но не телетрансляции.",
-  "Sports display": "Отображение спорта"
+  "Sports display": "Отображение спорта",
+  "Bandy": "Хоккей с мячом",
+  "Futsal": "Футзал",
+  "Floorball": "Флорбол"
 }

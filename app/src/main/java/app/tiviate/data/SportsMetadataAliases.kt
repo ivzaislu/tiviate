@@ -16,6 +16,8 @@ internal object SportsMetadataAliases {
         "soccer/fifa.world" to listOf("coupe du monde fifa", "copa del mundo fifa", "كاس العالم فيفا"),
         "soccer/fifa.wwc" to listOf("coupe du monde feminine fifa", "copa mundial femenina fifa"),
         "soccer/caf.nations" to listOf("coupe d afrique des nations", "copa africana de naciones", "كاس امم افريقيا"),
+        "rugby/270557" to listOf("united rugby championship", "vodacom urc"),
+        "soccer/ita.1" to listOf("futbols italijas liga"),
     )
 
     private data class Scoped(val leagues: Set<String>, val names: List<String>)
@@ -43,6 +45,10 @@ internal object SportsMetadataAliases {
         Scoped(setOf("soccer/caf.champions", "soccer/caf.confed"), listOf("Esperance Tunis", "Esperance Sportive Tunis", "الترجي", "Эсперанс Тунис")),
         Scoped(setOf("soccer/ksa.1", "soccer/ksa.kings.cup"), listOf("Al Hilal", "Al-Hilal", "الهلال", "Аль-Хиляль")),
         Scoped(setOf("soccer/ksa.1", "soccer/ksa.kings.cup"), listOf("Al Nassr", "Al-Nassr", "النصر", "Аль-Наср")),
+        Scoped(setOf("soccer/uefa.champions", "soccer/uefa.europa", "soccer/uefa.europa.conf", "soccer/nor.1"), listOf("Lillestrom SK", "Lillestrøm SK", "Lillestrøm", "Lillestrom", "Лиллестрём")),
+        Scoped(setOf("soccer/uefa.champions", "soccer/uefa.europa", "soccer/uefa.europa.conf", "soccer/ita.1"), listOf("Atalanta BC", "Atalanta", "Аталанта")),
+        Scoped(setOf("soccer/afc.champions", "soccer/afc.champions_qual"), listOf("Neftchi Fergana", "Neftchi Fargona", "Neftchi Fergana FK", "Нефтчи Фергана")),
+        Scoped(setOf("soccer/afc.champions", "soccer/afc.champions_qual"), listOf("Al Quwa Al Jawiya", "Al-Quwa Al-Jawiya", "Air Force Club", "Аль-Кува аль-Джавия")),
     )
 
     private val countries = listOf(

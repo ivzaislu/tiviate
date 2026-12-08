@@ -152,7 +152,7 @@ private val sportFilters = listOf("" to "All", "soccer" to "Football", "hockey" 
     "baseball" to "Baseball", "cricket" to "Cricket", "rugby" to "Rugby", "rugby-league" to "Rugby league", "golf" to "Golf",
     "australian-football" to "Australian football", "field-hockey" to "Field hockey", "lacrosse" to "Lacrosse",
     "volleyball" to "Volleyball", "water-polo" to "Water polo", "handball" to "Handball",
-    "winter" to "Winter sports", "cycling" to "Cycling")
+    "winter" to "Winter sports", "cycling" to "Cycling", "bandy" to "Bandy", "futsal" to "Futsal", "floorball" to "Floorball")
 
 private fun sportIcon(sport: String): ImageVector = when (sport) {
     "" -> Icons.Rounded.Apps
@@ -233,15 +233,15 @@ fun SportsScreen() {
             val g = event.board
             val followsTeam = selectedTeam == null || (g != null &&
                 listOfNotNull(g.game.home, g.game.away).any { SportsScores.followsSide(selectedTeam.team, g.game.league, it) })
-            (sport.isEmpty() || event.sport == sport) &&
+            (sport.isEmpty() || (event.guideCompetition?.sport ?: event.sport) == sport) &&
                 (!liveOnly || event.state == GameState.LIVE) &&
                 (!upcomingOnly || event.state == GameState.PRE) &&
                 (!availableOnly || event.channels.isNotEmpty()) &&
                 (archiveOnly || !hideFinished || event.state != GameState.POST) &&
                 (!favoritesOnly || g?.followed?.isNotEmpty() == true) && followsTeam &&
                 (query.isBlank() || (event.name + " " + g?.league?.name.orEmpty() + " " +
-                    eventLeague(event)?.let { SportsDisplayNames.league(it, sportsLanguage) }.orEmpty() + " " +
-                    event.displayTeams.joinToString(" ") { SportsDisplayNames.team(eventLeague(event)?.id.orEmpty(), it, language = sportsLanguage) + " " + it.name } + " " +
+                    eventCompetitionName(event, sportsLanguage).orEmpty() + " " +
+                    event.displayTeams.joinToString(" ") { SportsDisplayNames.team(eventTeamLeague(event), it, language = sportsLanguage) + " " + it.name } + " " +
                     event.channels.joinToString(" ") { it.name }).contains(query.trim(), ignoreCase = true))
         }
     }
@@ -657,24 +657,27 @@ private fun TeamBlock(side: Side, league: String, large: Boolean, modifier: Modi
     }
 }
 
-private fun eventLeague(event: EventTile) = event.board?.league ?: event.guideArt?.league?.let { Leagues.byId(it) }
+private fun eventLeague(event: EventTile) = event.board?.league ?: (event.guideArt?.league ?: event.guide?.leagueId)?.let { Leagues.byId(it) }
+private fun eventCompetitionName(event: EventTile, language: String = I18n.current): String? =
+    eventLeague(event)?.let { SportsDisplayNames.league(it, language) } ?: event.guideCompetition?.name(language)
+private fun eventTeamLeague(event: EventTile): String = eventLeague(event)?.id ?: event.guideArt?.league.orEmpty()
 
 @Composable
 private fun MatchHeader(event: EventTile, hidden: Boolean, large: Boolean = false) {
     val board = event.board
     val sides = event.displayTeams
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(listOfNotNull(eventLeague(event)?.let { SportsDisplayNames.league(it) },
+        Text(listOfNotNull(eventCompetitionName(event),
             eventStatus(event, hidden)).joinToString(" · "),
             maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = TextStyle(color = if (event.state == GameState.LIVE) Tokens.Live else Tokens.Cyan, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold))
         if (sides.size == 2) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TeamBlock(sides[0], eventLeague(event)?.id.orEmpty(), large, Modifier.weight(1f))
+                TeamBlock(sides[0], eventTeamLeague(event), large, Modifier.weight(1f))
                 val score = if (hidden || event.state == GameState.PRE || board == null) "VS" else
                     listOf(sides[0].score ?: "–", sides[1].score ?: "–").joinToString(" : ")
                 Text(score, style = TextStyle(color = Tokens.Text, fontSize = if (large) 32.sp else 20.sp, fontWeight = FontWeight.Bold))
-                TeamBlock(sides[1], eventLeague(event)?.id.orEmpty(), large, Modifier.weight(1f))
+                TeamBlock(sides[1], eventTeamLeague(event), large, Modifier.weight(1f))
             }
         } else {
             event.guide?.channels?.firstOrNull()?.let { c ->
@@ -779,7 +782,7 @@ private fun HomeMatchCard(event: EventTile, hidden: Boolean, featured: Boolean, 
     val teams = event.displayTeams
     val live = event.state == GameState.LIVE && g != null
     val status = eventStatus(event, hidden)
-    val league = eventLeague(event)?.let { SportsDisplayNames.league(it) } ?: t(sportFilters.firstOrNull { it.first == event.sport && it.first.isNotEmpty() }?.second ?: "TV guide")
+    val league = eventCompetitionName(event) ?: t(sportFilters.firstOrNull { it.first == event.sport && it.first.isNotEmpty() }?.second ?: "TV guide")
     val channel = g?.channels?.firstOrNull()
     val broadcaster = when {
         channel != null -> channelLabel(channel) + if (event.channels.size > 1) " +${event.channels.size - 1}" else ""
@@ -791,7 +794,7 @@ private fun HomeMatchCard(event: EventTile, hidden: Boolean, featured: Boolean, 
             .border(1.dp, Tokens.Outline, Tokens.Shape).sportsAtmosphere(event.sport).padding(horizontal = 10.dp, vertical = 7.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                LeagueBadge(event.leagueLogo, event.sport, if (featured) 20.dp else 15.dp)
+                LeagueBadge(event.leagueLogo, event.guideCompetition?.sport ?: event.sport, if (featured) 20.dp else 15.dp)
                 Text(league, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Medium))
                 if (live) {
@@ -804,19 +807,19 @@ private fun HomeMatchCard(event: EventTile, hidden: Boolean, featured: Boolean, 
             }
             if (teams.size == 2 && featured) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    FeaturedTeam(teams[0], eventLeague(event)?.id.orEmpty(), Modifier.weight(1f), false)
+                    FeaturedTeam(teams[0], eventTeamLeague(event), Modifier.weight(1f), false)
                     val score = if (hidden) "– : –" else if (event.state == GameState.PRE || g == null) "VS"
                         else listOf(teams[0].score ?: "–", teams[1].score ?: "–").joinToString(" : ")
                     Text(score, Modifier.background(Tokens.Raised, Tokens.SmallShape).padding(horizontal = 9.dp, vertical = 5.dp),
                         style = TextStyle(color = Tokens.Text, fontSize = 23.sp, fontWeight = FontWeight.Bold))
-                    FeaturedTeam(teams[1], eventLeague(event)?.id.orEmpty(), Modifier.weight(1f), true)
+                    FeaturedTeam(teams[1], eventTeamLeague(event), Modifier.weight(1f), true)
                 }
             } else if (teams.size == 2) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TeamBadge(teams[0], 24.dp); TeamBadge(teams[1], 24.dp)
                     val title = if (event.state == GameState.POST && !event.archive && !hidden)
-                        "${SportsDisplayNames.team(eventLeague(event)?.id.orEmpty(), teams[0], short = true)} ${teams[0].score ?: "–"} : ${teams[1].score ?: "–"} ${SportsDisplayNames.team(eventLeague(event)?.id.orEmpty(), teams[1], short = true)}"
-                        else "${SportsDisplayNames.team(eventLeague(event)?.id.orEmpty(), teams[0], short = true)} — ${SportsDisplayNames.team(eventLeague(event)?.id.orEmpty(), teams[1], short = true)}"
+                        "${SportsDisplayNames.team(eventTeamLeague(event), teams[0], short = true)} ${teams[0].score ?: "–"} : ${teams[1].score ?: "–"} ${SportsDisplayNames.team(eventTeamLeague(event), teams[1], short = true)}"
+                        else "${SportsDisplayNames.team(eventTeamLeague(event), teams[0], short = true)} — ${SportsDisplayNames.team(eventTeamLeague(event), teams[1], short = true)}"
                     Text(title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
                         style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Bold))
                 }

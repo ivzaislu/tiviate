@@ -166,8 +166,10 @@ internal object SportsArtwork {
     private fun discipline(text: String): String? =
         disciplineHints.firstOrNull { (_, words) -> words.any { it in text } }?.first
 
-    internal fun hasExplicitOtherDiscipline(text: String): Boolean =
-        SportsDetector.isBandy(text) || discipline(" " + fold(text) + " ") != null
+    internal fun explicitDiscipline(text: String): String? =
+        if (SportsDetector.isBandy(text)) "bandy" else discipline(" " + fold(text) + " ")
+
+    internal fun hasExplicitOtherDiscipline(text: String): Boolean = explicitDiscipline(text) != null
 
     fun individualOrOtherSport(title: String): Boolean =
         discipline(" " + fold(title) + " ") in setOf("racing", "mma", "tennis", "golf", "other")

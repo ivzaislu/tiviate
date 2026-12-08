@@ -11,6 +11,10 @@ internal data class EventTile(
     val guideArt: GuideArtwork? = null, val leagueLogo: String? = null,
     val archive: Boolean = false,
 ) {
+    // Lazy on restored pages as well; labels never become provider league IDs.
+    val guideCompetition: SportsGuideCompetitions.Label? by lazy {
+        guide?.takeIf { it.leagueId == null }?.programme?.let { SportsGuideCompetitions.find(it.title, it.subtitle, it.category) }
+    }
     val displayTeams: List<Side> get() = board?.let { g -> listOfNotNull(g.game.home, g.game.away).let { if (g.league.homeFirst) it else it.reversed() } } ?: guideArt?.let { listOf(it.first, it.second) }.orEmpty()
     val channels: List<ChannelEntity> get() = board?.channels?.map { it.channel } ?: guide?.channels.orEmpty()
     val startMs: Long get() = board?.game?.startMs ?: guide!!.programme.startMs
@@ -33,6 +37,11 @@ private fun boardTile(game: BoardGame, section: String) = EventTile(
 
 private fun guideSport(game: SportsGame): String {
     game.leagueId?.let { return it.substringBefore('/') }
+    val programme = game.programme
+    SportsGuideCompetitions.find(programme.title, programme.subtitle, programme.category)?.let { return it.sport }
+    SportsArtwork.explicitDiscipline(programme.title + " " + programme.category.orEmpty())?.let {
+        if (it in setOf("bandy", "futsal", "floorball")) return it
+    }
     val name = (game.programme.title + " " + game.programme.category.orEmpty()).lowercase()
     if (game.channels.any { it.name.split(' ', '|', ':', '-').any { word -> word.equals("KHL", true) || word.equals("КХЛ", true) } }) return "hockey"
     return when {

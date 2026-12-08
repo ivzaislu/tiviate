@@ -59,6 +59,31 @@ class SportsArtworkTest {
         assertNull(otherProvider.match("Футбол. Германия. Eintracht Frankfurt – Werder Bremen", null, null))
     }
 
+    @Test fun guideOnlyCompetitionsAreNotScoreboardRoutes() {
+        val examples = listOf(
+            "УПЛ. Епіцентр – Оболонь. 12 тур. 2025/26" to "ukraine-premier",
+            "Футбол. Первая лига. Нефтехимик – Ротор. 19 тур" to "first-league-unspecified",
+            "Piłka nożna: Betclic 1. Liga – mecz: Ruch Chorzów – Puszcza Niepołomice" to "poland-first",
+            "Energa Trefl Sopot – Zastal Zielona Góra. Koszykówka mężczyzn: PGE Basket Liga" to "poland-basket",
+            "ZAKSA Kędzierzyn-Koźle – PGE Projekt Warszawa. Siatkówka mężczyzn: TAURON Liga" to "poland-volley",
+            "Гандбол. Чемпионат Европы. Женщины. Словения – Черногория" to "ehf-women-euro",
+            "Eisbären Berlin – HC Dynamo Pardubice. Hokej: Liga Mistrzów" to "hockey-champions",
+            "Хоккей с мячом. Суперлига. Енисей – Ак Барс-Ракета" to "bandy-superleague",
+            "Футзал. Кубок России. Сибиряк – Норильск" to "futsal-russia-cup"
+        )
+        for ((title, key) in examples) {
+            val label = SportsGuideCompetitions.find(title, null, null)
+            assertEquals(title, key, label?.key)
+            assertNull(title, Leagues.byId(key))
+            assertNull(title, SportsArtwork.guideLeague(title, null, null, emptyList()))
+        }
+        assertNull(SportsGuideCompetitions.find("Хоккей. УПЛ. Team A – Team B", null, null))
+        assertNull(SportsGuideCompetitions.find("УПЛ. Team A – Team B", null, "Basketball"))
+        assertNull(SportsGuideCompetitions.find("Первая лига", null, null))
+        assertNull(SportsGuideCompetitions.find("TAURON Liga", null, null))
+        assertEquals("Russian First League", SportsGuideCompetitions.find("Футбол. Первая лига России", null, null)?.en)
+    }
+
     @Test fun ambiguousDynamoDoesNotReceiveTheWrongCrest() {
         val teams = listOf(
             Side("1", "Динамо Москва", "Динамо Москва", listOf("Динамо"), null, false, "https://example.test/m.png"),
