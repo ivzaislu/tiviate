@@ -18,6 +18,8 @@ class SportsDisplayNamesTest {
         assertEquals("Ak Bars", SportsDisplayNames.team("hockey/khl", side("Ак Барс"), language = "en"))
         assertEquals("Трактор", SportsDisplayNames.team("hockey/khl", side("Traktor"), language = "ru"))
         assertEquals("Tractor", SportsDisplayNames.team("soccer/afc.champions", side("Трактор"), language = "en"))
+        assertEquals("MHK Dynamo Moscow", SportsDisplayNames.team("hockey/matchtv.mhl", side("МХК Динамо М"), language = "en"))
+        assertEquals("МХК Динамо Санкт-Петербург", SportsDisplayNames.team("hockey/matchtv.mhl", side("MHK Dynamo St Petersburg"), language = "ru"))
     }
 
     @Test fun countriesAndFallbackAreScoped() {
