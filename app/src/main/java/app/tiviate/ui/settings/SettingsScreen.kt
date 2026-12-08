@@ -1212,6 +1212,18 @@ private fun SportsReportRows() {
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: app.tiviate.data.SportsReportDelivery.DeliveryFailure) {
+                val reason = when (e.statusCode) {
+                    400 -> t("Invalid report or relay address")
+                    401, 403 -> t("Mail relay rejected the API key")
+                    413 -> t("Report exceeds the mail server size limit")
+                    429 -> t("Mail relay rate limit reached")
+                    502 -> t("Mail server could not confirm delivery")
+                    503 -> t("Mail relay is not configured or unavailable")
+                    else -> t("Mail delivery failed")
+                }
+                status = reason + " (HTTP " + e.statusCode + ")" + saved?.let { " · " + it }.orEmpty()
+            }
             catch (_: Exception) {
                 status = saved?.let { t("Mail delivery failed") + " · " + it }
                     ?: t("Could not export sports report. Open Sports and try again.")
@@ -1224,7 +1236,7 @@ private fun SportsReportRows() {
         TvTextField(t("Report email"), email, { email = it }, tag = "sports_report_email")
         TvTextField(t("Private mail relay URL (optional)"), relay, { relay = it }, tag = "sports_report_relay", hint = "https://…/report")
         if (relay.isNotBlank()) {
-            TvTextField(t("Mail relay token"), token, { token = it }, tag = "sports_report_token", password = true)
+            TvTextField(t(if (relay.trim() == app.tiviate.data.SportsReportDelivery.DEFAULT_RELAY) "Mail relay API key" else "Mail relay token"), token, { token = it }, tag = "sports_report_token", password = true)
             Caption(t("The private relay sends to its server-configured recipient. Without a relay, a mail app is required."))
             Caption(t("HTTP is allowed only for private IPv4 addresses. Use it only on a trusted LAN: the report and token are not encrypted."))
         }

@@ -987,5 +987,12 @@
   "No mail app available": "Нет почтового приложения",
   "Mail delivery failed": "Не удалось отправить письмо",
   "Could not export sports report. Open Sports and try again.": "Не удалось создать отчёт. Откройте Спорт и повторите.",
-  "HTTP is allowed only for private IPv4 addresses. Use it only on a trusted LAN: the report and token are not encrypted.": "HTTP разрешён только для частных IPv4-адресов. Используйте в доверенной локальной сети: отчёт и токен не шифруются."
+  "HTTP is allowed only for private IPv4 addresses. Use it only on a trusted LAN: the report and token are not encrypted.": "HTTP разрешён только для частных IPv4-адресов. Используйте в доверенной локальной сети: отчёт и токен не шифруются.",
+  "Mail relay API key": "API-ключ почтового сервера",
+  "Invalid report or relay address": "Некорректный отчёт или адрес сервера",
+  "Mail relay rejected the API key": "Почтовый сервер отклонил API-ключ",
+  "Report exceeds the mail server size limit": "Отчёт превышает допустимый размер",
+  "Mail relay rate limit reached": "Превышен лимит запросов почтового сервера",
+  "Mail server could not confirm delivery": "Почтовый сервер не подтвердил отправку",
+  "Mail relay is not configured or unavailable": "Почтовый сервер не настроен или недоступен"
 }

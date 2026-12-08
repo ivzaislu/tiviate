@@ -80,21 +80,38 @@ internal object SportsReportDelivery {
         return url.takeIf { privateAddress }
     }
 
+    internal class DeliveryFailure(val statusCode: Int) : Exception("Mail relay HTTP " + statusCode)
+
+    internal fun relayRequest(endpoint: String, token: String, text: String): Request {
+        val url = relayUrl(endpoint) ?: throw DeliveryFailure(400)
+        val hosted = url == DEFAULT_RELAY.toHttpUrlOrNull()
+        val keyLength = if (hosted) 1..1024 else 32..256
+        if (token.length !in keyLength || token.any { it.code !in 33..126 }) throw DeliveryFailure(401)
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        if (bytes.isEmpty()) throw DeliveryFailure(400)
+        if (bytes.size > (if (hosted) 1 else 4) * 1024 * 1024) throw DeliveryFailure(413)
+        return Request.Builder().url(url)
+            .header(if (hosted) "X-API-Key" else "Authorization", if (hosted) token else "Bearer " + token)
+            .post(bytes.toRequestBody("text/plain; charset=utf-8".toMediaType())).build()
+    }
+
     /** Optional private relay; recipient configured on the server, no SMTP secrets in the APK. */
     suspend fun relay(endpoint: String, token: String, text: String) = withContext(Dispatchers.IO) {
-        val url = relayUrl(endpoint) ?: error("Invalid relay URL")
-        require(token.length in 32..256 && token.all { it.code in 33..126 })
-        val bytes = text.toByteArray(Charsets.UTF_8)
-        check(bytes.size <= 4 * 1024 * 1024)
+        val request = relayRequest(endpoint, token, text)
+        val url = request.url
         // Do not share IPTV HTTP interceptors or forward a private token across redirects.
         val builder = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
             .retryOnConnectionFailure(false).callTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
         // Direct LAN requests must not send the report/token through a configured HTTP proxy.
         if (!url.isHttps) builder.proxy(java.net.Proxy.NO_PROXY)
         val client = builder.build()
-        client.newCall(Request.Builder().url(url).header("Authorization", "Bearer $token")
-            .post(bytes.toRequestBody("text/plain; charset=utf-8".toMediaType())).build()).execute().use {
-            check(it.code == 200) { "Relay rejected report" }
+        client.newCall(request).execute().use {
+            if (it.code != 200) throw DeliveryFailure(it.code)
+            if (url == DEFAULT_RELAY.toHttpUrlOrNull()) {
+                // A proxy's HTML 200 is not confirmation from report-mailer.
+                val body = runCatching { org.json.JSONObject(it.peekBody(4096).string()) }.getOrNull()
+                if (body?.optString("status") != "sent") throw DeliveryFailure(502)
+            }
         }
     }
 }

@@ -36,6 +36,35 @@ class SportsReportTest {
         assertNull(SportsReportDelivery.relayUrl("http://192.168.0.118:8765/sports-report?x=1"))
     }
 
+    @Test fun permanentRelayUsesApiKeyAndUtf8Text() {
+        val key = "test-key-not-a-secret"
+        val text = "Tiviate sports matching diagnostics v1\nХоккей"
+        val request = SportsReportDelivery.relayRequest(SportsReportDelivery.DEFAULT_RELAY, key, text)
+        assertEquals("POST", request.method)
+        assertEquals("/report", request.url.encodedPath)
+        assertEquals(key, request.header("X-API-Key"))
+        assertNull(request.header("Authorization"))
+        val buffer = okio.Buffer()
+        request.body!!.writeTo(buffer)
+        assertEquals(text, buffer.readUtf8())
+        assertEquals("text/plain; charset=utf-8", request.body!!.contentType().toString())
+        val old = SportsReportDelivery.relayRequest("http://192.168.0.118:8765/sports-report", "a".repeat(64), text)
+        assertEquals("Bearer " + "a".repeat(64), old.header("Authorization"))
+        assertNull(old.header("X-API-Key"))
+    }
+
+    @Test fun permanentRelayChecksByteLimitBeforeSending() {
+        val endpoint = SportsReportDelivery.DEFAULT_RELAY
+        val body = "я".repeat(512 * 1024)
+        assertEquals(1024L * 1024L, SportsReportDelivery.relayRequest(endpoint, "key", body).body!!.contentLength())
+        try {
+            SportsReportDelivery.relayRequest(endpoint, "key", body + "a")
+            fail("Expected size limit")
+        } catch (e: SportsReportDelivery.DeliveryFailure) {
+            assertEquals(413, e.statusCode)
+        }
+    }
+
     @Test fun reportTitleRedactsLinksAndCommonSecrets() {
         val clean = SportsReport.clean("Match https://alice:secret@example.net/live/alice/secret token=abc123 user=alice mail@example.net")
         assertFalse(clean.contains("example.net"))
