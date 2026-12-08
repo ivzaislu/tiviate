@@ -34,6 +34,23 @@ class KhlScoresTest {
             "team_a":{"id":1,"khl_id":100,"name":"СКА","location":"Санкт-Петербург","image":"https://example.test/ska.png"},
             "team_b":{"id":2,"khl_id":200,"name":"ЦСКА","location":"Москва"},"score":"$score"}""")
 
+    @Test fun tlsDiagnosticsDistinguishTrustAndExpiryWithoutLeakingMessages() {
+        fun handshake(cause: Throwable) = javax.net.ssl.SSLHandshakeException("https://private.example/secret").apply {
+            initCause(cause)
+        }
+        val trust = SportsDiagnostics.tlsDetails(handshake(java.security.cert.CertPathValidatorException(
+            "Trust anchor for certification path not found. token=secret")))
+        assertTrue(trust.contains("tls=no-trust-anchor"))
+        assertTrue(trust.contains("CertPathValidatorException"))
+        assertFalse(trust.contains("secret"))
+        assertFalse(trust.contains("private.example"))
+        val expired = SportsDiagnostics.tlsDetails(handshake(java.security.cert.CertificateExpiredException("private")))
+        assertTrue(expired.contains("tls=certificate-expired"))
+        assertFalse(expired.contains("private"))
+        assertTrue(SportsDiagnostics.tlsDetails(javax.net.ssl.SSLHandshakeException("unknown")).contains("tls=handshake-or-other-tls"))
+        assertEquals("", SportsDiagnostics.tlsDetails(java.io.IOException("private")))
+    }
+
     @Test fun stageAndBoundedDayAreRequestedOnceAndScoresAreRead() {
         server.enqueue(MockResponse().setBody("""{"current_stage_id":370}"""))
         server.enqueue(MockResponse().setBody("""[{"event":${event()}}]"""))

@@ -93,12 +93,24 @@ internal class KhlScores(private val http: OkHttpClient) {
 
     private fun get(path: String, query: List<Pair<String, String>>): String {
         val url = path.toHttpUrl().newBuilder().apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
-        return http.newCall(Request.Builder().url(url).build()).execute().use { r ->
-            SportsDiagnostics.info("KHL ${url.encodedPath.substringAfterLast('/')} HTTP ${r.code}")
-            check(r.isSuccessful) { "KHL HTTP ${r.code}" }
-            val source = r.body.source()
-            check(!source.request(2L * 1024 * 1024 + 1)) { "KHL answer too large" }
-            source.readUtf8()
+        return try {
+            http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                SportsDiagnostics.info("KHL ${url.encodedPath.substringAfterLast('/')} HTTP ${r.code}")
+                check(r.isSuccessful) { "KHL HTTP ${r.code}" }
+                val source = r.body.source()
+                check(!source.request(2L * 1024 * 1024 + 1)) { "KHL answer too large" }
+                source.readUtf8()
+            }
+        } catch (e: javax.net.ssl.SSLException) {
+            // Fixed operation names, no endpoint/query or exception body.
+            val operation = when (url.encodedPath.substringAfterLast('/')) {
+                "data.json" -> "stage"
+                "teams_v2.json" -> "teams"
+                "events_v2.json" -> "events"
+                else -> "request"
+            }
+            SportsDiagnostics.failure("KHL TLS", operation, e)
+            throw e
         }
     }
 
